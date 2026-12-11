@@ -1,0 +1,8 @@
+newmtl clayDark
+Kd 0.5412 0.2627 0.1725
+
+newmtl clayLight
+Kd 0.7529 0.4196 0.2824
+
+newmtl clay
+Kd 0.6588 0.3373 0.2275

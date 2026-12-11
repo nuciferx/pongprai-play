@@ -1,0 +1,11 @@
+newmtl fishBelly
+Kd 0.7882 0.8392 0.8627
+
+newmtl fishBack
+Kd 0.3725 0.4980 0.5882
+
+newmtl fin
+Kd 0.2824 0.3961 0.4824
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686

@@ -1,0 +1,24 @@
+newmtl boar_brown
+Ka 0.072 0.052 0.040
+Kd 0.360 0.260 0.200
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl hoof_dark
+Ka 0.036 0.032 0.030
+Kd 0.180 0.160 0.150
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl tusk_ivory
+Ka 0.184 0.176 0.152
+Kd 0.920 0.880 0.760
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

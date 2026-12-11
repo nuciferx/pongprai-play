@@ -1,0 +1,11 @@
+newmtl tannedDark
+Kd 0.4784 0.3216 0.1882
+
+newmtl tanned
+Kd 0.6275 0.4392 0.2471
+
+newmtl tannedLight
+Kd 0.7529 0.5412 0.3216
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686

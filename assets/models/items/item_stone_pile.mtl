@@ -1,0 +1,8 @@
+newmtl stoneLight
+Kd 0.6627 0.6784 0.7020
+
+newmtl stone
+Kd 0.5490 0.5647 0.5922
+
+newmtl stoneDark
+Kd 0.4314 0.4471 0.4706

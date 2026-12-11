@@ -1,0 +1,11 @@
+newmtl oreRock
+Kd 0.3686 0.3373 0.3137
+
+newmtl malachite
+Kd 0.1843 0.6510 0.4941
+
+newmtl copper
+Kd 0.7843 0.4392 0.2275
+
+newmtl oreDark
+Kd 0.2745 0.2471 0.2275

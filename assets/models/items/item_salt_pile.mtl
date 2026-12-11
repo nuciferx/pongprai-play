@@ -1,0 +1,14 @@
+newmtl salt
+Kd 0.9569 0.9490 0.9255
+
+newmtl saltShade
+Kd 0.8275 0.8431 0.8706
+
+newmtl potBand
+Kd 0.5569 0.2471 0.1490
+
+newmtl pot
+Kd 0.7216 0.3608 0.2196
+
+newmtl potDark
+Kd 0.2275 0.1373 0.0941

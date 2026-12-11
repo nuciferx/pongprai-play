@@ -1,0 +1,368 @@
+// app.js — เชื่อม sim + render + ui : fixed timestep ตาม GAME_META · ปุ่มความเร็ว · หยุดเมื่อแท็บถูกซ่อน
+// state ของแอปอยู่ใน S ก้อนเดียว · UI อ่านโลกผ่าน buildRenderSnapshot เท่านั้น และเปลี่ยนโลกผ่าน stepTick / command (I5)
+import { DAILY_PHASES, GAME_META } from '../sim/gameDb.js';
+import { createWorld, deserialize, serialize } from '../sim/state.js';
+import { command, stepTick } from '../sim/step.js';
+import { buildRenderSnapshot, buildWorldSummary } from '../sim/summary.js';
+import { createIsoView } from '../render/isoMap.js';
+import { createWorld3dView } from '../render/world3d.js';
+import { createHud } from './hud.js';
+import { createBuildMenu } from './buildMenu.js';
+import { createModal, createSiteSheet, showChronicle, showExtinct, showStagePass, showStart } from './modal.js';
+import { setHostileTribe, setPlaceOverlay } from '../render/entities.js';
+import { TITLE, UI } from './strings.js';
+
+const MOUNT = { map: 'map', hud: 'hud-top-left', hudRight: 'hud-top-right', policy: 'policy-root', modal: 'modal-root', build: 'build-root', sheet: 'sheet-root' };
+const BUTTON_PRIMARY = 0;
+/** ?view=3d = วาดด้วยมุมมอง 3D (ค่าเริ่มต้น 2D) */
+const VIEW_PARAM = { key: 'view', threeD: '3d' };
+const SEED_MAX = 1e6, SEED_LIMIT = 0xFFFFFFFF;
+/** คีย์เซฟใน localStorage (ที่เดียว) · ตัวเซฟคือ serialize(w) ทั้งก้อน มี version ของเกมอยู่ในตัว */
+const SAVE_KEY = 'pongprai.save';
+const WAKE_TICK = DAILY_PHASES.find((p) => p.behavior === 'HOME').from / GAME_META.minutesPerTick;
+/** เวลาจริง 1 tick ที่ความเร็ว ×1 (วินาที) · เฟรมค้างนานเกิน maxFrameSec ไม่ไล่ทบ · ต่อเฟรมเดินได้ไม่เกิน maxStepsPerFrame tick */
+const TICK_SEC = GAME_META.realSecPerDay / GAME_META.ticksPerDay;
+const LOOP = { maxFrameSec: 0.25, maxStepsPerFrame: 12 };
+
+const S = { w: null, view: null, hud: null, modal: null, menu: null, sheet: null, button: BUTTON_PRIMARY, speed: 1, resume: 1, acc: 0, last: 0, snap: null, sum: null, snapTick: -1, shownPasses: 0, extinctShown: false, persist: false, savedDawn: -1, savedAt: 0, savedTick: -1 };
+
+const params = new URLSearchParams(location.search);
+/** สุ่มด้วยเวลาเครื่อง (การสุ่มนอก sim ที่ยอมได้ ใช้ก่อนสร้างโลกเท่านั้น) */
+const randomSeed = () => 1 + (Date.now() % SEED_MAX);
+/** URL มีพารามิเตอร์ใด ๆ นอกจาก ?view= = โหมดตรวจภาพ : ข้ามหน้าเริ่มและไม่แตะเซฟ · ?view=3d อย่างเดียวคือเกมจริง (หน้าเว็บที่แจกใส่ให้เอง) */
+const isPreview = () => [...params.keys()].some((k) => k !== VIEW_PARAM.key);
+const startSpeed = () => {
+  const n = Number(params.get('speed'));
+  return params.has('speed') && GAME_META.speeds.includes(n) ? n : 1;
+};
+
+function setSpeed(n) {
+  if (!GAME_META.speeds.includes(n)) return;
+  if (n > 0) S.resume = n;
+  S.speed = n;
+}
+
+/** เว้นวรรค : หยุด ↔ เล่นต่อที่ความเร็วล่าสุด */
+const togglePause = () => setSpeed(S.speed === 0 ? S.resume : 0);
+
+// ====================== เซฟ ======================
+/** อ่านเซฟ : { status: 'none' | 'ok' | 'stale' | 'broken', data?, version? } · รุ่นไม่ตรง GAME_META.version = stale */
+function readSave() {
+  let raw = null;
+  try { raw = localStorage.getItem(SAVE_KEY); } catch (err) { console.warn('save read', err); }
+  if (raw === null) return { status: 'none' };
+  try {
+    const data = JSON.parse(raw);
+    return data.version === GAME_META.version ? { status: 'ok', data } : { status: 'stale', version: data.version };
+  } catch { return { status: 'broken' }; }
+}
+
+const dawnIndex = (w) => Math.floor((w.tick - WAKE_TICK) / GAME_META.ticksPerDay);
+
+function writeSave() {
+  S.savedAt = performance.now();
+  S.savedTick = S.w.tick;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(serialize(S.w))); } catch (err) { console.warn('save write', err); }
+}
+
+const canSave = () => S.persist && S.w && !(S.sum && S.sum.extinct);
+
+/** บันทึกอัตโนมัติ : ทุกเช้าของวันใหม่ และทุก GAME_META.autosaveSec วินาทีจริงที่โลกเดินไป · ไม่เซฟในโหมดตรวจภาพหรือหลังสูญพันธุ์ */
+function autosave() {
+  if (!canSave()) return;
+  const dawn = dawnIndex(S.w) > S.savedDawn, due = performance.now() - S.savedAt >= GAME_META.autosaveSec * 1000;
+  if (!dawn && !due) return;
+  S.savedDawn = Math.max(S.savedDawn, dawnIndex(S.w));
+  writeSave();
+  pushCloud(false);
+}
+
+/** ออกจากหน้า สลับแท็บ หรือพับจอ (มือถือ) : เซฟทันทีถ้าโลกเดินไปจากเซฟล่าสุด แล้วส่งสำเนาขึ้นเว็บ */
+function saveOnLeave() {
+  if (canSave() && S.w.tick !== S.savedTick) writeSave();
+  pushCloud(true);
+}
+
+/** ปุ่มส่งออกเซฟ : ดาวน์โหลดไฟล์ .json { summary, save } ของโลกตอนนี้ ให้ผู้เล่นส่งให้ผู้ทำเกมวิเคราะห์ (tools/saveReport.mjs อ่าน) */
+function exportSave() {
+  const sum = buildWorldSummary(S.w), c = sum.clock;
+  const text = JSON.stringify({ exportedAt: new Date().toISOString(), summary: villageSummary(S.w, sum), save: serialize(S.w) });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = `pongprai-seed${S.w.seed}-y${c.year}-${c.season}-d${c.day}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), EXPORT_URL_MS);
+}
+const EXPORT_URL_MS = 10000;
+
+// ====================== สำเนาเซฟบนเว็บ (เฉพาะหน้าเว็บที่แจกบน claude.ai) ======================
+/** หน้าที่แจกมี window.claude.use : เก็บสำเนาเซฟล่าสุด + สรุปหมู่บ้าน ลงฐานข้อมูลของหน้า (doc saves/<ผู้เล่น>) ให้ผู้ทำเกมดึงไปวิเคราะห์
+ *  เปิดไฟล์ในเครื่องหรือไม่ได้ลงชื่อ = ไม่มี (null) ข้ามเงียบ ๆ · ไม่แตะ sim · ส่งเมื่อขึ้นวันใหม่ ตอนออกจากหน้า และตอนสูญพันธุ์ */
+const CLOUD = { path: 'saves', recent: 40 };
+const cloud = { db: null, id: null, busy: false, again: false, dawn: -1 };
+const cloudHost = () => !!(window.claude && typeof window.claude.use === 'function');
+
+async function openCloud() {
+  if (!cloudHost()) return;
+  try {
+    const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+    if (!db || !user) return;
+    cloud.id = await user.id();
+    cloud.db = cloud.id ? db : null;
+  } catch (err) { console.warn('cloud open', err); }
+}
+
+const countBy = (list, key) => list.reduce((m, x) => ({ ...m, [key(x)]: (m[key(x)] || 0) + 1 }), {});
+
+/** สรุปที่อ่านได้โดยไม่ต้องโหลดโลก : เวลา คน ด่าน ของ อาคาร สาเหตุการตาย เหตุการณ์ล่าสุด (ใช้ทั้งสำเนาบนเว็บและไฟล์ส่งออก) */
+function villageSummary(w, sum) {
+  return {
+    version: GAME_META.version, seed: w.seed, tick: w.tick, clock: sum.clock, people: w.people.length, pop: sum.pop, stage: sum.stage.id,
+    stock: sum.stock, foodDays: Math.round(sum.foodDays * 10) / 10, beds: sum.beds, fire: sum.fire, warnings: sum.warnings, threats: sum.threats,
+    sites: countBy(w.sites.filter((s) => !s.cancelled), (s) => `${s.type}:${s.stage === 'done' ? 'done' : 'building'}`),
+    deaths: countBy(w.history.filter((h) => h.type === 'death'), (h) => h.cause), recent: w.history.slice(-CLOUD.recent), extinct: w.people.length === 0,
+  };
+}
+
+/** ส่งสำเนาขึ้นเว็บ : ครั้งละหนึ่ง (กำลังส่งอยู่ = จดไว้ส่งซ้ำ) · force = ไม่รอขึ้นวันใหม่ */
+async function pushCloud(force) {
+  if (!cloud.db || !S.persist || !S.w || (!force && dawnIndex(S.w) <= cloud.dawn)) return;
+  if (cloud.busy) { cloud.again = true; return; }
+  cloud.busy = true;
+  cloud.dawn = dawnIndex(S.w);
+  try {
+    await cloud.db.doc(`${CLOUD.path}/${cloud.id}`).set({ at: Date.now(), summary: villageSummary(S.w, buildWorldSummary(S.w)), save: JSON.stringify(serialize(S.w)) });
+  } catch (err) { console.warn('cloud save', err); }
+  cloud.busy = false;
+  if (cloud.again) { cloud.again = false; pushCloud(true); }
+}
+
+/** เลขแผนที่จากช่องพิมพ์ : ว่าง = สุ่ม · เลขจำนวนเต็มบวกไม่เกิน SEED_LIMIT · อย่างอื่น = null */
+function parseSeed(text) {
+  const t = text.trim();
+  if (t === '') return randomSeed();
+  const n = /^\d{1,10}$/.test(t) ? Number(t) : 0;
+  return n >= 1 && n <= SEED_LIMIT ? n : null;
+}
+
+/** snapshot + summary ใหม่เมื่อ tick เปลี่ยนเท่านั้น (คนละเรื่องกับเฟรมวาด) */
+function snapshot() {
+  if (S.snapTick !== S.w.tick) { S.snap = buildRenderSnapshot(S.w); S.sum = buildWorldSummary(S.w); S.snapTick = S.w.tick; }
+  return S.snap;
+}
+
+/** สะสมเวลาจริง × ความเร็ว แล้วเดิน tick ตามจำนวนที่ถึงกำหนด · คืนจำนวน tick ที่เดิน */
+function advance(dt) {
+  if (S.speed === 0 || document.hidden) return 0;
+  S.acc += dt * S.speed;
+  let steps = 0;
+  while (S.acc >= TICK_SEC && steps < LOOP.maxStepsPerFrame) {
+    stepTick(S.w);
+    S.acc -= TICK_SEC;
+    steps += 1;
+  }
+  if (steps === LOOP.maxStepsPerFrame) S.acc = 0;
+  return steps;
+}
+
+/** คำสั่งผู้เล่นเข้าโลก : ทำ snapshot ใหม่ทันที (ตอนหยุดเกมก็เห็นผล) แล้วให้แผงอ่านโลกใหม่ */
+function run(cmd) {
+  const result = command(S.w, cmd);
+  S.snapTick = -1;
+  refreshPanels();
+  return result;
+}
+
+/** ชนิดรายการ history ที่เปิดหน้าแจ้ง (ที่พักก่อน + ผ่านด่าน) */
+const NOTICE_TYPES = Object.freeze(['stage', 'shelter']);
+const stagePasses = () => S.sum.history.filter((h) => NOTICE_TYPES.includes(h.type));
+
+/** เปิดหน้าคั่นแล้วหยุดเกมไว้ · ปิดหน้าแล้วกลับความเร็วเดิม (ถ้าผู้เล่นยังไม่เปลี่ยนเอง) แล้วดูหน้าถัดไปที่ค้าง */
+function openPage(show) {
+  const resume = S.speed;
+  S.speed = 0;
+  show(() => { if (S.speed === 0) S.speed = resume; showNotices(); });
+}
+
+/** หน้าที่ค้างอยู่ : ผ่านด่านที่ยังไม่เคยแสดงทีละหน้า · แล้วสูญพันธุ์ (คนหมด) · เรียกเมื่อ tick เปลี่ยนและหลังปิดหน้า */
+function showNotices() {
+  if (S.modal.isOpen()) return;
+  const passes = stagePasses();
+  if (S.shownPasses < passes.length) {
+    const entry = passes[S.shownPasses++];
+    openPage((done) => showStagePass(S.modal, entry, done));
+  } else if (S.sum.extinct && !S.extinctShown) {
+    S.extinctShown = true;
+    S.speed = 0;
+    pushCloud(true);   // สำเนาสุดท้ายของหมู่บ้านที่สูญพันธุ์ ไว้ดูว่าเกิดอะไรขึ้น
+    if (S.persist) try { localStorage.removeItem(SAVE_KEY); } catch (err) { console.warn('save clear', err); }
+    showExtinct(S.modal, S.sum.clock, () => { location.assign(location.pathname); }, exportSave);
+  }
+}
+
+/** Esc ปิดทีละชั้น : หน้าต่างลอย → รายการนโยบาย → โหมดเลือกช่อง/ลิ้นชักสร้าง → การ์ดด้านขวา */
+function onEscape() {
+  if (S.modal.isOpen()) S.modal.close();
+  else if (!S.hud.closePolicy() && !S.menu.escape()) S.sheet.hide();
+}
+
+/** แป้นลัด : เว้นวรรค = หยุด/เล่น · 1 2 3 4 = ความเร็ว (ตาม GAME_META.speeds ลำดับที่ 1..3) · B = ลิ้นชักสร้าง · Esc = ปิด */
+function onKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.key === 'Escape') return onEscape();
+  if (S.modal.isOpen()) return;
+  const speed = /^[1-4]$/.test(e.key) ? GAME_META.speeds[Number(e.key)] : undefined;
+  if (e.key === ' ') { e.preventDefault(); if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur(); togglePause(); }
+  else if (speed !== undefined) setSpeed(speed);
+  else if (e.key === 'b' || e.key === 'B') S.menu.toggle();
+}
+
+function refreshPanels() {
+  S.menu.tick(S.w);
+  S.sheet.update();
+}
+
+/** แตะแผนที่ : โหมดเลือกช่องใช้ก่อน · แตะโดนคน = การ์ดคน · ช่องที่มี site = การ์ดอาคาร · ที่ว่าง = ปิดการ์ด */
+function onTile(tile) {
+  if (S.button !== BUTTON_PRIMARY) return;
+  if (tile.idx >= 0 && S.menu.handleTile(tile)) return;
+  if (tile.person !== null && tile.person !== undefined) return S.sheet.showPerson(tile.person);
+  const site = snapshot().sites.find((s) => s.tile === tile.idx);
+  if (site) S.sheet.show(site.id); else S.sheet.hide();
+}
+
+/** ?build=<id>[&pick=x,y] : เปิดลิ้นชักสร้างพร้อมเลือกอาคาร (ใช้ถ่ายภาพ) */
+function previewFromUrl() {
+  const id = params.get('build');
+  if (!id) return;
+  const [x, y] = (params.get('pick') || '').split(',').map(Number), pick = Number.isFinite(y) ? y * S.w.map.w + x : -1;
+  S.menu.preview(id, pick);
+}
+
+/** ของหน้าตรวจภาพเท่านั้น : ?stage=N (ตั้งด่านก่อนวาง) · ?shelterdone=1 (ข้ามด่านที่พักก่อน) · ?placetick=N · ?place=ชนิด@x,y;... · ?tick=N (เดินถึง tick นั้น) */
+function previewWorld() {
+  if (params.has('stage')) S.w.stage = Number(params.get('stage'));
+  if (params.has('shelterdone')) S.w.shelterDone = true;
+  const advanceTo = (tick) => { while (S.w.tick < tick) stepTick(S.w); };
+  advanceTo(Number(params.get('placetick')) || 0);
+  for (const part of (params.get('place') || '').split(';').filter(Boolean)) {
+    const [building, xy] = part.split('@'), [x, y] = xy.split(',').map(Number);
+    const r = command(S.w, { type: 'place', building, tile: y * S.w.map.w + x });
+    if (!r.ok) console.warn('place', part, r.reason);
+  }
+  advanceTo(Number(params.get('tick')) || 0);
+}
+
+/** ?preview=pass|final|shelter|extinct|dark (ไฟดับ อาหารน้อย) : จัดฉากหน้าคั่นไว้ถ่ายภาพ (ไม่ผ่านกติกาด่านจริง) */
+function previewNotice() {
+  const kind = params.get('preview'), w = S.w;
+  const entry = (stage, to, unlocks) => w.history.push({ tick: w.tick, type: 'stage', stage, to, unlocks });
+  if (kind === 'pass') { w.stage = 2; entry(1, 2, ['farm', 'pen', 'storehouse']); }
+  if (kind === 'final') { w.stage = 4; entry(3, 4, ['monument']); }
+  if (kind === 'shelter') w.history.push({ tick: w.tick, type: 'shelter', building: 'tent', unlocks: ['campfire', 'kiln', 'watchtower'] });
+  if (kind === 'extinct') w.people = [];
+  if (kind === 'dark') {
+    for (const s of w.sites) if (s.type === 'campfire') { s.stock.wood = 0; s.prod.burn = 0; s.lit = false; }
+    w.sites[0].stock.food = 4;
+  }
+}
+
+/** ?card=person:<id> หรือ site:<ชนิดอาคาร> : เปิดการ์ดค้างไว้ (ใช้ถ่ายภาพ) */
+function previewCard() {
+  const [kind, id] = (params.get('card') || ':').split(':');
+  if (kind === 'person') S.sheet.showPerson(Number(id));
+  const site = kind === 'site' && snapshot().sites.find((s) => s.type === id);
+  if (site) S.sheet.show(site.id);
+}
+
+/** ?chronicle=1 : เปิดหน้าพงศาวดารค้างไว้ (ใช้ถ่ายภาพ) */
+function previewChronicle() {
+  if (params.has('chronicle')) showChronicle(S.modal, snapshot() && S.sum.history);
+}
+
+function frame(now) {
+  const dt = Math.min(LOOP.maxFrameSec, (now - S.last) / 1000 || 0);
+  S.last = now;
+  advance(dt);
+  const before = S.snapTick, snap = snapshot(), moving = S.speed > 0 && !document.hidden;
+  if (S.view.setZoneSite) S.view.setZoneSite(S.sheet.shownSite());   // เส้นเขตทำงานแสดงเฉพาะอาคารที่เปิดการ์ดอยู่
+  S.view.render(snap, Math.min(1, S.acc / TICK_SEC), moving ? dt * S.speed : 0);
+  S.hud.update(snap, S.sum, S.speed);
+  setHostileTribe(S.sum.threats.some((t) => t.type === 'tribe'));
+  if (before !== S.snapTick) { refreshPanels(); showNotices(); autosave(); }
+  requestAnimationFrame(frame);
+}
+
+/** เริ่มเล่นกับโลก w : preview = โหมดตรวจภาพ (ใช้พารามิเตอร์ URL จัดฉาก · ไม่เซฟ) · saved = โลกนี้มาจากเซฟ (ไม่ต้องเซฟซ้ำในเช้าเดิม) */
+function begin(w, preview, saved = false) {
+  S.w = w;
+  S.persist = !preview;
+  S.savedDawn = saved ? dawnIndex(w) : -1;
+  S.savedAt = performance.now();
+  S.savedTick = saved ? w.tick : -1;
+  S.speed = startSpeed();
+  S.resume = S.speed || 1;
+  const makeView = params.get(VIEW_PARAM.key) === VIEW_PARAM.threeD ? createWorld3dView : createIsoView;
+  S.view = makeView(document.getElementById(MOUNT.map));
+  if (preview) { previewWorld(); previewNotice(); }
+  const hudActions = { onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onPolicy: (id) => run({ type: 'policy', id }), onChronicle: () => showChronicle(S.modal, S.sum.history, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onBuild: (id) => S.menu.focus(id) };
+  S.hud = createHud(document.getElementById(MOUNT.hud), document.getElementById(MOUNT.hudRight), document.getElementById(MOUNT.policy), hudActions);
+  /** ชั้นไฮไลต์ตอนเลือกช่อง : มุมมอง 3D มีตัวรับของตัวเอง · 2D ใช้ของ entities.js */
+  const deps = {
+    getWorld: () => S.w, getSnapshot: snapshot, run, setOverlay: S.view.setPlaceOverlay || setPlaceOverlay,
+    editZone: (id) => { S.sheet.hide(); S.menu.editZone(id); },   // การ์ดอาคาร → โหมดแก้เขตทำงาน
+    onZoneDone: () => {},                                          // ออกจากโหมดแก้เขต → ปิดการ์ด เส้นเขตซ่อน
+  };
+  S.menu = createBuildMenu(document.getElementById(MOUNT.build), deps);
+  S.sheet = createSiteSheet(document.getElementById(MOUNT.sheet), deps);
+  const canvas = document.getElementById(MOUNT.map);
+  canvas.addEventListener('pointerdown', (e) => { S.button = e.button; });
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); S.menu.cancelPlacing(); });
+  S.view.onTileClick(onTile);
+  previewFromUrl();
+  previewCard();
+  previewChronicle();
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('resize', () => S.view.resize());
+  document.addEventListener('visibilitychange', () => { S.last = performance.now(); if (document.hidden) saveOnLeave(); });
+  window.addEventListener('pagehide', saveOnLeave);
+  window.__game = S;
+  requestAnimationFrame(frame);
+}
+
+/** เล่นต่อจากเซฟ : โหลดไม่ได้ = กลับหน้าเริ่มพร้อมแจ้งว่าเซฟเสีย */
+function resumeGame(save) {
+  let w;
+  try { w = deserialize(save.data); } catch (err) { console.error(err); return openStart({ status: 'broken' }); }
+  S.modal.close();
+  begin(w, false, true);
+}
+
+function newGame(text) {
+  const seed = parseSeed(text);
+  if (seed === null) return false;
+  S.modal.close();
+  begin(createWorld(seed), false);
+  return true;
+}
+
+function openStart(save) {
+  const info = { ...(save.status === 'ok' ? { status: 'ok', tick: save.data.tick, people: save.data.people.length } : save), cloud: cloudHost() };
+  showStart(S.modal, info, { onResume: () => resumeGame(save), onNew: newGame });
+}
+
+function start() {
+  document.title = TITLE;
+  S.modal = createModal(document.getElementById(MOUNT.modal));
+  if (isPreview()) begin(createWorld(Number(params.get('seed')) || randomSeed()), true);
+  else { openStart(readSave()); openCloud(); }
+}
+
+try {
+  start();
+} catch (err) {
+  console.error(err);
+  document.body.textContent = UI.loadFail;
+}

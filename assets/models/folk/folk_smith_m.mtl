@@ -1,0 +1,29 @@
+newmtl pants
+Kd 0.2902 0.2118 0.1569
+
+newmtl leatherDark
+Kd 0.2902 0.1843 0.1255
+
+newmtl tunicSoot
+Kd 0.3059 0.2902 0.2824
+
+newmtl leather
+Kd 0.4196 0.2745 0.1882
+
+newmtl skin
+Kd 0.7882 0.6078 0.4549
+
+newmtl eye
+Kd 0.1647 0.1216 0.1020
+
+newmtl hair
+Kd 0.1804 0.1373 0.1255
+
+newmtl tunicRed
+Kd 0.6039 0.2314 0.1882
+
+newmtl woodEnd
+Kd 0.8510 0.6980 0.4784
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804

@@ -1,0 +1,32 @@
+newmtl skin
+Kd 0.7882 0.6078 0.4549
+
+newmtl leatherDark
+Kd 0.2902 0.1843 0.1255
+
+newmtl tunicCream
+Kd 0.9020 0.8627 0.7608
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686
+
+newmtl eye
+Kd 0.1647 0.1216 0.1020
+
+newmtl hair
+Kd 0.1804 0.1373 0.1255
+
+newmtl bead
+Kd 0.8510 0.3098 0.2275
+
+newmtl leafLight
+Kd 0.4863 0.7490 0.3059
+
+newmtl bronzeLight
+Kd 0.8863 0.6824 0.3529
+
+newmtl leaf
+Kd 0.3059 0.6039 0.2392
+
+newmtl leafDark
+Kd 0.1843 0.4196 0.2000

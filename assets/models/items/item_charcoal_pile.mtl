@@ -1,0 +1,5 @@
+newmtl coalLight
+Kd 0.2902 0.2745 0.2824
+
+newmtl coal
+Kd 0.1686 0.1647 0.1725

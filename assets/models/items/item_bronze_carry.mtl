@@ -1,0 +1,8 @@
+newmtl bronzeDark
+Kd 0.6039 0.4078 0.1647
+
+newmtl bronze
+Kd 0.7725 0.5451 0.2275
+
+newmtl bronzeLight
+Kd 0.8863 0.6824 0.3529

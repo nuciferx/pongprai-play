@@ -1,0 +1,35 @@
+newmtl pants
+Kd 0.2902 0.2118 0.1569
+
+newmtl leatherDark
+Kd 0.2902 0.1843 0.1255
+
+newmtl tunicCream
+Kd 0.9020 0.8627 0.7608
+
+newmtl leather
+Kd 0.4196 0.2745 0.1882
+
+newmtl skin
+Kd 0.7882 0.6078 0.4549
+
+newmtl eye
+Kd 0.1647 0.1216 0.1020
+
+newmtl hair
+Kd 0.1804 0.1373 0.1255
+
+newmtl tunicTerra
+Kd 0.7216 0.4157 0.2824
+
+newmtl clay
+Kd 0.6588 0.3373 0.2275
+
+newmtl potBand
+Kd 0.5569 0.2471 0.1490
+
+newmtl pot
+Kd 0.7216 0.3608 0.2196
+
+newmtl potDark
+Kd 0.2275 0.1373 0.0941

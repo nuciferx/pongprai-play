@@ -1,0 +1,17 @@
+newmtl hideDark
+Kd 0.4941 0.3216 0.1882
+
+newmtl hide
+Kd 0.6902 0.4784 0.2824
+
+newmtl hideInner
+Kd 0.8863 0.8118 0.6588
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686
+
+newmtl woodDark
+Kd 0.3529 0.2431 0.1490
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804

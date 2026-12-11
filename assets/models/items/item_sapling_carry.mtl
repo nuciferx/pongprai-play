@@ -1,0 +1,20 @@
+newmtl burlap
+Kd 0.6588 0.5412 0.3529
+
+newmtl soil
+Kd 0.2902 0.2039 0.1412
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804
+
+newmtl leafDark
+Kd 0.1843 0.4196 0.2000
+
+newmtl leaf
+Kd 0.3059 0.6039 0.2392
+
+newmtl leafLight
+Kd 0.4863 0.7490 0.3059

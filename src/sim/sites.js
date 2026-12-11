@@ -1,0 +1,866 @@
+// sites.js — อาคารและการก่อสร้าง (DESIGN 7) : วางและยกเลิก site · เครื่องสถานะของขั้น · stock/held/coming · คำขอให้ agents
+// Pure JS : 0 DOM · ตัวเลขมาจาก gameDb.js · ไม่สุ่ม · ไม่ import นอก src/sim
+// ฟังก์ชัน deliver/take/labor/addWorker ใช้ตรง ๆ ได้ (เทสเรียกแทนคน) · agents.js (ticket C2) เรียกชุดเดียวกัน
+import { BIOME_TILES, BUILD, BUILDINGS, FARM, FARM_SOW, FIRE, FORAGE_RESERVE, GAME_META, GATHER, HAUL, LICK, NATURE, OPENING, PEN, RECIPES, SEASONS, START, STOCKPILE } from './gameDb.js';
+import { clearRouteCache, cliffFace, findRoute, hexDist, neighbor, isRim, isWalkable, reachFromStart, siteSpan, workTile } from './map.js';
+import { clockOf, makeSite, rand } from './state.js';
+import { addStump, dropFromZones, dropTree, faceFor, mineCycle, mineVein, oreToFind, prospectWanted, treesNear, zoneRoom } from './wildlife.js';
+
+const MIN_PER_HOUR = 60;
+const EPS = 1e-9;
+const STAGE_PLANNED = BUILD.stages[0], STAGE_CLEARING = BUILD.stages[1];
+const STAGE_FRAMING = BUILD.stages[2], STAGE_FINISHING = BUILD.stages[3], STAGE_DONE = BUILD.stages[4];
+const COVER_GRASS = 0, COVER_BARE = 1;
+const WORK_BUILD_STAGES = [STAGE_FRAMING, STAGE_FINISHING];
+/** ค้นเส้นทางจริงกี่ตัวเลือก (เรียงตามระยะเส้นตรง) ตอนหาต้นทาง/ปลายทางของของ · ไม่อยู่ใน gameDb */
+const PATH_CANDIDATES = 3;
+
+// ====================== เหตุผลที่ปฏิเสธ ======================
+export const PLACE_REASON = Object.freeze({
+  unknownBuilding: 'unknown_building', outOfMap: 'out_of_map', locked: 'locked', fog: 'fog', occupied: 'occupied', wrongTerrain: 'wrong_terrain', shelterFirst: 'shelter_first', noCliff: 'no_cliff', autoOnly: 'auto_only', tooCloseVillage: 'too_close_village', onSlope: 'on_slope', noRise: 'no_rise', noVein: 'no_vein',
+});
+export const CANCEL_REASON = Object.freeze({ noSite: 'no_site', alreadyDone: 'already_done' });
+
+// ====================== ตัวช่วยพื้นฐาน ======================
+export const isDone = (s) => s.stage === STAGE_DONE;
+/** site ที่กำลังก่อสร้าง (ยังไม่เสร็จและไม่ถูกยกเลิก) */
+export const isBuilding = (s) => !isDone(s) && !s.cancelled;
+const sumOf = (o) => Object.values(o).reduce((a, n) => a + n, 0);
+const siteById = (w, id) => w.sites.find((s) => s.id === id) || null;
+
+export function bump(map, key, n) {
+  const v = (map[key] || 0) + n;
+  if (v > 0) map[key] = v; else delete map[key];
+}
+export function ledgerAdd(w, res, key, n) {
+  if (w.ledger[res]) w.ledger[res][key] += n;
+}
+
+// ====================== วางและยกเลิก ======================
+/** ช่องที่มี site อยู่ (รวม site ที่ถูกยกเลิกแต่ยังขนของกลับไม่หมด) · สะพานกินช่องน้ำทั้งแถวของแม่น้ำ */
+export const occupiedTiles = (w) => new Set([...w.sites.flatMap((s) => siteSpan(w.map, s)), ...(w.map.trails || []).flatMap((t) => t.tiles)]);
+
+// ====================== เปิดเกม : กองไฟกับกระโจมก่อน อาคารอื่นปลดเมื่อทุกคนมีเตียง (H1 · H15) ======================
+/** เตียงทั้งหมดของอาคารที่เสร็จแล้ว (ไม่นับที่ถูกยกเลิก) */
+const bedCapacity = (w) => w.sites.reduce((n, s) => n + (isDone(s) && !s.cancelled ? BUILDINGS[s.type].beds || 0 : 0), 0);
+
+/** ทุกคนมีเตียงหรือยัง (เตียงพอกับจำนวนคน) · บันทึกเก่าที่ผ่านด่านแรกไปแล้ว ไม่ล็อกย้อน */
+export const shelterReady = (w) => !OPENING.shelterFirst || w.shelterDone === true || w.stage > OPENING.openStage || bedCapacity(w) >= w.people.length;
+
+/** อาคารนี้ถูกล็อกเพราะยังมีคนไม่มีเตียงหรือไม่ : OPENING.alwaysOpen วางได้เสมอ · อย่างอื่นรอให้ทุกคนมีเตียง */
+export const lockedByShelter = (w, type) => !shelterReady(w) && !OPENING.alwaysOpen.includes(type);
+
+/** เงื่อนไข "ทุกคนมีเตียง" ครบครั้งแรก : ตั้งธง จด history ครั้งเดียว (type 'shelter' · building = ที่พักชนิดล่าสุดที่เสร็จ · unlocks = อาคารที่เพิ่งปลดล็อก) · เรียกตอนที่พักเสร็จและทุกเช้า */
+export function noteShelter(w) {
+  if (!OPENING.shelterFirst || w.shelterDone || bedCapacity(w) < w.people.length) return;
+  w.shelterDone = true;
+  const bed = [...w.sites].reverse().find((s) => isDone(s) && !s.cancelled && BUILDINGS[s.type].beds);
+  const unlocks = Object.values(BUILDINGS).filter((b) => b.id !== START.hub && b.stage <= w.stage && !OPENING.alwaysOpen.includes(b.id)).map((b) => b.id);
+  w.history.push({ tick: w.tick, type: 'shelter', building: bed ? bed.type : OPENING.alwaysOpen[1], unlocks });
+}
+
+/** วางได้ไหม : { ok, reason? } · ลำดับตรวจ : ชนิดอาคาร → ในแผนที่ → ปลดล็อก (ด่าน) → หมอก → ช่องมี site → ที่พักก่อน (shelter_first) → ชนิดช่อง
+ *  occ (ไม่บังคับ) = ผลของ occupiedTiles(w) ใช้ตอนตรวจทั้งแผนที่ซ้ำ ๆ */
+export function canPlace(w, building, tile, occ = occupiedTiles(w), auto = false) {
+  const def = Object.hasOwn(BUILDINGS, building) ? BUILDINGS[building] : null;
+  if (!def || building === START.hub) return { ok: false, reason: PLACE_REASON.unknownBuilding };
+  if (def.auto && !auto) return { ok: false, reason: PLACE_REASON.autoOnly };
+  const t = Number.isInteger(tile) ? w.map.tiles[tile] : null;
+  if (!t) return { ok: false, reason: PLACE_REASON.outOfMap };
+  if (def.stage > w.stage) return { ok: false, reason: PLACE_REASON.locked };
+  if (w.vis[tile] !== 1) return { ok: false, reason: PLACE_REASON.fog };
+  if (siteSpan(w.map, { type: building, tile }).some((i) => occ.has(i))) return { ok: false, reason: PLACE_REASON.occupied };
+  if (lockedByShelter(w, building)) return { ok: false, reason: PLACE_REASON.shelterFirst };
+  if (!def.biomes.some((b) => (BIOME_TILES[b] || []).includes(t.type))) return { ok: false, reason: PLACE_REASON.wrongTerrain };
+  if (def.faces) {   // หันหน้าเข้าผนังต่างระดับ (ลานหิน เหมือง)
+    const f = isWalkable(w, t) ? faceFor(w, def, t) : { reason: PLACE_REASON.noRise };
+    if (f.reason) return { ok: false, reason: f.reason };
+  }
+  if (def.climbs && (!isWalkable(w, t) || cliffFace(w.map, t) < 0)) return { ok: false, reason: PLACE_REASON.noCliff };   // นั่งร้าน : ต้องอยู่ตีนผา
+  if (def.lick && nearVillage(w, t)) return { ok: false, reason: PLACE_REASON.tooCloseVillage };   // โป่งเกลือ : กวางหนีคน
+  if (BUILD.noRim && t.type !== 'stream' && isRim(w.map, t)) return { ok: false, reason: PLACE_REASON.onSlope };   // ขอบลาด : อาคารลอยเหนือขั้นบันได
+  return { ok: true };
+}
+
+/** ช่อง t ใกล้ที่พัก (เตียง) หรือกองไฟ (ที่วางแล้วหรือกำลังสร้าง) ในระยะ LICK.minVillageDist ไหม */
+const nearVillage = (w, t) => w.sites.some((s) => !s.cancelled && (BUILDINGS[s.type].beds || s.type === 'campfire') && hexDist(w.map.tiles[s.tile], t) < LICK.minVillageDist);
+
+/** วาง site ใหม่ที่ขั้น planned · คืน { ok, siteId } หรือ { ok:false, reason } · ไม่หักวัสดุ (วัสดุมาจากการขน) */
+export function placeSite(w, building, tile, auto = false) {
+  const check = canPlace(w, building, tile, occupiedTiles(w), auto);
+  if (!check.ok) return check;
+  const site = makeSite(w, building, tile, STAGE_PLANNED);
+  if (BUILDINGS[building].climbs) site.face = cliffFace(w.map, w.map.tiles[tile]);   // ทิศที่หันไปหาผา · คงไว้ตลอดอายุอาคาร
+  if (BUILDINGS[building].faces) site.face = faceFor(w, BUILDINGS[building], w.map.tiles[tile]).face;   // ทิศที่หันเข้าผนัง (null = เหมืองปล่อง)   // ทิศที่หันไปหาผา · คงไว้ตลอดอายุอาคาร
+  dropFromZones(w, tile);   // วางอาคารทับเขตปลูกป่า : ช่องหลุดจากเขตของเรือนทุกหลัง
+  w.sites.push(site);
+  return { ok: true, siteId: site.id };
+}
+
+/** นั่งร้านที่ชาวบ้านตั้งเอง (งานประจำเช้า) : นักหาแร่ปักป้ายแร่ไว้ที่ตีนผา (w.oreSigns ที่ res ไม่ว่าง) = คำขอ → ปักนั่งร้านที่ช่องของป้ายนั้น (sign.site = id) เรียงตามลำดับที่ปักป้าย · ทีละหลัง (มีหลังที่ยังสร้างอยู่ = รอ) · ช่องบนเดินถึงแล้วไม่ต้องตั้ง */
+export function planScaffold(w) {
+  if (w.stage < BUILDINGS[AUTO_SCAFFOLD].stage || w.sites.some((s) => s.type === AUTO_SCAFFOLD && isBuilding(s))) return;
+  const reach = reachFromStart(w);
+  for (const sign of w.oreSigns || []) {
+    const foot = w.map.tiles[sign.tile], up = neighbor(w.map, foot, cliffFace(w.map, foot));
+    if (!sign.res.length || sign.site || !up || reach[up.idx]) continue;
+    const r = placeSite(w, AUTO_SCAFFOLD, sign.tile, true);
+    if (!r.ok) continue;
+    sign.site = r.siteId;
+    return;
+  }
+}
+const AUTO_SCAFFOLD = 'cliff_scaffold';
+
+/** ลบ site ที่ถูกยกเลิกและของหมดแล้ว (stock, held, coming ว่าง) · คืน true เมื่อลบ */
+export function retireIfEmpty(w, site) {
+  if (!site.cancelled || sumOf(site.stock) || sumOf(site.held) || sumOf(site.coming)) return false;
+  const i = w.sites.indexOf(site);
+  if (i >= 0) w.sites.splice(i, 1);
+  return true;
+}
+
+/** ยกเลิก site ที่ยังไม่เสร็จ : เลิกงาน แล้วของใน stock กลายเป็นคำขอขนกลับ (haulRequests kind 'store')
+ *  site ค้างอยู่จนของหมด แล้วช่องว่าง · วัสดุที่ถูกใช้ไปแล้วในขั้นที่จบ (ledger.used) ไม่คืน */
+export function cancelSite(w, siteId) {
+  const site = siteById(w, siteId);
+  if (!site || site.cancelled) return { ok: false, reason: CANCEL_REASON.noSite };
+  if (isDone(site)) return { ok: false, reason: CANCEL_REASON.alreadyDone };
+  site.cancelled = true;
+  site.workers = [];
+  retireIfEmpty(w, site);
+  return { ok: true, siteId };
+}
+
+// ====================== ความต้องการของขั้น ======================
+/** วัสดุที่ขั้นนั้นต้องมีอยู่ใน stock : framing = ครึ่งแรก (ปัดขึ้น) · finishing = ส่วนที่เหลือ · ขั้นอื่น = ไม่ต้อง */
+export function stageNeed(site, stage = site.stage) {
+  const cost = BUILDINGS[site.type].cost, out = {};
+  if (!WORK_BUILD_STAGES.includes(stage)) return out;
+  for (const [res, n] of Object.entries(cost)) {
+    const frame = Math.ceil(n * BUILD.frameShare), need = stage === STAGE_FRAMING ? frame : n - frame;
+    if (need > 0) out[res] = need;
+  }
+  return out;
+}
+
+/** ของครบสำหรับขั้นนี้ไหม (stock ≥ stageNeed ทุกชนิด) */
+export const materialsReady = (site) => Object.entries(stageNeed(site)).every(([res, n]) => (site.stock[res] || 0) >= n);
+
+/** นาทีแรงงานรวมของอาคาร = workTime × hoursPerWorkTime ชั่วโมง */
+export const totalLaborMin = (type) => BUILDINGS[type].workTime * BUILD.hoursPerWorkTime * MIN_PER_HOUR;
+
+/** นาทีแรงงานของขั้นปัจจุบัน : clearing ตามของในช่อง ณ ตอนเข้าขั้น · framing/finishing แบ่งตาม frameLaborShare */
+export function stageTotal(site) {
+  if (site.stage === STAGE_CLEARING) return site.clear ? site.clear.total : 0;
+  if (site.stage === STAGE_FRAMING) return totalLaborMin(site.type) * BUILD.frameLaborShare;
+  if (site.stage === STAGE_FINISHING) return totalLaborMin(site.type) * (1 - BUILD.frameLaborShare);
+  return 0;
+}
+
+/** ความคืบหน้าของขั้นปัจจุบัน 0..1 (done = 1) */
+export function stageProgress(site) {
+  if (isDone(site)) return 1;
+  const total = stageTotal(site);
+  return total > 0 ? Math.min(1, site.progress / total) : 0;
+}
+
+/** สิ่งที่ทำให้ site หยุดรอ : 'materials' | 'cancelled' | null */
+export function blockedBy(site) {
+  if (site.cancelled) return 'cancelled';
+  if (WORK_BUILD_STAGES.includes(site.stage) && !materialsReady(site)) return 'materials';
+  return null;
+}
+
+// ====================== ถางที่ ======================
+const clearHoursOf = (w, tile, trees, rocks) => {
+  const ground = w.cover[tile] === COVER_GRASS ? BUILD.clearHours.grass : BUILD.clearHours.bare;
+  return trees * BUILD.clearHours.tree + rocks * BUILD.clearHours.rock + ground;
+};
+
+/** เข้าขั้น clearing : บันทึกแผนถาง (จำนวนต้นไม้/หินในช่อง ณ ตอนนี้) และนาทีรวม */
+function enterClearing(w, site) {
+  const span = siteSpan(w.map, site), trees = span.reduce((n, i) => n + w.trees[i], 0), rocks = span.reduce((n, i) => n + w.rocks[i], 0);
+  site.stage = STAGE_CLEARING;
+  site.progress = 0;
+  site.clear = { trees, rocks, treesCut: 0, rocksCut: 0, total: clearHoursOf(w, site.tile, trees, rocks) * MIN_PER_HOUR };
+}
+
+/** ตัดต้นไม้/งัดหินที่ทำเสร็จตามแรงงานที่ลงไป : ต้นไม้ก่อน แล้วหิน · ของเข้า site.stock และ ledger.gathered */
+function applyClearing(w, site) {
+  const c = site.clear, treeMin = BUILD.clearHours.tree * MIN_PER_HOUR, rockMin = BUILD.clearHours.rock * MIN_PER_HOUR;
+  const treesDone = Math.min(c.trees, Math.floor((site.progress + EPS) / treeMin));
+  const rocksDone = Math.min(c.rocks, Math.floor((site.progress + EPS - c.trees * treeMin) / rockMin));
+  for (; c.treesCut < treesDone; c.treesCut++) removeNature(w, site, 'trees', 'wood', NATURE.woodPerTree);
+  for (; c.rocksCut < rocksDone; c.rocksCut++) removeNature(w, site, 'rocks', 'stone', NATURE.stonePerRock);
+}
+
+/** เอาของธรรมชาติออกจากช่อง 1 ชิ้น (ถ้ายังมี) แล้วเอาวัสดุเข้า stock ของ site */
+function removeNature(w, site, arr, res, units) {
+  const tile = siteSpan(w.map, site).find((i) => w[arr][i] > 0);
+  if (tile === undefined) return;
+  if (arr === 'trees') dropTree(w, tile); else w[arr][tile] -= 1;
+  bump(site.stock, res, units);
+  ledgerAdd(w, res, 'gathered', units);
+  w.rev.nature += 1;
+}
+
+function finishClearing(w, site) {
+  applyClearing(w, site);
+  w.cover[site.tile] = COVER_BARE;
+  w.rev.nature += 1;
+}
+
+// ====================== เครื่องสถานะของขั้น ======================
+/** ใช้วัสดุของขั้นที่จบ : หักจาก stock · ledger.used */
+function consume(w, site) {
+  for (const [res, n] of Object.entries(stageNeed(site))) {
+    const got = Math.min(n, site.stock[res] || 0);   // labor ตรวจ materialsReady ก่อนทุกก้าว : ปกติ got = n
+    bump(site.stock, res, -got);
+    ledgerAdd(w, res, 'used', got);
+  }
+}
+
+/** อาคารเสร็จ : ล้างความต้องการ · ขอแบ่งอาชีพใหม่ · ที่พักเสร็จ = ขอจัดบ้านใหม่ (w.homesDirty · step.js) และตรวจว่าทุกคนมีเตียงแล้วหรือยัง · คอกได้สัตว์เริ่มต้น */
+function onBuilt(w, site) {
+  site.need = {};
+  site.workers = [];
+  w.rolesDirty = true;   // อาคารใหม่อาจต้องมีคนประจำ และช่างว่างลง : แบ่งอาชีพใหม่ทันที (step.js)
+  if (BUILDINGS[site.type].beds) { w.homesDirty = true; noteShelter(w); }
+  clearRouteCache(w);
+  if (site.type === 'pen') site.herd = PEN.startHerd;
+}
+
+/** ขั้นปัจจุบันครบแรงงานแล้ว → เข้าขั้นถัดไป */
+function completeStage(w, site) {
+  if (site.stage === STAGE_CLEARING) finishClearing(w, site);
+  else consume(w, site);
+  site.stage = BUILD.stages[BUILD.stages.indexOf(site.stage) + 1];
+  site.progress = 0;
+  if (isDone(site)) onBuilt(w, site);
+}
+
+/** ช่างลงมือ `minutes` นาที (นาทีแรงงานของคนหนึ่งคน) : คืนนาทีที่ใช้จริง
+ *  planned → เข้า clearing เอง · วัสดุของขั้น framing/finishing ไม่ครบ = ไม่เพิ่ม progress (I4) · ข้ามขั้นต่อได้ในการเรียกเดียว */
+export function labor(w, site, minutes) {
+  let left = minutes, spent = 0;
+  while (left > EPS && isBuilding(site)) {
+    if (site.stage === STAGE_PLANNED) { enterClearing(w, site); continue; }
+    if (blockedBy(site)) break;
+    const step = Math.min(left, stageTotal(site) - site.progress);
+    site.progress += step;
+    left -= step;
+    spent += step;
+    if (site.stage === STAGE_CLEARING) applyClearing(w, site);
+    if (site.progress >= stageTotal(site) - EPS) completeStage(w, site);
+  }
+  return spent;
+}
+
+/** ช่างเข้าทำงาน : ไม่เกิน maxBuilders · ช่างคนแรกพา site จาก planned เข้า clearing · คืน true เมื่อรับได้ */
+export function addWorker(w, site, personId) {
+  if (!isBuilding(site)) return false;
+  if (site.workers.includes(personId)) return true;
+  if (site.workers.length >= BUILD.maxBuilders) return false;
+  site.workers.push(personId);
+  if (site.stage === STAGE_PLANNED) enterClearing(w, site);
+  return true;
+}
+export function removeWorker(site, personId) {
+  site.workers = site.workers.filter((id) => id !== personId);
+}
+
+// ====================== วัสดุ : stock / held / coming ======================
+/** ของที่จองให้คนมารับได้ = stock − held */
+export const available = (site, res) => Math.max(0, (site.stock[res] || 0) - (site.held[res] || 0));
+
+/** จองของที่ต้นทางให้คนที่กำลังเดินมารับ · ของชิ้นเดียวจองได้ครั้งเดียว · คืน true เมื่อจองได้ครบ n */
+export function reserve(site, res, n) {
+  if (n <= 0 || available(site, res) < n) return false;
+  bump(site.held, res, n);
+  return true;
+}
+
+/** ที่ว่างที่ปลายทางสำหรับของชนิดนี้ : site ก่อสร้าง = ที่ขั้นปัจจุบันยังขาด · คลัง = storageCap ที่เหลือ · ที่ทำงานที่คนประจำแบกของกลับมาวาง (yields) = outputCap ที่เหลือ · อาคารผลิตที่เสร็จ = stockTarget ที่ยังไม่ถึง · อื่น ๆ = 0 */
+export function roomFor(site, res) {
+  const have = (site.stock[res] || 0) + (site.coming[res] || 0);
+  if (isBuilding(site)) return Math.max(0, (stageNeed(site)[res] || 0) - have);
+  if (site.cancelled) return 0;
+  const def = BUILDINGS[site.type], cap = def.storageCap;
+  if (def.yields && def.yields.includes(res)) return Math.max(0, outputCapOf(site) - def.yields.reduce((n, r) => n + (site.stock[r] || 0) + (site.coming[r] || 0), 0));
+  if (!cap) return Math.max(0, stockTarget(site, res) - have);
+  return Math.max(0, cap - sumOf(site.stock) - sumOf(site.coming));
+}
+
+/** จองที่ว่างที่ปลายทางให้ของที่กำลังเดินมาส่ง · เกินที่ว่าง = ปฏิเสธ */
+export function reserveRoom(site, res, n) {
+  if (n <= 0 || roomFor(site, res) < n) return false;
+  bump(site.coming, res, n);
+  return true;
+}
+
+/** ปล่อยการจอง : kind = 'held' | 'coming' (คนตายหรือเปลี่ยนงานกลางทาง) */
+export function release(w, site, kind, res, n) {
+  bump(site[kind], res, -Math.min(n, site[kind][res] || 0));
+  retireIfEmpty(w, site);
+}
+
+/** คนมารับของที่จองไว้ : คืนจำนวนที่ได้จริง (≤ n ≤ held) · ของย้ายไปอยู่ในมือคน (carry) ledger จึงไม่เปลี่ยน */
+export function take(w, site, res, n) {
+  const got = Math.min(n, site.held[res] || 0, site.stock[res] || 0);
+  if (got <= 0) return 0;
+  bump(site.held, res, -got);
+  bump(site.stock, res, -got);
+  retireIfEmpty(w, site);
+  return got;
+}
+
+/** คนส่งของถึงที่ : เพิ่ม stock และลดการจอง coming · คืนจำนวนที่ส่ง */
+export function deliver(w, site, res, n) {
+  if (n <= 0) return 0;
+  bump(site.stock, res, n);
+  bump(site.coming, res, -Math.min(n, site.coming[res] || 0));
+  return n;
+}
+
+// ====================== อาคารผลิต : สิ่งที่ต้องมี และงานที่รออยู่ (ใบ D2) ======================
+/** ค่าที่ไม่อยู่ใน gameDb : รอบผลิตของวัตถุดิบที่ขนไว้ล่วงหน้า · จำนวนวันอาหารสัตว์ที่ขนไว้ในคอก · ชนิดคำขอขนของกองไฟ */
+const INPUT_BATCH = 2, PEN_FEED_DAYS = 2, FIRE_KIND = 'fire', MEAL_KIND = 'meal';
+const FIRE_FUEL = 'wood', PEN_FEED = 'food', FOOD = 'food', HIDE = 'hide';
+export const STAFF_KINDS = Object.freeze(['operate', 'tend', 'craft']);
+const PEN_FEED_KEEP = Math.ceil(PEN.maxHerd * PEN.foodPerAnimalDay * PEN_FEED_DAYS);
+/** นาทีดูแลต่อวันที่ถือว่าครบ (ตาม FARM / PEN) */
+export const TEND_MIN = { farm: FARM.tendHoursPerDay * MIN_PER_HOUR, pen: PEN.tendHoursPerDay * MIN_PER_HOUR };
+export const CROP = Object.freeze({ empty: 0, sown: 1, growing: 2, ripe: 3 });
+
+/** ใบสั่งประดิษฐ์ที่ทำที่อาคารนี้ได้ : { recipe, n } หรือ null */
+const orderHere = (s) => {
+  const o = s.prod.order, r = o && o.n > 0 ? RECIPES[o.recipe] : null;
+  return r && r.at.includes(s.type) ? o : null;
+};
+const orderNeed = (s, res) => { const o = orderHere(s); return o ? (RECIPES[o.recipe].inputs[res] || 0) * o.n : 0; };
+
+/** ของ res ที่อาคารผลิตที่เสร็จแล้วควรมีไว้ในกอง (ขนมาให้) : กองไฟ = ฟืนเต็ม FIRE.capacity · คอก = อาหารสัตว์ · เตา = inputs × INPUT_BATCH · บวกวัตถุดิบของใบสั่งประดิษฐ์ที่รออยู่ */
+export function stockTarget(s, res) {
+  if (s.type === 'campfire') return res === FIRE_FUEL ? FIRE.capacity : res === FOOD ? s.prod.meal || 0 : 0;
+  if (needsBlanket(s)) return res === HIDE ? 1 : 0;
+  if (s.type === 'pen') return res === PEN_FEED ? PEN_FEED_KEEP : 0;
+  const need = (BUILDINGS[s.type].inputs || {})[res];
+  return (need ? need * INPUT_BATCH : 0) + orderNeed(s, res);
+}
+const targetRes = (s) => {
+  if (s.type === 'campfire') return [FIRE_FUEL, FOOD];
+  if (needsBlanket(s)) return [HIDE];
+  if (s.type === 'pen') return [PEN_FEED];
+  const o = orderHere(s);
+  return [...new Set([...Object.keys(BUILDINGS[s.type].inputs || {}), ...(o ? Object.keys(RECIPES[o.recipe].inputs) : [])])];
+};
+const isWorking = (s) => isDone(s) && !s.cancelled;
+/** บ้านที่ยังไม่มีผ้าห่มหนัง : มีเตียง ไม่ใช่คลัง/ถ้ำ (ถ้ำอุ่นอยู่แล้วด้วย warmRadius) และ site.blankets ยังเป็น 0 · ต้องการ hide 1 ผืน (ใบ D3) */
+const needsBlanket = (s) => { const d = BUILDINGS[s.type]; return !!d.beds && !d.storageCap && !d.warmRadius && s.blankets === 0; };
+
+/** บ้านที่ยังขาดผ้าห่ม นับเป็นหน่วย hide ที่ต้องกันไว้ (หักที่อยู่ในกองบ้านหรือกำลังมาแล้ว) */
+const blanketGap = (w) => w.sites.reduce((n, s) => n + (isWorking(s) && needsBlanket(s) ? Math.max(0, 1 - (s.stock[HIDE] || 0) - (s.coming[HIDE] || 0)) : 0), 0);
+/** hide ที่ลานฟอกหนังรับได้ : hide ในคลังและค้างตามที่ทำงานรวม หักที่ต้องกันไว้ทำผ้าห่มบ้านที่ยังขาด (ผ้าห่มก่อนหนังฟอกเสมอ) */
+export const hideSpare = (w) => Math.max(0, storedOf(w, HIDE) + spareOf(w, HIDE) - blanketGap(w));
+const isTannery = (s, res) => s.type === 'tannery' && res === HIDE;
+
+/** ผลผลิตค้างที่อาคารได้สูงสุด (H11 : อาคารใหม่ตั้งเองใน BUILDINGS[].outputCap) */
+export const outputCapOf = (s) => BUILDINGS[s.type].outputCap ?? BUILD.outputCap;
+/** ผลผลิตค้างที่เตายังไม่ถูกขนไปรวมกี่หน่วย */
+const outputsHeld = (s) => Object.keys(BUILDINGS[s.type].outputs || {}).reduce((n, res) => n + (s.stock[res] || 0), 0);
+const hasInputs = (s) => Object.entries(BUILDINGS[s.type].inputs || {}).every(([res, n]) => (s.stock[res] || 0) >= n);
+
+/** เตา (kiln/smelter) เดินรอบผลิตได้ไหม : มีวัตถุดิบครบในกอง และ (กำลังอยู่กลางรอบ หรือผลผลิตค้างยังไม่ถึง outputCap) */
+export const outputOpen = (s) => s.prod.cycle > 0 || outputsHeld(s) < outputCapOf(s);
+export const canOperate = (s) => isWorking(s) && !!BUILDINGS[s.type].cycleMin && hasInputs(s) && outputOpen(s);
+
+/** งานของแปลง : 'sow' (ว่าง) · 'harvest' (สุก) · 'tend' (โตอยู่และวันนี้ดูแลยังไม่ครบ) · null */
+export function cropAction(s) {
+  if (s.crop === CROP.empty) return 'sow';
+  if (s.crop === CROP.ripe) return 'harvest';
+  return s.prod.tended < TEND_MIN.farm - EPS ? 'tend' : null;
+}
+
+/** ใบสั่งประดิษฐ์ที่ทำได้ตอนนี้ไหม : มีคำสั่ง · ทำที่อาคารนี้ได้ · ของใน stock ครบ */
+export function craftReady(s) {
+  const o = s.prod.order, r = o && RECIPES[o.recipe];
+  return !!r && o.n > 0 && isWorking(s) && r.at.includes(s.type) && Object.entries(r.inputs).every(([res, n]) => available(s, res) >= n);
+}
+
+/** งานหลักของคนประจำอาคารนี้ตอนนี้ (operate | tend | null) · บ่อดิน ลานหิน (gathers) ทำเฉพาะตอนหมู่บ้านยังต้องการของนั้น (rawWanted) */
+function primaryWork(w, s) {
+  const def = BUILDINGS[s.type];
+  if (def.cycleMin) return canOperate(s) && (s.prod.cycle > 0 || gathersWanted(w, s)) ? 'operate' : null;
+  if (s.type === 'farm') return cropAction(s) ? 'tend' : null;
+  if (s.type === 'pen') return s.herd > 0 && s.prod.tended < TEND_MIN.pen - EPS ? 'tend' : null;
+  return null;
+}
+
+/** คำขอแรงงานของอาคารผลิต : หนึ่งงานหลัก + งานประดิษฐ์ถ้ามีใบสั่ง · free = slots − คนที่ถืองานที่ site (ทุกชนิด) */
+function staffRequests(w) {
+  const busy = new Map(), out = [];
+  for (const p of w.people) if (p.job && STAFF_KINDS.includes(p.job.kind)) busy.set(p.job.site, (busy.get(p.job.site) || 0) + 1);
+  for (const s of w.sites) {
+    const def = BUILDINGS[s.type], free = (def.slots ?? 1) - (busy.get(s.id) || 0), kind = isWorking(s) && free > 0 ? primaryWork(w, s) : null;
+    if (kind) out.push({ kind, site: s.id, role: def.role, free });
+    if (free > 0 && craftReady(s)) out.push({ kind: 'craft', site: s.id, role: RECIPES[s.prod.order.recipe].role, free });
+  }
+  return out;
+}
+
+/** ของ res ที่อาคารผลิตทั้งหมดยังขาดจาก stockTarget (ใช้ให้ forager รู้ว่าต้องเก็บเพิ่ม) */
+const productionShortage = (w, res) => w.sites.reduce((n, s) => n + (isWorking(s) ? Math.max(0, stockTarget(s, res) - (s.stock[res] || 0)) : 0), 0);
+
+// ====================== คำขอให้ agents ======================
+const priorityOf = (kind) => HAUL.priority.indexOf(kind);
+
+function buildRequests(s) {
+  const out = [];
+  if (!isBuilding(s)) return out;
+  for (const res of Object.keys(stageNeed(s))) {
+    const n = roomFor(s, res);
+    if (n > 0) out.push({ kind: 'build', res, to: s.id, n });
+  }
+  return out;
+}
+
+/** ของที่ควรขนออกจาก site : ถูกยกเลิก = ทั้งหมด · อาคารเสร็จที่ไม่ใช่คลัง = ส่วนที่เกิน stockTarget (ผลผลิต ของเหลือ) · คลังและขั้นก่อสร้าง = 0 */
+function storeSurplus(s, res) {
+  if (s.cancelled) return available(s, res);
+  if (!isDone(s) || BUILDINGS[s.type].storageCap) return 0;
+  return Math.max(0, available(s, res) - stockTarget(s, res));
+}
+
+function storeRequests(s) {
+  return Object.keys(s.stock).map((res) => ({ kind: 'store', res, from: s.id, to: null, n: storeSurplus(s, res) })).filter((r) => r.n > 0);
+}
+
+/** ขนวัตถุดิบ/ฟืนเข้าอาคารผลิตที่เสร็จแล้ว : campfire = fire · อื่น ๆ = input */
+function inputRequests(w, s) {
+  if (!isDone(s) || s.cancelled || BUILDINGS[s.type].storageCap) return [];
+  const room = (res) => (isTannery(s, res) ? Math.min(roomFor(s, res), hideSpare(w) - (s.coming[res] || 0)) : roomFor(s, res));
+  const kindOf = (res) => (s.type !== 'campfire' ? 'input' : res === FOOD ? MEAL_KIND : FIRE_KIND);
+  return targetRes(s).map((res) => ({ kind: kindOf(res), res, to: s.id, n: room(res) })).filter((r) => r.n > 0);
+}
+
+/** คำขอขน : [{ kind, res, to, n, from? }] เรียงตาม HAUL.priority แล้ว id
+ *  build = ขนวัสดุมาที่ site ที่ขั้นขาดอยู่ (หักของที่กำลังมาแล้ว) · fire = เติมฟืนกองไฟถึง FIRE.capacity · input = ขนวัตถุดิบเข้าอาคารผลิต/อาหารเข้าคอก
+ *  store = ขนของค้างจาก site ที่ถูกยกเลิก (หรือผลผลิตและของเกินจากอาคารเสร็จ) กลับคลัง */
+export function haulRequests(w) {
+  const reqs = [];
+  for (const s of w.sites) reqs.push(...buildRequests(s), ...inputRequests(w, s), ...storeRequests(s));
+  const key = (r) => (r.to ?? r.from);
+  return reqs.sort((a, b) => priorityOf(a.kind) - priorityOf(b.kind) || key(a) - key(b) || a.res.localeCompare(b.res));
+}
+
+/** คำขอแรงงาน : [{ kind, site, role, free }] · clear = site ที่ยังไม่เริ่ม/กำลังถางที่ · build = ขั้น framing/finishing ที่วัสดุครบ (ไม่ครบ = ไม่ขอช่าง)
+ *  free = ที่ว่างสำหรับช่างอีกกี่คน · operate / tend / craft = งานของคนประจำอาคารผลิต (role = อาชีพประจำ) · free = slots − คนที่ถืองานที่ site นั้นอยู่ */
+export function workRequests(w) {
+  const reqs = [];
+  for (const s of w.sites) {
+    if (!isBuilding(s)) continue;
+    const free = BUILD.maxBuilders - s.workers.length;
+    if (free <= 0) continue;
+    if (s.stage === STAGE_PLANNED || s.stage === STAGE_CLEARING) reqs.push({ kind: 'clear', site: s.id, role: 'builder', free });
+    else if (!blockedBy(s)) reqs.push({ kind: 'build', site: s.id, role: 'builder', free });
+  }
+  reqs.push(...staffRequests(w));
+  return reqs.sort((a, b) => a.site - b.site);
+}
+
+/** ใกล้ที่สุดตามเส้นทางเดินจริงจาก nearTile ในหมู่ cands : เรียงด้วยระยะเส้นตรง (hexDist) ก่อน แล้วหาเส้นทางเฉพาะตัวที่ไปถึงได้ไม่เกิน PATH_CANDIDATES ตัว
+ *  หยุดเมื่อระยะเส้นตรงของตัวถัดไปไม่น้อยกว่าเส้นทางที่ดีที่สุดแล้ว (เส้นทางไม่มีทางสั้นกว่าเส้นตรง) · ไม่มีที่ไปถึงได้ = null */
+function nearestByRoute(w, nearTile, cands) {
+  const from = w.map.tiles[nearTile];
+  const ranked = cands.map((s) => ({ s, d: hexDist(from, w.map.tiles[s.tile]) })).sort((a, b) => a.d - b.d || a.s.id - b.s.id);
+  let best = null, bestLen = Infinity, tried = 0;
+  for (const { s, d } of ranked) {
+    if (d >= bestLen || tried >= PATH_CANDIDATES) break;
+    const stand = workTile(w, s), route = stand === null ? null : findRoute(w, nearTile, stand);
+    if (!route) continue;
+    tried += 1;
+    if (route.length < bestLen) { best = s; bestLen = route.length; }
+  }
+  return best;
+}
+
+const isStorage = (s) => isDone(s) && !!BUILDINGS[s.type].storageCap;
+
+/** ผลผลิตที่ที่ทำงานหยิบไปได้ (ของในกอง − ที่จอง − ที่อาคารต้องเก็บไว้ใช้เอง) · ไม่ใช่ที่ทำงานที่มีผลผลิต = 0 */
+export function spareAt(s, res) {
+  const def = BUILDINGS[s.type], makes = (def.yields || []).includes(res) || res in (def.outputs || {});
+  return makes && isWorking(s) && !def.storageCap ? Math.max(0, available(s, res) - stockTarget(s, res)) : 0;
+}
+/** ผลผลิตชนิด res ที่ค้างอยู่ตามที่ทำงานทั้งหมู่บ้าน (ยังไม่ถูกขนเข้าคลัง) */
+export const spareOf = (w, res) => w.sites.reduce((n, s) => n + spareAt(s, res), 0);
+
+/** site ที่มีของชนิด res ว่าง (stock − held ≥ n) ใกล้ช่อง nearTile ที่สุดตามเส้นทางเดิน : คลังที่เสร็จแล้ว หรือ site ที่ถูกยกเลิก
+ *  ไม่มี = ที่ทำงานที่มีผลผลิตค้าง (คัมภีร์ 13 "เส้นทางของ" ข้อยกเว้น : หยิบจากที่ทำงานที่ใกล้ที่สุดเมื่อคลังกลางไม่มี) · exclude = id ของปลายทาง (ไม่หยิบจากตัวเอง) · ไปไม่ถึง = null */
+export function findSource(w, res, nearTile, n = 1, exclude = null) {
+  const stored = nearestByRoute(w, nearTile, w.sites.filter((s) => (isStorage(s) || s.cancelled) && s.id !== exclude && available(s, res) >= n));
+  return stored || nearestByRoute(w, nearTile, w.sites.filter((s) => s.id !== exclude && spareAt(s, res) >= n));
+}
+
+/** คลังที่เสร็จแล้วและมีที่ว่างรับของชนิด res อย่างน้อย n ใกล้ช่อง nearTile ที่สุดตามเส้นทางเดิน · ไม่มี = null */
+export function findSink(w, res, nearTile, n = 1) {
+  return nearestByRoute(w, nearTile, w.sites.filter((s) => isStorage(s) && !s.cancelled && roomFor(s, res) >= n));
+}
+
+// ====================== เก็บจากธรรมชาติ (ใบ D1) ======================
+/** ชนิดของธรรมชาติที่หมดได้ : array ใน world · ที่เก็บไม้/หินที่เหลือของชิ้นที่กำลังเก็บ (w.nature) · หน่วยต่อชิ้น */
+const NATURE_SRC = {
+  tree: { arr: 'trees', left: 'woodLeft', per: NATURE.woodPerTree },
+  rock: { arr: 'rocks', left: 'stoneLeft', per: NATURE.stonePerRock },
+};
+/** เป้าอาหารสำรองและเกณฑ์รีบ (วันอาหารของทั้งหมู่บ้าน) · สำรองไม้/สมุนไพร (หน่วย) · ไม่อยู่ใน gameDb · ใช้เลือกชนิดที่ forager เก็บ */
+const FOOD_TARGET_DAYS = 5, FOOD_URGENT_DAYS = 2;
+/** ฤดูฝน (ก่อนหนาว) ตุนอาหารเพิ่มเป็นวันอาหารนี้ : หน้าหนาวเก็บของป่าได้ครึ่งเดียว (GATHER.food.seasonMult) */
+const PREWINTER_FOOD_DAYS = 9, PREWINTER_SEASON = 'rain';
+const foodTargetDays = (w) => (clockOf(w).season === PREWINTER_SEASON ? PREWINTER_FOOD_DAYS : FOOD_TARGET_DAYS);
+const RESERVE = FORAGE_RESERVE, SALT = 'salt';
+/** มีช่องเกลือที่เห็นแล้วและเดินถึงจากจุดเริ่มไหม (ไม่งั้นไม่นับเกลือเป็นของที่ต้องเก็บ : โควตาอาชีพจะเพี้ยน) */
+function saltReachable(w) {
+  const reach = reachFromStart(w), supply = supplyReader(w, SALT);
+  return w.map.tiles.some((t) => reach[t.idx] === 1 && supply(t) > 0);
+}
+const SITE_RES = ['wood', 'stone', 'clay'];
+
+/** สถานะธรรมชาติที่เปลี่ยนได้นอก typed array (สร้างเมื่อใช้ครั้งแรก · JSON ล้วน) : woodLeft/stoneLeft = ไม้/หินที่เหลือของชิ้นที่กำลังเก็บ (ไม่มี = เต็มชิ้น) · regrow = ช่อง → วันที่ตัดล่าสุด */
+export function natureOf(w) {
+  if (!w.nature) w.nature = { woodLeft: {}, stoneLeft: {}, regrow: {} };
+  return w.nature;
+}
+
+/** หน่วยที่ได้ต่อเที่ยวของ res ในฤดูนี้ (อาหารคูณ seasonMult ของ GATHER · อย่างน้อย 1) */
+export function gatherUnits(w, res) {
+  const g = GATHER[res], mult = g.seasonMult ? g.seasonMult[clockOf(w).season] : 1;
+  return Math.max(1, Math.round(g.units * mult));
+}
+
+const hasDone = (w, type) => w.sites.some((s) => s.type === type && isDone(s));
+
+
+/** ตัวอ่านของ res ที่ช่องหนึ่งยังเก็บได้กี่หน่วย (Infinity = ไม่หมด) · ตรวจเงื่อนไข "ต้องมีเตาก่อน" ครั้งเดียวแล้วใช้ซ้ำกับหลายช่อง (ลูปทั้งแผนที่) */
+export function supplyReader(w, res) {
+  const g = GATHER[res], src = NATURE_SRC[g.from], gated = !!g.needs && !hasDone(w, g.needs);
+  return (t) => {
+    if (gated || w.vis[t.idx] !== 1) return 0;
+    if (src && w[src.arr][t.idx] > 0) {
+      const left = natureOf(w)[src.left][t.idx] ?? src.per;
+      return (w[src.arr][t.idx] - 1) * src.per + left;
+    }
+    return g.tiles && g.tiles.includes(t.type) ? Infinity : 0;
+  };
+}
+
+/** ของ res ที่ช่องนี้ยังเก็บได้กี่หน่วย (Infinity = ไม่หมด) · ไม่รวมช่องมีอาคาร หมอก และสิ่งที่ต้องมีเตาก่อน */
+export const supplyAt = (w, res, t) => supplyReader(w, res)(t);
+
+/** เอาของ res ออกจากธรรมชาติที่ช่อง tile ได้ไม่เกิน n หน่วย : ลด trees/rocks · จดเวลาตัดต้นไม้ (เริ่มนับงอก) · ledger.gathered · คืนจำนวนที่ได้ */
+export function takeFromNature(w, res, tile, n) {
+  const src = NATURE_SRC[GATHER[res].from], nat = natureOf(w);
+  let got = 0;
+  while (src && got < n && w[src.arr][tile] > 0) {
+    const left = nat[src.left][tile] ?? src.per, take = Math.min(n - got, left);
+    got += take;
+    if (left - take > 0) nat[src.left][tile] = left - take;
+    else { delete nat[src.left][tile]; if (src.arr === 'trees') { dropTree(w, tile); addStump(w, tile); } else w[src.arr][tile] -= 1; }
+    if (src.arr === 'trees') nat.regrow[tile] = clockOf(w).dayIndex;
+    w.rev.nature += 1;
+  }
+  if (!src || got === 0) got = supplyAt(w, res, w.map.tiles[tile]) === Infinity ? n : 0;
+  ledgerAdd(w, res, 'gathered', got);
+  return got;
+}
+
+// ====================== ความต้องการของที่ต้องเก็บ ======================
+const storages = (w) => w.sites.filter((s) => isStorage(s) && !s.cancelled);
+export const storedOf = (w, res) => storages(w).reduce((n, s) => n + (s.stock[res] || 0), 0);
+
+/** หยิบของ res ออกจาก site ที่ไม่ถูกจอง (stock − held) ได้ไม่เกิน n แล้วลง ledger[key] (eaten | used) · คืนจำนวนที่ได้ (ใบ D3) */
+export function consumeAt(w, site, res, n, key) {
+  const got = Math.min(n, available(site, res));
+  if (got > 0) ledgerBump(w, site, res, -got, key);
+  return got;
+}
+
+/** หยิบของ res จากคลังที่เสร็จแล้ว เริ่มจากคลังที่ใกล้ช่อง nearTile (ระยะเส้นตรง) · ใช้กับมื้ออาหารที่ไม่มีกองไฟและสมุนไพรของหมอยา · คืนจำนวนที่ได้ */
+export function consumeStored(w, res, n, nearTile, key) {
+  const from = w.map.tiles[nearTile], list = storages(w).sort((a, b) => hexDist(from, w.map.tiles[a.tile]) - hexDist(from, w.map.tiles[b.tile]) || a.id - b.id);
+  let got = 0;
+  for (const s of list) got += consumeAt(w, s, res, n - got, key);
+  return got;
+}
+/** ของ res ที่คนกำลังเก็บ/แบกมาอยู่แล้ว (งาน gather ที่ยังไม่เสร็จ + ที่แบกอยู่) */
+const inflightOf = (w, res) => w.people.reduce((n, p) => n + (p.job && p.job.kind === 'gather' && p.job.res === res ? p.job.n : 0) + (p.carry && p.carry.res === res ? p.carry.n : 0), 0);
+
+/** ของ res ที่ site ที่กำลังสร้างยังขาด (ราคา − ของที่ใช้ไปแล้วของขั้นก่อน − stock ที่หน้างาน) + ที่อาคารผลิตที่เสร็จแล้วยังขาด */
+function siteShortage(w, res) {
+  let sum = 0;
+  for (const s of w.sites.filter(isBuilding)) {
+    const cost = BUILDINGS[s.type].cost[res] || 0, past = BUILD.stages.indexOf(s.stage) > BUILD.stages.indexOf(STAGE_FRAMING);
+    sum += Math.max(0, cost - (past ? Math.ceil(cost * BUILD.frameShare) : 0) - (s.stock[res] || 0));
+  }
+  return sum + productionShortage(w, res);
+}
+
+/** ของ res ที่ยังต้องผลิตเพิ่ม (ไซต์และเตาขาด + STOCKPILE − ในคลัง − ค้างตามที่ทำงาน − กำลังแบกมา) · คนตัดไม้ บ่อดิน ลานหินทำเฉพาะตอน > 0 */
+export const rawWanted = (w, res) => Math.max(0, siteShortage(w, res) + (STOCKPILE[res] || 0) - storedOf(w, res) - spareOf(w, res) - inflightOf(w, res));
+/** อาคารผลิตนี้ควรทำต่อไหม : บ่อดิน ลานหิน (gathers) = หมู่บ้านยังต้องการของ (rawWanted) · มี keep (เตาเผา) = ของในคลัง + ค้างที่ทำงานยังไม่ถึง keep · อื่น ๆ = ทำเสมอ */
+const gathersWanted = (w, s) => {
+  const def = BUILDINGS[s.type];
+  if (def.mines) { const v = mineVein(w, s); return !!v && rawWanted(w, v.res) > 0; }   // เหมือง : สายยังเหลือและเตาหลอมยังต้องการแร่ชนิดนั้น
+  if (def.keep) return Object.entries(def.keep).some(([res, n]) => storedOf(w, res) + spareOf(w, res) < n);
+  return !def.gathers || Object.keys(def.outputs).some((res) => rawWanted(w, res) > 0);
+};
+
+/** อาหารในคลัง + ที่กำลังเก็บมา ไม่ถึง FOOD_URGENT_DAYS วัน (ต่อหัว) */
+export const foodUrgent = (w) => (storedOf(w, FOOD) + inflightOf(w, FOOD)) / Math.max(1, w.people.length) < FOOD_URGENT_DAYS;
+
+/** สิ่งที่ forager ควรเก็บ : { order: [res เรียงตามความเร่ง], trips } · กฎ : (1) อาหารเหลือ < FOOD_URGENT_DAYS วัน → อาหารก่อน (2) ของที่ site ก่อสร้างยังขาด (ไม้ หิน ดิน) มากสุดก่อน (3) อาหารถึงเป้า FOOD_TARGET_DAYS วัน (4) สำรองไม้/สมุนไพร
+ *  ความขาด = ที่ต้องมี − ของในคลัง − ที่กำลังเก็บ · trips = จำนวนเที่ยวที่ยังต้องเก็บ (ไม่เกินที่ว่างในคลัง) ใช้ตั้งโควตาอาชีพ */
+export function forageNeeds(w) {
+  const pop = Math.max(1, w.people.length), extra = { ...RESERVE, [FOOD]: pop * foodTargetDays(w) };
+  const deficit = (res, more = 0) => siteShortage(w, res) + more - storedOf(w, res) - spareOf(w, res) - inflightOf(w, res);
+  const sites = SITE_RES.filter((r) => deficit(r) > 0).sort((a, b) => deficit(b) - deficit(a) || SITE_RES.indexOf(a) - SITE_RES.indexOf(b));
+  const urgent = foodUrgent(w) ? [FOOD] : [];
+  const all = [...urgent, ...sites, FOOD, ...Object.keys(RESERVE).filter((r) => r !== SALT || saltReachable(w))];
+  const order = all.filter((r, i) => all.indexOf(r) === i && deficit(r, extra[r] || 0) > 0);
+  const raw = order.reduce((n, r) => n + Math.ceil(deficit(r, extra[r] || 0) / GATHER[r].units), 0);
+  const room = storages(w).reduce((n, s) => n + roomFor(s, FOOD), 0);
+  return { order, trips: Math.min(raw, Math.ceil(room / GATHER[FOOD].units)), foodShort: deficit(FOOD, pop * FOOD_TARGET_DAYS) > 0 };
+}
+
+// ====================== งานผลิต (ย้ายจาก production.js · DESIGN 7) ======================
+// รอบผลิตเตา · แปลงปลูก · คอกสัตว์ · กองไฟ · ประดิษฐ์ตาม RECIPES · ความต้องการคนประจำ · ความคืบหน้าเดินเฉพาะตอนมีคนยืนทำ (I4) · ผลผลิตและวัตถุดิบลง ledger เสมอ (I1)
+/** ค่าที่ไม่อยู่ใน gameDb : โตเท่าไรเมื่อวันนั้นไม่มีคนดูแลเลย (ตามสเปก "ครึ่งเดียว") · โตครบกี่ส่วนของ growDays ถึงเปลี่ยนจาก "หว่าน" เป็น "โต" */
+const UNTENDED_GROWTH = 0.5, SPROUT_SHARE = 0.5;
+/** วันที่ดูแลคอกครบในฤดูหนึ่ง ๆ ขั้นต่ำเพื่อให้สัตว์ออกลูก */
+const BREED_TEND_DAYS = Math.ceil(GAME_META.daysPerSeason / 2);
+/** อาชีพประจำที่ใบ D2 ลงมือได้ เรียงตามลำดับที่เติมก่อน (อาหารก่อน) · ยามและนักสำรวจ (ใบ E3) ทำงานตาม agents.js */
+const STAFF_ORDER = Object.freeze(['farmer', 'herder', 'woodcutter', 'forester', 'hunter', 'fisher', 'digger', 'potter', 'warrior', 'smoker', 'tanner', 'charburner', 'prospector', 'miner', 'smith', 'scout', 'healer']);
+const FUEL = 'wood';
+
+/** เพิ่ม/หักของใน stock แล้วลง ledger[key] ตามจำนวนที่เปลี่ยนจริง (หักได้ไม่เกินที่มี · I1) */
+const ledgerBump = (w, s, res, n, key) => {
+  const d = n < 0 ? -Math.min(-n, s.stock[res] || 0) : n;
+  bump(s.stock, res, d);
+  ledgerAdd(w, res, key, Math.abs(d));
+};
+
+// ====================== เตา : รอบผลิต ======================
+function finishCycle(w, s, def) {
+  for (const [res, n] of Object.entries(def.inputs)) ledgerBump(w, s, res, -n, 'used');
+  if (def.mines) { mineCycle(w, s); s.prod.cycle = 0; return; }
+  for (const [res, n] of Object.entries(def.outputs)) ledgerBump(w, s, res, n, def.gathers ? 'gathered' : 'made');
+  s.prod.cycle = 0;
+}
+
+/** คนประจำลงมือ `minutes` นาทีแรงงาน : วัตถุดิบไม่ครบ/ผลผลิตค้างเต็ม = ไม่คืบ · คืนนาทีที่ใช้จริง · ข้ามรอบต่อได้ในการเรียกเดียว */
+export function operateStep(w, s, minutes) {
+  const def = BUILDINGS[s.type];
+  let left = minutes, spent = 0;
+  while (left > EPS && canOperate(s) && (s.prod.cycle > 0 || gathersWanted(w, s))) {   // บ่อดิน ลานหิน เตาเผา : ของพอแล้วหยุดหลังจบรอบ
+    const step = Math.min(left, def.cycleMin - s.prod.cycle);
+    s.prod.cycle += step;
+    left -= step;
+    spent += step;
+    if (s.prod.cycle >= def.cycleMin - EPS) finishCycle(w, s, def);
+  }
+  return spent;
+}
+
+// ====================== แปลงปลูก คอกสัตว์ ======================
+/** เพิ่มนาทีดูแลของวันนี้ (ไม่เกินที่ครบวัน) · คืนนาทีที่ใช้จริง */
+function addTended(s, minutes) {
+  const step = Math.max(0, Math.min(minutes, TEND_MIN[s.type] - s.prod.tended));
+  s.prod.tended += step;
+  return step;
+}
+
+function harvest(w, s) {
+  ledgerBump(w, s, FOOD, FARM.yield, 'made');
+  s.crop = CROP.empty;
+  s.prod.growth = 0;
+  s.seeds = [];
+}
+
+function sow(w, s) {
+  scatterSeeds(w, s, FARM_SOW.spots);
+  s.crop = CROP.sown;
+  s.prod.growth = 0;
+}
+
+// ---------- นาหว่าน (H7) : จุดต้นข้าวเก็บใน s.seeds = [[ox, oy, size]] · ox oy = ระยะจากกึ่งกลางช่อง (หน่วยผัง) ----------
+const TWO_PI = Math.PI * 2, WOBBLE_WAVES = 3, SEED_DIGITS = 1000;
+const round3 = (v) => Math.round(v * SEED_DIGITS) / SEED_DIGITS;
+
+/** จุดต้นข้าว 1 จุดตกที่ไหน : มุมสุ่ม · รัศมีสุ่มแล้วดึงเข้ากลาง (centerBias) · ขอบแปลงผันผวนตามมุม (wobble 2 คลื่น + เฟสสุ่มประจำแปลง) ทำให้ขอบนาไม่เป็นวงกลมหรือสี่เหลี่ยม */
+function seedSpot(w, phase) {
+  const ang = rand(w) * TWO_PI, r = rand(w) ** FARM_SOW.centerBias, [lo, hi] = FARM_SOW.size;
+  const edge = 1 + FARM_SOW.edgeWobble * (Math.sin(ang * 2 + phase) * 0.6 + Math.sin(ang * WOBBLE_WAVES + phase * 2) * 0.4);
+  const reach = FARM_SOW.radius * edge * r;
+  return [round3(Math.cos(ang) * reach), round3(Math.sin(ang) * reach), round3(lo + rand(w) * (hi - lo))];
+}
+
+/** หว่านเพิ่มจนมีจุดครบ target (ไม่เกิน FARM_SOW.spots) · เฟสขอบแปลงสุ่มครั้งแรกแล้วจำไว้ใน s.prod.sowPhase */
+function scatterSeeds(w, s, target) {
+  s.seeds ??= [];
+  if (s.seeds.length >= target) return;
+  s.prod.sowPhase ??= round3(rand(w) * TWO_PI);
+  while (s.seeds.length < Math.min(target, FARM_SOW.spots)) s.seeds.push(seedSpot(w, s.prod.sowPhase));
+}
+
+/** งานของแปลง : หว่าน (sowHours) · เกี่ยว (harvestHours) · ดูแล (นับนาทีของวัน) */
+function farmStep(w, s, minutes) {
+  const action = cropAction(s);
+  if (!action) return 0;
+  if (action === 'tend') return addTended(s, minutes);
+  const total = (action === 'sow' ? FARM.sowHours : FARM.harvestHours) * MIN_PER_HOUR;
+  const step = Math.min(minutes, total - s.prod.cycle);
+  s.prod.cycle += step;
+  if (action === 'sow') scatterSeeds(w, s, Math.ceil(FARM_SOW.spots * Math.min(1, s.prod.cycle / total)));
+  if (s.prod.cycle < total - EPS) return step;
+  s.prod.cycle = 0;
+  if (action === 'sow') sow(w, s); else harvest(w, s);
+  return step;
+}
+
+/** ชาวไร่/คนเลี้ยงสัตว์ลงมือ `minutes` นาที (งาน tend) · ไม่มีอะไรให้ทำ = 0 */
+export function tendStep(w, s, minutes) {
+  if (s.type === 'farm') return farmStep(w, s, minutes);
+  return s.herd > 0 ? addTended(s, minutes) : 0;
+}
+
+// ====================== ประดิษฐ์ ======================
+/** ประดิษฐ์ตามใบสั่ง `s.prod.order` : ครบ hours แล้วหักวัตถุดิบ ได้ของ 1 ชิ้น (ลง made) · คืนนาทีที่ใช้จริง */
+export function craftStep(w, s, minutes) {
+  const order = s.prod.order, recipe = order && RECIPES[order.recipe];
+  if (!recipe || order.n <= 0) return 0;
+  if (!Object.entries(recipe.inputs).every(([res, n]) => (s.stock[res] || 0) >= n)) return 0;   // วัตถุดิบไม่ครบ = ไม่ลงมือ (I1 · I4)
+  const total = recipe.hours * MIN_PER_HOUR, step = Math.min(minutes, total - s.prod.craft);
+  s.prod.craft += step;
+  if (s.prod.craft < total - EPS) return step;
+  for (const [res, n] of Object.entries(recipe.inputs)) ledgerBump(w, s, res, -n, 'used');
+  ledgerBump(w, s, order.recipe, 1, 'made');
+  s.prod.craft = 0;
+  order.n -= 1;
+  if (order.n <= 0) s.prod.order = null;
+  return step;
+}
+
+// ====================== กองไฟ ======================
+/** เผา 1 tick : ท่อนฟืนหนึ่งท่อนไหม้ได้ 1 ÷ burnPerDay วัน · ท่อนหมดแล้วหยิบจาก stock ของกองไฟ (ลง used) · ไม่มีท่อน = ดับ */
+function burn(w, s, rate) {
+  const p = s.prod;
+  if (p.burn <= EPS && (s.stock[FUEL] || 0) > 0) {
+    ledgerBump(w, s, FUEL, -1, 'used');
+    p.burn = 1;
+  }
+  s.lit = p.burn > EPS;
+  if (s.lit) p.burn -= rate;
+}
+
+/** เผาฟืนของกองไฟทุกกองที่เสร็จแล้ว (เรียกทุก tick หลังคนทำงาน) */
+export function stepFires(w) {
+  const rate = FIRE.burnPerDay[clockOf(w).season] / GAME_META.ticksPerDay;
+  for (const s of w.sites) if (s.type === 'campfire' && isDone(s) && !s.cancelled) burn(w, s, rate);
+}
+
+// ====================== งานประจำเช้า ======================
+const seasonMult = (id) => SEASONS.find((x) => x.id === id).farmMult;
+
+/** แปลงโตของเมื่อวาน : วันละ farmMult ของฤดูนั้น × (ครึ่งเดียวถ้าไม่มีคนดูแล · เต็มเมื่อดูแลครบวัน) · สุกเมื่อสะสมถึง growDays */
+function growCrop(w, s, season) {
+  const p = s.prod;
+  if (s.crop !== CROP.empty && !(s.seeds && s.seeds.length)) scatterSeeds(w, s, FARM_SOW.spots);   // บันทึกเก่าที่ปลูกไว้ก่อนมีนาหว่าน
+  if (s.crop === CROP.sown || s.crop === CROP.growing) {
+    const care = UNTENDED_GROWTH + (1 - UNTENDED_GROWTH) * Math.min(1, p.tended / TEND_MIN.farm);
+    p.growth = Math.min(FARM.growDays, p.growth + seasonMult(season) * care);
+    s.crop = p.growth >= FARM.growDays - EPS ? CROP.ripe : p.growth >= FARM.growDays * SPROUT_SHARE ? CROP.growing : CROP.sown;
+  }
+  p.tended = 0;
+}
+
+/** สัตว์กินอาหารจาก stock ของคอก (ลง eaten · เศษเก็บใน feedDebt · จ่ายไม่ครบ = วันนั้นหิว) */
+function feedHerd(w, s) {
+  const p = s.prod;
+  p.feedDebt += s.herd * PEN.foodPerAnimalDay;
+  const whole = Math.floor(p.feedDebt + EPS), eat = Math.min(whole, available(s, FOOD));
+  if (eat > 0) ledgerBump(w, s, FOOD, -eat, 'eaten');
+  p.fed = eat >= whole;
+  p.feedDebt -= whole;
+}
+
+/** ต้นฤดู : ลูกเกิดตาม breedPerSeason แต่ไม่เกิน maxHerd ส่วนที่เกินถูกเชือด (slaughter) · ต้องกินครบเมื่อวานและดูแลครบอย่างน้อย BREED_TEND_DAYS วันในฤดูที่แล้ว */
+function breedHerd(w, s) {
+  const p = s.prod;
+  const ok = s.herd >= 2 && p.fed && p.tendDays >= BREED_TEND_DAYS;
+  p.tendDays = 0;
+  if (!ok) return;
+  const total = s.herd + PEN.breedPerSeason, excess = Math.max(0, total - PEN.maxHerd);
+  s.herd = total - excess;
+  if (excess > 0) {
+    ledgerBump(w, s, FOOD, PEN.slaughter.food * excess, 'made');
+    ledgerBump(w, s, HIDE, PEN.slaughter.hide * excess, 'made');
+  }
+}
+
+function dayPen(w, s, newSeason) {
+  const p = s.prod;
+  feedHerd(w, s);
+  if (p.tended >= TEND_MIN.pen - EPS) p.tendDays += 1;
+  p.tended = 0;
+  if (newSeason) breedHerd(w, s);
+}
+
+/** งานประจำเช้า (ก่อนแบ่งอาชีพ) : แปลงโต · สัตว์กิน · ออกลูกต้นฤดู · วันแรกของเกมยังไม่มีเมื่อวานให้นับ */
+export function dailyProduction(w) {
+  if (w.tick < GAME_META.ticksPerDay) return;
+  const season = clockOf(w.tick - GAME_META.ticksPerDay).season, newSeason = clockOf(w).day === 1;
+  for (const s of w.sites) {
+    if (!isDone(s) || s.cancelled) continue;
+    if (s.type === 'farm') growCrop(w, s, season);
+    else if (s.type === 'pen') dayPen(w, s, newSeason);
+  }
+}
+
+// ====================== คนประจำอาคาร ======================
+/** วัตถุดิบของเตานี้หาได้ครบในหมู่บ้านไหม (ในกอง + กำลังมา + ในคลัง) */
+function inputsReachable(w, s) {
+  return Object.entries(BUILDINGS[s.type].inputs).every(([res, n]) => (s.stock[res] || 0) + (s.coming[res] || 0) + (isTannery(s, res) ? hideSpare(w) : storedOf(w, res)) >= n);
+}
+
+/** อาคารนี้ต้องมีคนประจำวันนี้ไหม : กองไฟ แปลง = เสมอ · คอก = มีสัตว์ · เตา = ผลผลิตยังไม่ค้างเต็มและหาวัตถุดิบได้ครบ (บ่อดิน ลานหิน = หมู่บ้านยังต้องการของ)
+ *  ที่ทำงานที่แบกของกลับมาวาง (yields) = ยังมีที่วาง (คนตัดไม้ : หมู่บ้านยังต้องการไม้) · โรงตีอาวุธ = เฉพาะใบสั่ง (นับในใบสั่งแล้ว) */
+function needsStaff(w, s) {
+  const def = BUILDINGS[s.type];
+  if (!def.role || !STAFF_ORDER.includes(def.role) || def.staffOnOrder) return false;
+  if (def.cycleMin) return outputOpen(s) && inputsReachable(w, s) && gathersWanted(w, s);
+  if (def.keepTrees) return treesNear(w, s) < def.keepTrees || zoneRoom(w, s);
+  if (def.prospects) return prospectWanted(w, s);
+  if (def.yields) return def.yields.some((res) => roomFor(s, res) > 0) && def.yields.some((res) => !(res in STOCKPILE) || rawWanted(w, res) > 0);
+  return s.type === 'pen' ? s.herd > 0 : true;
+}
+
+/** ลำดับเติมคนประจำ : ด่าน 2 ขึ้นไปและยังมีแร่ที่ต้องหา = นักหาแร่ขึ้นมาก่อนอาชีพช่างและเตา (หลังอาชีพอาหาร) ไม่งั้นลำดับปกติ */
+const PROSPECT_STAGE = 2, PROSPECT_AFTER = 'fisher';
+export function staffOrder(w) {
+  if (w.stage < PROSPECT_STAGE || !oreToFind(w).length) return STAFF_ORDER;
+  const rest = STAFF_ORDER.filter((r) => r !== 'prospector'), at = rest.indexOf(PROSPECT_AFTER) + 1;
+  return [...rest.slice(0, at), 'prospector', ...rest.slice(at)];
+}
+
+/** คนประจำที่ต้องมีเช้านี้ : [[role, first, extra]] เรียงตาม STAFF_ORDER · first = คนแรกของแต่ละอาคาร (และใบสั่งประดิษฐ์ที่รออยู่ คนละ 1) · extra = slots ที่เหลือ
+ *  agents.js เติม first ของทุกอาชีพก่อน แล้วค่อยเติม extra (หมู่บ้านคนน้อยได้คนประจำครบทุกอาคารก่อนอาคารใดอาคารหนึ่งได้เต็ม slots) */
+export function staffNeeds(w) {
+  const first = {}, extra = {};
+  for (const s of w.sites) {
+    if (!isDone(s) || s.cancelled) continue;
+    const def = BUILDINGS[s.type], recipe = s.prod.order && RECIPES[s.prod.order.recipe];
+    if (needsStaff(w, s)) { first[def.role] = (first[def.role] || 0) + 1; extra[def.role] = (extra[def.role] || 0) + def.slots - 1; }
+    if (recipe) first[recipe.role] = (first[recipe.role] || 0) + 1;
+  }
+  return staffOrder(w).filter((r) => first[r] > 0).map((r) => [r, first[r], extra[r] || 0]);
+}

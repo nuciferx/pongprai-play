@@ -1,0 +1,252 @@
+// buildMenu.js — ลิ้นชักสร้างด้านล่าง (แบบ ข) + โหมดเลือกช่อง : แท็บ 7 หมวด · การ์ดอาคารพร้อมราคาและ "ใช้ทำอะไร" · อาคารที่ยังล็อกแสดงจางพร้อมเงื่อนไขปลด
+// อ่านโลกผ่าน buildWorldSummary / placementMask · เปลี่ยนโลกผ่าน deps.run(command) เท่านั้น · ไฮไลต์ช่อง วงรัศมี และเงาอาคารวาดโดย render ผ่าน deps.setOverlay (2D หรือ 3D)
+// เลือกช่อง : แตะช่องเขียวครั้งแรก = เลือก (ทอง + วงรัศมี) · แตะช่องเดิมซ้ำ = วาง · Esc หรือคลิกขวา = ยกเลิก
+import { BUILDINGS, RESOURCES, START, WORK_ZONE } from '../sim/gameDb.js';
+import { buildWorldSummary, placementMask, siteCard, zoneMask } from '../sim/summary.js';
+import { neighbor } from '../sim/map.js';
+import { buildingIconUrl, icon } from '../../assets/icons/icons.js';
+import { el, zoneLabel } from './modal.js';
+import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, REASON_TEXT, REASON_UNKNOWN } from './strings.js';
+
+/** หมวดของอาคารแต่ละชนิดในลิ้นชัก (คัมภีร์หัวข้อ 13 รอบ 3) · ที่เดียวของโปรเจกต์ · ไม่อยู่ในตาราง = หมวดส่วนกลาง
+ *  รายการการ์ดอ่านจาก BUILDINGS ของ sim : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
+const TAB_OF = Object.freeze({
+  tent: 'shelter', gable_house: 'shelter',
+  farm: 'food', pen: 'food', hunter: 'food', fisher: 'food', salt_lick: 'food',
+  woodcutter: 'raw', nursery: 'raw', clay_pit: 'raw', quarry: 'raw', prospector: 'raw', mine: 'raw',
+  kiln: 'craft', smokehouse: 'craft', tannery: 'craft', charcoal_kiln: 'craft', smelter: 'craft', forge: 'craft',
+  storehouse: 'store', bridge: 'store', cliff_scaffold: 'store',
+  watchtower: 'defense', outpost: 'defense', stone_wall: 'defense',
+  campfire: 'common', townhall: 'common', monument: 'common',
+});
+const TAB_DEFAULT = 'common', TAB_START = 'shelter';
+/** โหมดแก้เขตปลูกของเรือนเพาะกล้า : ชนิดอาคารและคำสั่ง sim · แตะ 1 ครั้ง = ช่องนั้นกับเพื่อนบ้าน 6 ช่อง */
+const ZONE = Object.freeze({ command: 'work_zone', neighbors: [0, 1, 2, 3, 4, 5] });
+/** ฟิลด์รัศมีของอาคารใน BUILDINGS (หน่วย = ช่อง) */
+const RADIUS_FIELDS = Object.freeze(['warmRadius', 'guardRadius', 'scareWildlifeRadius']);
+/** class บน body ตอนลิ้นชักเปิด (CSS ยกแถบนโยบายขึ้นพ้นลิ้นชัก) */
+const DRAWER_CLASS = 'drawer-open';
+
+const tabOf = (id) => TAB_OF[id] || TAB_DEFAULT;
+const radiiOf = (id) => [...new Set(RADIUS_FIELDS.map((f) => BUILDINGS[id][f]).filter(Boolean))];
+const buildable = () => Object.values(BUILDINGS).filter((b) => b.id !== START.hub);
+
+function costRow(cost) {
+  const row = el('div', 'cost');
+  for (const [res, n] of Object.entries(cost)) {
+    const s = el('span', '', String(n));
+    s.title = RESOURCES[res].name;
+    s.prepend(icon(res));
+    row.append(s);
+  }
+  return row;
+}
+
+/** createBuildMenu(root, { getWorld(), run(cmd) → result, setOverlay(o), onZoneDone(siteId) }) → { tick(w), handleTile(tile), cancelPlacing(), toggle(), escape() → bool, isPlacing(), preview(id, tileIdx), focus(id), editZone(siteId) } */
+export function createBuildMenu(root, deps) {
+  const S = { open: false, edit: null, tab: TAB_START, sel: null, tile: -1, mask: null, msg: '', stage: -1, shelterFirst: null };
+  const launcher = el('button', 'build-open panel', BUILD_UI.openKey), drawer = el('div', 'drawer panel'), hint = el('div', 'place-hint panel');
+  const zoneOk = el('button', 'btn', BUILD_UI.zoneOk), zoneCancel = el('button', 'btn', BUILD_UI.zoneCancel);
+  launcher.type = zoneOk.type = zoneCancel.type = 'button';
+  root.replaceChildren(launcher, drawer, hint);
+
+  const nameOf = () => BUILDINGS[S.sel].name;
+
+  function showHint() {
+    const text = S.msg || (S.sel ? BUILD_UI.pickTile(nameOf()) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
+    hint.textContent = text;
+    if (S.edit) hint.append(zoneOk, zoneCancel);
+    hint.hidden = !text;
+  }
+
+  function overlay() {
+    if (S.edit) return zoneOverlay();
+    if (!S.sel) return deps.setOverlay();
+    S.mask = placementMask(deps.getWorld(), S.sel);
+    if (S.tile >= 0 && !S.mask[S.tile]) S.tile = -1;
+    deps.setOverlay({ building: S.sel, mask: S.mask, sel: S.tile, radii: radiiOf(S.sel) });
+  }
+
+  function card(b, unlocked, shelterFirst) {
+    const c = el('button', `bcard${b.id === S.sel ? ' sel' : ''}${unlocked ? '' : ' lock'}`, b.name);
+    const img = el('img');
+    img.src = buildingIconUrl(b.id);
+    img.alt = '';
+    c.type = 'button';
+    c.prepend(img);
+    if (BUILDING_PURPOSE[b.id]) c.append(el('div', 'why', BUILDING_PURPOSE[b.id]));
+    if (unlocked) c.append(costRow(b.cost), ...(b.beds ? [el('div', 'muted', BUILD_UI.beds(b.beds))] : []));
+    else {
+      const tip = shelterFirst ? BUILD_UI.shelterFirstTip : BUILD_UI.lockedTip(b.stage);
+      c.append(el('div', 'cost', shelterFirst ? BUILD_UI.shelterFirst : BUILD_UI.lockedAt(b.stage)));
+      c.title = tip;
+    }
+    c.addEventListener('click', () => (unlocked ? choose(b.id) : say(c.title)));
+    return c;
+  }
+
+  /** ชั้นไฮไลต์ของโหมดแก้เขต : มาสก์ช่องที่ sim จะรับ + ร่างปัจจุบัน · เรือนหาย = ออกจากโหมด */
+  function zoneOverlay() {
+    const mask = zoneMask(deps.getWorld(), S.edit.site);
+    if (!mask) return exitZone('');
+    S.edit.mask = mask;
+    deps.setOverlay({ zone: { mask, draft: S.edit.draft, site: S.edit.site } });
+  }
+
+  /** เข้าโหมดแก้เขตทำงานของอาคาร siteId (การ์ดอาคารเรียก) : ปิดลิ้นชัก · ร่าง = เขตปัจจุบัน */
+  function editZone(siteId) {
+    const card = siteCard(deps.getWorld(), siteId);
+    if (!card || !WORK_ZONE[card.type] || !card.done || card.cancelled) return;
+    S.open = false;
+    S.sel = null;
+    S.tile = -1;
+    S.msg = '';
+    S.edit = { site: siteId, type: card.type, draft: new Set(card.zone), mask: null };
+    overlay();
+    render();
+  }
+
+  /** ออกจากโหมดแก้เขต (ตกลง ยกเลิก หรือเรือนหาย) : ล้างไฮไลต์ แล้วบอก app ให้เปิดการ์ดเรือนคืน */
+  function exitZone(msg) {
+    const site = S.edit.site;
+    S.edit = null;
+    S.msg = msg;
+    deps.setOverlay();
+    render();
+    deps.onZoneDone(site);
+  }
+
+  function saveZone() {
+    const r = deps.run({ type: ZONE.command, site: S.edit.site, tiles: [...S.edit.draft] }) || {};
+    exitZone(r.ok ? BUILD_UI.zoneSaved(zoneLabel(S.edit.type), r.kept, r.skipped) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
+  }
+
+  /** แตะช่องในโหมดแก้เขต : ช่องนี้อยู่ในร่างแล้ว = ลบทั้งพุ่ม (ช่องกลาง + เพื่อนบ้าน 6) · ยังไม่อยู่ = เพิ่มทั้งพุ่มเฉพาะช่องที่ mask รับ */
+  function paintZone(tile) {
+    const { draft, mask } = S.edit, m = deps.getWorld().map;
+    const bush = [tile, ...ZONE.neighbors.map((e) => neighbor(m, tile, e)).filter(Boolean)].map((t) => t.idx);
+    if (draft.has(tile.idx)) bush.forEach((i) => draft.delete(i));
+    else {
+      const add = bush.filter((i) => mask[i] && !draft.has(i));
+      if (!add.length) return say(BUILD_UI.zoneOutside);
+      add.forEach((i) => draft.add(i));
+    }
+    S.msg = '';
+    overlay();
+    showHint();
+  }
+
+  /** แท็บหมวด : ป้ายต่อท้ายด้วยจำนวนที่สร้างได้ตอนนี้/ทั้งหมดในหมวด */
+  function tabs(unlocked) {
+    const row = el('div', 'tabs row');
+    for (const [id, label] of Object.entries(BUILD_TABS)) {
+      const all = buildable().filter((b) => tabOf(b.id) === id), open = all.filter((b) => unlocked.has(b.id)).length;
+      const t = el('button', id === S.tab ? 'on' : '', label);
+      t.append(el('small', 'tab-n', BUILD_UI.tabCount(open, all.length)));
+      t.type = 'button';
+      t.addEventListener('click', () => { S.tab = id; render(); });
+      row.append(t);
+    }
+    return row;
+  }
+
+  function render() {
+    launcher.hidden = S.open;
+    drawer.hidden = !S.open;
+    document.body.classList.toggle(DRAWER_CLASS, S.open);
+    showHint();
+    if (!S.open) return;
+    const sum = buildWorldSummary(deps.getWorld()), unlocked = new Set(sum.unlocked), strip = el('div', 'strip');
+    const list = buildable().filter((b) => tabOf(b.id) === S.tab);
+    for (const b of list) strip.append(card(b, unlocked.has(b.id), sum.shelterFirst && b.stage <= deps.getWorld().stage));
+    if (!list.length) strip.append(el('span', 'muted', BUILD_UI.empty));
+    const close = el('button', 'btn', BUILD_UI.close);
+    close.type = 'button';
+    close.addEventListener('click', closeDrawer);
+    drawer.replaceChildren(el('div', 'head'), strip);
+    drawer.firstChild.append(tabs(unlocked), close);
+  }
+
+  function say(text) { S.msg = text; showHint(); }
+
+  function choose(id) {
+    S.sel = id;
+    S.tile = -1;
+    S.msg = '';
+    overlay();
+    render();
+  }
+
+  function cancelPlacing() {
+    if (S.edit) return exitZone('');
+    S.sel = null;
+    S.tile = -1;
+    S.msg = '';
+    overlay();
+    render();
+  }
+
+  function closeDrawer() { S.open = false; cancelPlacing(); }
+  function toggle() { if (S.open) closeDrawer(); else { S.open = true; render(); } }
+
+  function tryPlace(idx) {
+    const r = deps.run({ type: 'place', building: S.sel, tile: idx });
+    S.tile = -1;
+    say(r.ok ? BUILD_UI.placed(nameOf()) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
+    overlay();
+  }
+
+  /** แตะช่องระหว่างโหมดเลือกช่อง · คืน true ถ้าโหมดนี้ใช้การแตะไปแล้ว */
+  function handleTile(tile) {
+    if (S.edit) { paintZone(tile); return true; }
+    if (!S.sel) return false;
+    if (!S.mask[tile.idx]) tryPlace(tile.idx);   // ช่องแดง : sim ปฏิเสธและบอกเหตุผลเอง
+    else if (S.tile !== tile.idx) { S.tile = tile.idx; say(BUILD_UI.confirmTile(nameOf())); overlay(); }
+    else tryPlace(tile.idx);
+    return true;
+  }
+
+  /** เรียกเมื่อ tick เปลี่ยน : มาสก์ใหม่ (หมอก/ช่องที่ถูกจอง) และรายการใหม่เมื่อปลดล็อกด่านใหม่ */
+  function tick(w) {
+    if (S.edit) { const card = siteCard(w, S.edit.site); if (!card || card.cancelled) return exitZone(''); }
+    if (S.sel || S.edit) overlay();
+    const first = buildWorldSummary(w).shelterFirst;
+    if (S.open && (w.stage !== S.stage || first !== S.shelterFirst)) render();
+    S.stage = w.stage;
+    S.shelterFirst = first;
+  }
+
+  /** ใช้ถ่ายภาพ/ทดสอบ : เปิดลิ้นชักพร้อมเลือกอาคาร (และช่อง) */
+  function preview(id, tileIdx = -1) {
+    if (!BUILDINGS[id]) return;
+    S.open = true;
+    S.tab = tabOf(id);
+    S.sel = id;
+    S.tile = tileIdx;
+    overlay();
+    render();
+  }
+
+  /** เปิดลิ้นชักไปที่อาคาร id (กล่องเป้าด่านเรียก) : ปลดแล้ว = เข้าโหมดเลือกช่องทันที · ยังล็อก = เปิดหมวดแล้วบอกเงื่อนไขปลด */
+  function focus(id) {
+    if (!BUILDINGS[id]) return;
+    S.open = true;
+    S.tab = tabOf(id);
+    if (buildWorldSummary(deps.getWorld()).unlocked.includes(id)) return choose(id);
+    const stage = BUILDINGS[id].stage;
+    cancelPlacing();
+    say(stage <= deps.getWorld().stage ? BUILD_UI.shelterFirstTip : BUILD_UI.lockedTip(stage));
+  }
+
+  /** Esc : ยกเลิกการเลือกช่องก่อน ไม่มีก็ปิดลิ้นชัก · คืน true ถ้ามีอะไรให้ปิด (app.js เรียก) */
+  function escape() {
+    if (S.sel || S.edit) cancelPlacing(); else if (S.open) closeDrawer(); else return false;
+    return true;
+  }
+
+  launcher.addEventListener('click', toggle);
+  zoneOk.addEventListener('click', saveZone);
+  zoneCancel.addEventListener('click', () => exitZone(''));
+  render();
+  return { tick, handleTile, cancelPlacing, toggle, escape, preview, focus, editZone, isPlacing: () => !!S.sel || !!S.edit };
+}

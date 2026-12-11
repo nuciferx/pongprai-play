@@ -1,0 +1,35 @@
+newmtl ground
+Kd 0.5412 0.4510 0.3294
+
+newmtl earth
+Kd 0.4784 0.3529 0.2353
+
+newmtl salt
+Kd 0.9333 0.9176 0.8784
+
+newmtl mud
+Kd 0.3686 0.2902 0.2039
+
+newmtl woodEnd
+Kd 0.8510 0.6980 0.4784
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804
+
+newmtl barkDark
+Kd 0.3216 0.2157 0.1255
+
+newmtl saltShade
+Kd 0.8118 0.7882 0.7216
+
+newmtl earthDark
+Kd 0.3686 0.2667 0.1882
+
+newmtl stoneLight
+Kd 0.6627 0.6784 0.7020
+
+newmtl stone
+Kd 0.5490 0.5647 0.5922
+
+newmtl stoneDark
+Kd 0.4314 0.4471 0.4706

@@ -1,0 +1,48 @@
+newmtl hair_dark
+Ka 0.044 0.032 0.024
+Kd 0.220 0.160 0.120
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl skin_tan
+Ka 0.152 0.108 0.076
+Kd 0.760 0.540 0.380
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl tribe_cloth
+Ka 0.084 0.104 0.052
+Kd 0.420 0.520 0.260
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl tribe_paint
+Ka 0.176 0.060 0.044
+Kd 0.880 0.300 0.220
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl tusk_ivory
+Ka 0.184 0.176 0.152
+Kd 0.920 0.880 0.760
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl wood_handle
+Ka 0.100 0.064 0.032
+Kd 0.500 0.320 0.160
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

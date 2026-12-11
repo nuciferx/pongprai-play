@@ -1,0 +1,41 @@
+newmtl pants
+Kd 0.2902 0.2118 0.1569
+
+newmtl leatherDark
+Kd 0.2902 0.1843 0.1255
+
+newmtl tunicBlue
+Kd 0.2471 0.4157 0.5882
+
+newmtl leather
+Kd 0.4196 0.2745 0.1882
+
+newmtl skin
+Kd 0.7882 0.6078 0.4549
+
+newmtl eye
+Kd 0.1647 0.1216 0.1020
+
+newmtl hair
+Kd 0.1804 0.1373 0.1255
+
+newmtl strawDark
+Kd 0.7098 0.6431 0.4078
+
+newmtl strawHat
+Kd 0.8510 0.7490 0.4157
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804
+
+newmtl red
+Kd 0.7608 0.2314 0.1804
+
+newmtl basketDark
+Kd 0.6039 0.4549 0.2510
+
+newmtl basket
+Kd 0.7686 0.6039 0.3529
+
+newmtl fishBelly
+Kd 0.7882 0.8392 0.8627

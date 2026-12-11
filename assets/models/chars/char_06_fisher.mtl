@@ -1,0 +1,82 @@
+# Flat-color MTL for char_06_fisher
+
+newmtl bamboo_rod
+Ka 0.144 0.124 0.060
+Kd 0.720 0.620 0.300
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl basket_weave
+Ka 0.148 0.112 0.060
+Kd 0.740 0.560 0.300
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl fish_back
+Ka 0.056 0.116 0.152
+Kd 0.280 0.580 0.760
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl fish_belly
+Ka 0.164 0.180 0.188
+Kd 0.820 0.900 0.940
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl fish_fin
+Ka 0.084 0.140 0.168
+Kd 0.420 0.700 0.840
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl hat_band
+Ka 0.076 0.050 0.032
+Kd 0.380 0.250 0.160
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl pants_dark
+Ka 0.064 0.048 0.036
+Kd 0.320 0.240 0.180
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl skin
+Ka 0.186 0.150 0.116
+Kd 0.930 0.750 0.580
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl straw_hat
+Ka 0.176 0.144 0.068
+Kd 0.880 0.720 0.340
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl tunic_fisher
+Ka 0.064 0.104 0.116
+Kd 0.320 0.520 0.580
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

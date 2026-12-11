@@ -1,0 +1,34 @@
+# Flat-color MTL for animal_01_deer
+
+newmtl antler_bone
+Ka 0.168 0.156 0.130
+Kd 0.840 0.780 0.650
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl deer_belly
+Ka 0.172 0.156 0.132
+Kd 0.860 0.780 0.660
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl deer_fur
+Ka 0.136 0.088 0.048
+Kd 0.680 0.440 0.240
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl deer_hoof
+Ka 0.044 0.036 0.032
+Kd 0.220 0.180 0.160
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

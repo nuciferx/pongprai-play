@@ -1,0 +1,11 @@
+newmtl fat
+Kd 0.9412 0.8863 0.8000
+
+newmtl meatDark
+Kd 0.5569 0.1647 0.1451
+
+newmtl meat
+Kd 0.7098 0.2196 0.1843
+
+newmtl bone
+Kd 0.9490 0.9333 0.8784

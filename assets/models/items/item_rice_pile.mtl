@@ -1,0 +1,23 @@
+newmtl strawDark
+Kd 0.7098 0.6431 0.4078
+
+newmtl straw
+Kd 0.8471 0.7961 0.5569
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686
+
+newmtl rice
+Kd 0.8863 0.7020 0.2275
+
+newmtl basketDark
+Kd 0.6039 0.4549 0.2510
+
+newmtl basket
+Kd 0.7686 0.6039 0.3529
+
+newmtl sackDark
+Kd 0.6588 0.5725 0.4157
+
+newmtl sack
+Kd 0.8039 0.7255 0.5490

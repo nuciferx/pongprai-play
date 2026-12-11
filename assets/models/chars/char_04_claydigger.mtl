@@ -1,0 +1,64 @@
+newmtl basket
+Ka 0.148 0.112 0.060
+Kd 0.740 0.560 0.300
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl clay_lump
+Ka 0.164 0.084 0.044
+Kd 0.820 0.420 0.220
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl metal_tool
+Ka 0.136 0.144 0.152
+Kd 0.680 0.720 0.760
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl pants_dark
+Ka 0.064 0.048 0.036
+Kd 0.320 0.240 0.180
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl skin
+Ka 0.186 0.150 0.116
+Kd 0.930 0.750 0.580
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl straw_hat
+Ka 0.176 0.144 0.068
+Kd 0.880 0.720 0.340
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl tunic_clay
+Ka 0.152 0.080 0.048
+Kd 0.760 0.400 0.240
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl wood_log
+Ka 0.100 0.062 0.032
+Kd 0.500 0.310 0.160
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

@@ -1,0 +1,34 @@
+# Flat-color MTL for char_08_child
+
+newmtl hair_dark
+Ka 0.044 0.032 0.024
+Kd 0.220 0.160 0.120
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl pants_dark
+Ka 0.064 0.048 0.036
+Kd 0.320 0.240 0.180
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl skin
+Ka 0.186 0.150 0.116
+Kd 0.930 0.750 0.580
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl tunic_child
+Ka 0.152 0.116 0.068
+Kd 0.760 0.580 0.340
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

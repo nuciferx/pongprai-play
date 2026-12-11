@@ -1,0 +1,16 @@
+newmtl goat_cream
+Ka 0.172 0.164 0.148
+Kd 0.860 0.820 0.740
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl hoof_dark
+Ka 0.036 0.032 0.030
+Kd 0.180 0.160 0.150
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

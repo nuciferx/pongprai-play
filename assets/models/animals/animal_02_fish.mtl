@@ -1,0 +1,26 @@
+# Flat-color MTL for animal_02_fish
+
+newmtl fish_back
+Ka 0.056 0.116 0.152
+Kd 0.280 0.580 0.760
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl fish_belly
+Ka 0.164 0.180 0.188
+Kd 0.820 0.900 0.940
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl fish_fin
+Ka 0.084 0.140 0.168
+Kd 0.420 0.700 0.840
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

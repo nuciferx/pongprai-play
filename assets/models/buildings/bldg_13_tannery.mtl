@@ -1,0 +1,38 @@
+newmtl ground
+Kd 0.5412 0.4510 0.3294
+
+newmtl woodEnd
+Kd 0.8510 0.6980 0.4784
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804
+
+newmtl barkDark
+Kd 0.3216 0.2157 0.1255
+
+newmtl thatch
+Kd 0.7882 0.6824 0.3843
+
+newmtl thatchDark
+Kd 0.6510 0.5451 0.2902
+
+newmtl plankDark
+Kd 0.4627 0.3373 0.2275
+
+newmtl plank
+Kd 0.6039 0.4549 0.2824
+
+newmtl liquor
+Kd 0.4314 0.2902 0.1333
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686
+
+newmtl hide
+Kd 0.6902 0.4784 0.2824
+
+newmtl hideInner
+Kd 0.8863 0.8118 0.6588
+
+newmtl hideDark
+Kd 0.4941 0.3216 0.1882

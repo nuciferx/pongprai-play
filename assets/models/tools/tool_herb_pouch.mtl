@@ -1,0 +1,16 @@
+newmtl herb_green
+Ka 0.064 0.136 0.060
+Kd 0.320 0.680 0.300
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+
+newmtl pouch_cloth
+Ka 0.128 0.100 0.064
+Kd 0.640 0.500 0.320
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2
+

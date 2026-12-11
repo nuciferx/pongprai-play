@@ -1,0 +1,8 @@
+newmtl tinRock
+Kd 0.2431 0.2510 0.2745
+
+newmtl tinShine
+Kd 0.7725 0.8000 0.8314
+
+newmtl tinDark
+Kd 0.1725 0.1804 0.2000

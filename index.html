@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>พงไพร</title>
+<meta name="claude:search" content="เกมสร้างหมู่บ้านยุคหินถึงสำริดบนแผนที่หกเหลี่ยมแบบไอโซเมตริก ผู้เล่นเลือกว่าจะสร้างอะไรที่ไหนและตั้งนโยบาย ชาวบ้านแต่ละคนตื่น ทำงาน แบกของ กิน และนอนเอง ทางเดินเกิดจากการเดินซ้ำ ฤดู ภัย และด่านสามด่าน แนวเกมสร้างเมืองแบบ settlers">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --panel: rgba(27, 24, 21, 0.88); --line: rgba(200, 168, 120, 0.36); --line-hi: rgba(226, 189, 132, 0.7);
+    --text: #f3eadc; --muted: #b7aa96; --gold: #e8c584; --day: #f6d27a; --night: #2b3a55;
+    --sage: linear-gradient(180deg, rgba(92, 138, 86, 0.85), rgba(65, 102, 61, 0.92));
+    --r: 12px; --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1d272e; color: var(--text);
+    font: 14px/1.4 "Sarabun", "Leelawadee UI", "Noto Sans Thai", "Tahoma", sans-serif; }
+  #map { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  .vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 58%, rgba(14, 18, 22, 0.48) 100%); }
+  button { font: inherit; color: var(--text); cursor: pointer; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+
+  /* ---------- แถบบน : ซ้าย = นาฬิกา + เป้าด่าน + แจ้งเตือน · ขวา = ทรัพยากร + สถานะ (แบบ ข) ---------- */
+  #hud { position: fixed; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+  #hud > div { display: flex; flex-direction: column; gap: 6px; }
+  #hud .panel, #hud .alert { pointer-events: auto; }
+  #hud-top-left { align-items: flex-start; }
+  #hud-top-right { align-items: flex-end; max-width: min(360px, 100%); }
+  .clock { display: flex; align-items: center; gap: 10px; padding: 6px 10px; }
+  .sun { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line); flex-shrink: 0; position: relative; display: grid; place-items: center; }
+  .sun.dim::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: rgba(52, 64, 82, 0.62); }
+  .sun .ico { position: relative; z-index: 1; width: 22px; height: 22px; color: #e6edf5; stroke-width: 1.5; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.7)); }
+  .clock b { font-size: 15px; display: block; }
+  .clock small { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .speed { display: flex; gap: 3px; }
+  .speed button { width: 30px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: rgba(255, 240, 215, 0.05); color: var(--muted); font-weight: 700; font-size: 12px; }
+  .speed button:hover { border-color: var(--line-hi); color: var(--text); }
+  .speed button.on { background: var(--sage); color: #fff; border-color: #9ed494; }
+
+  /* ---------- ทรัพยากร + คน/เตียง/ไฟ ---------- */
+  .res { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
+  .res[hidden] { display: none; }
+  .res-chip { display: inline-flex; align-items: center; gap: 5px; }
+  .chip { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 5px 8px 5px 12px; font-size: 12.5px; color: var(--muted); text-align: right; }
+  .chip .bad { color: #f58c73; font-weight: 700; }
+  .chron-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--line); background: rgba(255, 240, 215, 0.05); color: var(--muted); font-size: 12px; }
+  .chron-btn:hover { color: var(--text); border-color: var(--line-hi); }
+  .chron-btn .ico { width: 13px; height: 13px; }
+
+  /* ---------- เป้าด่าน + แจ้งเตือน (ใต้นาฬิกา · แบบ ข) ---------- */
+  :root { --ok: #9ad18b; }
+  .goals { padding: 10px 12px; width: 250px; max-width: calc(100vw - 20px); }
+  .goals-head { display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 0; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: var(--gold); }
+  .goals.collapsed .goal { display: none; }
+  .goals.collapsed .goals-head { margin-bottom: 0; }
+  .goal { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 3px 0; color: var(--muted); }
+  .goal-name { display: inline-flex; align-items: center; gap: 5px; }
+  .goal.done { color: var(--ok); }
+  button.goal { width: 100%; border: 0; background: transparent; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; border-radius: 6px; }
+  button.goal:hover { background: rgba(255, 245, 230, 0.06); }
+  .goal { flex-wrap: wrap; }
+  .goal.next { color: #fff; font-weight: 700; }
+  .goal-why { flex: 0 0 100%; font-size: 11px; font-weight: 400; color: var(--muted); padding-left: 2px; }
+  .goal-lead { color: var(--gold); }
+  .bar { height: 4px; background: rgba(255, 255, 255, 0.12); border-radius: 9px; margin-top: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--ok); }
+  .alerts { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+  .alert { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px 6px 12px; border-radius: 99px; font-size: 12.5px; font-weight: 600; max-width: calc(100vw - 20px);
+    background: rgba(164, 66, 46, 0.9); border: 1px solid rgba(255, 174, 150, 0.45); box-shadow: var(--shadow); }
+  .alert .go { font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 0; background: rgba(255, 255, 255, 0.16); }
+  .alert .go:hover { background: rgba(255, 255, 255, 0.3); }
+  .page p { margin: 0 0 10px; }
+  .page h4 { margin: 0 0 4px; font-size: 13px; color: var(--gold); }
+  .page .unlocked { margin-bottom: 12px; }
+  .btn.primary { padding: 7px 18px; font-weight: 700; color: #fff; border-color: #9ed494; background: var(--sage); }
+
+  /* ---------- หน้าต่างลอย (โครงเปิดปิด) ---------- */
+  #modal-root { position: fixed; inset: 0; z-index: 40; background: rgba(11, 13, 15, 0.58); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  #modal-root[hidden] { display: none; }
+  .modal { width: min(720px, 100%); max-height: 86vh; display: flex; flex-direction: column; overflow: hidden;
+    background: rgba(30, 27, 24, 0.97); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
+  .modal header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .modal h2 { margin: 0; font-size: 17px; color: var(--gold); }
+  .modal .x { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); }
+  .modal .x:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+  .modal-body { padding: 14px 16px; overflow: auto; }
+
+  /* ---------- ลิ้นชักสร้าง + โหมดเลือกช่อง (แบบ ข) ---------- */
+  .row { display: flex; align-items: center; gap: 8px; } .row.between { justify-content: space-between; }
+  .muted { color: var(--muted); font-size: 11px; }
+  .ico { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .i-food { color: #d4a24c; } .i-wood { color: #b98050; } .i-clay { color: #c9764f; } .i-stone { color: #aaa49a; }
+  .i-salt { color: #e0dccf; } .i-copper_ore { color: #d98a55; } .i-tin_ore { color: #b6c0c9; } .i-spear_wood, .i-spear_brz { color: #c8a977; }
+  .i-herb { color: #7fb063; } .i-pottery { color: #d9844a; } .i-hide { color: #b98f68; } .i-bronze { color: #d29a48; }
+  .build-open { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 12; padding: 8px 22px; font-weight: 700; font-size: 15px; border-color: #f0b66c; background: linear-gradient(180deg, #df9139, #b5681d); }
+  .build-open[hidden], .drawer[hidden], .place-hint[hidden] { display: none; }
+  .drawer { position: fixed; left: 50%; transform: translateX(-50%); bottom: 10px; z-index: 12; width: min(760px, calc(100% - 20px)); padding: 8px 10px 10px; }
+  .drawer .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .drawer .tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+  .tabs .tab-n { margin-left: 4px; font-size: 10px; opacity: 0.7; }
+  .tabs button { font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 0; background: transparent; color: var(--muted); }
+  .tabs button.on { color: #fff; background: rgba(226, 147, 59, 0.25); }
+  .strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; scrollbar-color: rgba(200, 168, 120, 0.4) transparent; }
+  .bcard { flex: 0 0 auto; width: 132px; padding: 6px; border-radius: 10px; border: 1px solid rgba(200, 168, 120, 0.25); background: rgba(255, 245, 230, 0.04); text-align: center; font-size: 12px; }
+  .bcard:hover { border-color: var(--line-hi); }
+  .bcard img { width: 80px; height: 80px; object-fit: contain; display: block; margin: 0 auto 2px; image-rendering: pixelated; }
+  .bcard.tool > .ico { width: 56px; height: 56px; display: block; margin: 8px auto 10px; color: #8fd46a; }
+  .bcard .cost { display: flex; justify-content: center; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .bcard .cost span { display: inline-flex; align-items: center; gap: 3px; }
+  .bcard .cost .ico { width: 12px; height: 12px; }
+  img.ico.px, .bcard .cost img.ico.px { width: 16px; height: 16px; margin: 0; display: inline-block; image-rendering: pixelated; vertical-align: middle; }
+  .bcard.sel { border-color: #e2933b; background: rgba(226, 147, 59, 0.16); }
+  .bcard.lock { opacity: 0.55; }
+  .bcard .why { font-size: 10.5px; line-height: 1.3; color: var(--muted); margin-top: 2px; }
+  .btn { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 12.5px; }
+  .btn:hover { color: var(--text); border-color: var(--line-hi); }
+  .btn.danger { margin-top: 8px; width: 100%; border-color: rgba(245, 140, 115, 0.55); color: #f58c73; }
+  .place-hint { position: fixed; left: 50%; transform: translateX(-50%); top: 12px; z-index: 11; padding: 6px 14px; font-size: 13px; max-width: calc(100% - 20px); text-align: center; }
+  .place-hint .btn { margin-left: 8px; padding: 3px 12px; }
+
+  /* ---------- การ์ดสิ่งปลูกสร้างด้านขวา ---------- */
+  #sheet-root { position: fixed; right: 10px; top: 120px; z-index: 11; width: 250px; }
+  #sheet-root[hidden] { display: none; }
+  .card { padding: 12px 14px; }
+  .card h3 { margin: 0; font-size: 15px; color: var(--gold); }
+  .stages { display: flex; gap: 3px; margin: 8px 0 6px; }
+  .stages i { flex: 1; height: 6px; border-radius: 9px; background: rgba(255, 255, 255, 0.12); }
+  .stages i.done { background: #9ad18b; }
+  .stages i.now { background: linear-gradient(90deg, #e2933b var(--p, 0%), rgba(255, 255, 255, 0.12) var(--p, 0%)); }
+  .kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid rgba(255, 240, 215, 0.07); }
+  .kv:last-of-type { border-bottom: 0; }
+  .note { margin-top: 6px; font-size: 12px; color: #f0b66c; }
+  .who { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+  .who > div:nth-child(2) { flex: 1; min-width: 0; }
+  .face { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--line); flex-shrink: 0; }
+
+  /* ---------- นโยบาย (ล่างซ้าย · ยกขึ้นพ้นลิ้นชักเมื่อลิ้นชักเปิด) ---------- */
+  #policy-root { position: fixed; left: 10px; bottom: 10px; z-index: 12; }
+  body.drawer-open #policy-root { bottom: 196px; }
+  .pol-btn { padding: 6px 10px; font-size: 12.5px; white-space: nowrap; }
+  .gold { color: var(--gold); }
+  .pol-menu { position: absolute; left: 0; bottom: calc(100% + 6px); display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 170px; }
+  .pol-menu[hidden] { display: none; }
+  .pol-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; text-align: left; font-size: 13px; color: var(--muted); }
+  .pol-item:hover { color: var(--text); border-color: var(--line); }
+  .pol-item.on { background: var(--sage); color: #fff; border-color: #9ed494; }
+  .pol-item .ico { width: 16px; height: 16px; }
+
+  /* ---------- พงศาวดาร ---------- */
+  .chron { align-items: baseline; justify-content: flex-start; gap: 12px; padding: 6px 0; }
+  .chron .muted { flex: 0 0 150px; font-size: 11.5px; }
+  .chron.bad .chron-text { color: #f58c73; }
+  .chron.ok .chron-text { color: var(--ok); }
+
+  /* ---------- มอบของให้คนป่า ---------- */
+  .gift { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding: 6px 8px; }
+  .gift[hidden] { display: none; }
+  .gift-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 99px; border: 1px solid #9ed494; background: var(--sage); color: #fff; font-size: 12.5px; font-weight: 700; }
+  .gift-btn .ico { width: 15px; height: 15px; }
+  .gift-btn .res-chip { font-weight: 700; padding-left: 6px; border-left: 1px solid rgba(255, 255, 255, 0.3); }
+  .gift-btn.off { opacity: 0.45; cursor: default; }
+
+  /* ---------- หน้าเริ่มเกม ---------- */
+  .start { min-width: min(360px, 100%); }
+  .start .big { display: block; width: 100%; padding: 12px; font-size: 16px; }
+  .start .note { margin: 0 0 10px; }
+  .start-new { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .start-new .row .btn { flex-shrink: 0; }
+  .seed-input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 240, 215, 0.06); color: var(--text); font: inherit; }
+  .seed-input:focus { outline: none; border-color: var(--line-hi); }
+
+  /* จอแคบ : นาฬิกา ทรัพยากร สถานะ เป้าด่าน แจ้งเตือน เรียงเป็นแถวเดียวกัน ไม่ซ้อนกัน */
+  @media (max-width: 560px) {
+    #hud { flex-direction: column; align-items: stretch; gap: 6px; }
+    #hud > div { display: contents; }
+    #hud .clock { order: 1; } #hud .res { order: 2; } #hud .chip { order: 3; } #hud .gift { order: 3; align-items: stretch; } #hud .goals { order: 4; width: auto; } #hud .alerts { order: 5; }
+    #hud .clock { justify-content: space-between; gap: 8px; padding: 5px 8px; }
+    .res { justify-content: flex-start; }
+    .chip { justify-content: space-between; text-align: left; }
+    .speed button { width: 32px; height: 32px; }
+    .chron .muted { flex-basis: 100px; }
+    #sheet-root { width: 200px; top: auto; bottom: 200px; }
+    .place-hint { top: auto; bottom: 300px; }
+    body.drawer-open #policy-root { bottom: 256px; }
+  }
+  @media (pointer: coarse) { .speed button { min-height: 32px; } .tabs button { padding: 6px 12px; } .btn { padding: 8px 14px; } .pol-item { padding: 10px 12px; } }
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<div class="vignette"></div>
+<div id="hud"><div id="hud-top-left"></div><div id="hud-top-right"></div></div>
+<div id="policy-root"></div>
+<div id="build-root"></div>
+<div id="sheet-root" hidden></div>
+<div id="modal-root" hidden></div>
+<script>
+  try { if (!/[?&]view=3d/.test(location.search)) history.replaceState(null, '', '?view=3d' + location.hash); } catch (e) {}
+</script>
+<script type="module" src="./src/ui/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+newmtl mat
+Kd 0.7255 0.6392 0.4196
+
+newmtl smoked
+Kd 0.7098 0.4392 0.1804
+
+newmtl smokedDark
+Kd 0.4784 0.2706 0.1255
+
+newmtl meatDark
+Kd 0.5569 0.1647 0.1451
