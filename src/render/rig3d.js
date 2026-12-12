@@ -472,6 +472,61 @@ function createFishJumpers(scene, animalModels, mat, env) {
   return { update, count: () => [...spots.values()].reduce((n, r) => n + r.length, 0) };
 }
 
+/** สัตว์ในคอก (sim มีแค่จำนวน site.herd ของคอกที่เสร็จ) : ตัวละโมเดลสลับตาม models · เดินไปจุดสุ่มในวงรัศมี roam (หน่วยโลกจากกลางช่อง) แล้วกินหญ้าหรือยืน · จังหวะทั้งหมดคำนวณจากเวลา (ไม่มี state)
+ *  period = ความยาวหนึ่งรอบ [ต่ำ, สูง] วินาที · walk = ส่วนของรอบที่เดิน · graze = โอกาสกินหญ้า (ที่เหลือยืน) · scale = ขนาดเทียบสัตว์ป่า · salt = เกลือ hash */
+const PEN_HERD = Object.freeze({ type: 'pen', models: ['animal_04_pig', 'animal_07_goat'], roam: 0.58, period: [5, 9], walk: 0.3, graze: 0.6, scale: 0.85, salt: 40, slotMul: 8 });
+
+/** จุดที่ i ของสัตว์ key ในคอก (หน่วยโลกเทียบกลางช่อง) : กระจายทั่ววงด้วย sqrt */
+function penPoint(env, key, i) {
+  const a = env.hash(key, PEN_HERD.salt + (i % 997) * 2) * TWO_PI, r = Math.sqrt(env.hash(key, PEN_HERD.salt + (i % 997) * 2 + 1)) * PEN_HERD.roam;
+  return [Math.sin(a) * r, Math.cos(a) * r];
+}
+
+/** ท่าของสัตว์ key ณ เวลา time : { x, z (เทียบกลาง), yaw, pose } · ช่วงเดินไล่จากจุดรอบก่อนไปจุดรอบนี้ */
+function penMotion(env, key, time) {
+  const P = PEN_HERD, period = lerp(P.period[0], P.period[1], env.hash(key, P.salt - 1)), local = time + env.hash(key, P.salt - 2) * period;
+  const i = Math.floor(local / period), k = local / period - i, a = penPoint(env, key, i - 1), b = penPoint(env, key, i);
+  const w = clamp01(k / P.walk), yaw = Math.atan2(b[0] - a[0], b[1] - a[1]), e = ease(w);
+  const pose = w < 1 ? POSE.walk : env.hash(key, P.salt + 3 + (i % 997)) < P.graze ? POSE.graze : 'stand';
+  return { x: lerp(a[0], b[0], e), z: lerp(a[1], b[1], e), yaw, pose };
+}
+
+/** createPenHerd(scene, animalModels, mat, env) → { update(snap, time), count() } : ฝูงต่อคอก (id คอก) สร้าง/ลดตัวตาม site.herd */
+function createPenHerd(scene, animalModels, mat, env) {
+  const P = PEN_HERD, pens = new Map();
+
+  function makeAnimal(slot) {
+    const model = animalModels[P.models[slot % P.models.length]], rig = buildRig(model, quadSpec(model), mat, MODEL_SCALE * P.scale);
+    scene.add(rig.root);
+    return rig;
+  }
+
+  function drawOne(rig, site, slot, snap, time) {
+    const key = site.id * P.slotMul + slot, tile = snap.map.tiles[site.tile], m = penMotion(env, key, time);
+    const x = tile.px * env.unit + m.x, z = tile.py * env.unit + m.z;
+    rig.root.position.set(x, env.ground(snap, x, z), z);
+    rig.root.rotation.y = m.yaw;
+    rig.pose(quadPose({ pose: m.pose, phase: time }, time + env.hash(key, P.salt - 3) * 10));
+  }
+
+  function drop(rig) { scene.remove(rig.root); rig.root.traverse((o) => o.geometry && o.geometry.dispose()); }
+
+  function update(snap, time) {
+    const live = new Set();
+    for (const s of snap.sites) {
+      if (s.type !== P.type || !(s.herd > 0)) continue;
+      const rec = pens.get(s.id) || [];
+      pens.set(s.id, rec);
+      while (rec.length < s.herd) rec.push(makeAnimal(rec.length));
+      while (rec.length > s.herd) drop(rec.pop());
+      rec.forEach((rig, slot) => drawOne(rig, s, slot, snap, time));
+      live.add(s.id);
+    }
+    for (const [id, rec] of pens) if (!live.has(id)) { rec.forEach(drop); pens.delete(id); }
+  }
+  return { update, count: () => [...pens.values()].reduce((n, r) => n + r.length, 0) };
+}
+
 /** ที่ยืนของช่างรอบอาคาร : จุดบนวงรัศมี siteRing × รัศมีช่อง กระจายด้วย hash ของ id · face = ทิศหันเข้าหากลางช่อง */
 function ringSpot(tile, id, env) {
   const a = env.hash(id, ACTOR.ringSalt) * TWO_PI, r = ACTOR.siteRing * (env.unit / SQRT3), sx = Math.sin(a), sz = Math.cos(a);
@@ -565,7 +620,7 @@ function trackPose(rec, a, t) {
 }
 
 export function createActors(scene, models, mat, env) {
-  const st = { people: new Map(), animals: new Map(), deer: new Map(), siteTiles: new Set(), tick: -1, last: null, forest: new Map(), forestTick: -1, felling: [] }, fish = createFishJumpers(scene, models.animals, mat, env);
+  const st = { people: new Map(), animals: new Map(), deer: new Map(), siteTiles: new Set(), tick: -1, last: null, forest: new Map(), forestTick: -1, felling: [] }, fish = createFishJumpers(scene, models.animals, mat, env), herd = createPenHerd(scene, models.animals, mat, env);
   const gear = env.gear || NO_GEAR, tools = { ...models.tools, ...gear.tools };
   const M = { ...models.chars, ...models.folk, ...models.animals }, carryModels = { ...models.res, ...models.tools };
   const glow = { flame: new MeshBasicMaterial({ vertexColors: true, toneMapped: false }), disc: torchDisc(), pool: new MeshBasicMaterial({ vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false }) };
@@ -722,10 +777,11 @@ export function createActors(scene, models, mat, env) {
       sync(st.animals, snap.animals, snap, alpha, dt, time, true, night);
       sync(st.deer, snap.wildlife.deer.map(deerActor), snap, alpha, dt, time, true, night);
       fish.update(snap, time);
+      herd.update(snap, time);
       if (env.setFelling) env.setFelling(st.felling);
       gear.draw(time);
     },
-    count: () => st.people.size + st.animals.size + st.deer.size + fish.count(),
+    count: () => st.people.size + st.animals.size + st.deer.size + fish.count() + herd.count(),
   };
 }
 

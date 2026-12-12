@@ -108,7 +108,7 @@ function intentOf(w, p, behavior, ctx, mayPick) {
   if (behavior === 'SLEEP' && p.camp) return { tile: campTileOf(w, p) ?? bedTileOf(w, p) ?? gatherSpot(ctx, p), rest: 'sleep' };   // นอนที่แคมป์
   if (behavior === 'SLEEP') return { tile: bedTileOf(w, p) ?? gatherSpot(ctx, p), rest: 'sleep' };   // ไม่มีเตียง = นอนรอบกองไฟ (ไม่มีไฟ = รอบกองของ)
   if (behavior === 'HOME' && mayPick && (p.job = pickGarden(w, p, behavior))) return { tile: legTile(w, p), rest: 'stand', job: true };   // แม่ดูแลแปลงผักช่วงตื่นเช้า
-  if (behavior === 'HOME') return { tile: gatherSpot(ctx, p), rest: 'stand' };
+  if (behavior === 'HOME') return { tile: bedTileOf(w, p) ?? gatherSpot(ctx, p), rest: 'stand' };   // ตื่นเช้าอยู่บ้านตัวเอง แล้วออกจากบ้านไปทำงานตรง ๆ · ไม่มีเตียง = ตื่นข้างกองไฟ
   return workIntent(w, p, ctx, mayPick);
 }
 

@@ -59,14 +59,14 @@ function eatMeal(w, p, day, fire, hub) {
 /** สถานะคนที่หลบภัยอยู่ในอาคาร (agents.js fleeIntent rest 'inside') */
 const STATE_INSIDE = 'inside';
 
-/** อยู่ที่บ้านแล้ว (H17) : ยืนที่เตียงของตน หรือ (ไม่มีเตียง / เด็ก / ผู้สูงอายุ) อยู่ในวงจุดรวม · ไม่ได้เดินและไม่มีงานในมือ */
+/** อยู่ที่บ้านแล้ว (H17) : ยืนที่เตียงของตน หรือ (ไม่มีเตียง / เด็ก / ผู้สูงอายุ) อยู่ในวงจุดรวม หรือค้างอยู่ที่แคมป์ของตน (ในรัศมี CAMP.joinRadius) · ไม่ได้เดินและไม่มีงานในมือ */
 function isHomeNow(w, p, spot) {
   if (p.job || p.state === POSE_WALK) return false;
-  const bed = p.home !== null ? siteById(w, p.home) : null, tiles = w.map.tiles;
-  return (bed !== null && p.at === bed.tile) || hexDist(tiles[p.at], tiles[spot.tile]) <= CIRCLE_RADIUS;
+  const bed = p.home !== null ? siteById(w, p.home) : null, tiles = w.map.tiles, camp = p.camp != null ? (w.camps || []).find((c) => c.id === p.camp) : null;
+  return (bed !== null && p.at === bed.tile) || hexDist(tiles[p.at], tiles[spot.tile]) <= CIRCLE_RADIUS || (!!camp && hexDist(tiles[p.at], tiles[camp.tile]) <= CAMP.joinRadius);
 }
 
-/** ทุก tick : คนที่ถึงบ้านแล้วและยังไม่ได้กินวันนี้ กินที่นั่น (ไม่ใช่ช่วงตื่นเช้า · ได้ไม่ครบ = ลองใหม่ tick ถัดไป)
+/** ทุก tick : คนที่ถึงบ้านแล้ว (รวมแคมป์ค้างคืน) และยังไม่ได้กินวันนี้ กินที่นั่น (ไม่ใช่ช่วงตื่นเช้า · ได้ไม่ครบ = ลองใหม่ tick ถัดไป)
  *  บ้านไม่มีคลังของตัวเอง = ใช้กองไฟที่เสร็จ แล้วกองของติดตัวหรือคลังที่ใกล้ที่สุด (consumeStored เลือกที่ใกล้ตำแหน่งคนกิน) */
 export function stepMeals(w) {
   const c = clockOf(w), day = c.minute < WAKE_MIN ? c.dayIndex - 1 : c.dayIndex, spot = gatherSite(w), fire = doneSites(w, 'campfire')[0] || null;   // หลังเที่ยงคืนยังนับเป็นวันเดิมจนถึงเช้า (ไม่กินซ้ำ · ผลวัน D ประเมินเช้า D+1)
