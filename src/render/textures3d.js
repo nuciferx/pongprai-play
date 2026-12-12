@@ -272,6 +272,9 @@ vec3 terrainAlbedo() {
   return c;
 }`;
 
+/** จุดเกาะใน shader พื้น : ก่อนผสมหมอก สี vec3 tAlb (เทกเจอร์ × tint) แก้ได้ที่บรรทัดนี้ (weather3d แทนที่ด้วยโค้ดฤดู) */
+export const TERRAIN_HOOK = '// terrain-albedo-hook';
+
 /** วัสดุพื้น : atlas เทกเจอร์ × tint จาก vertex color แล้วผสมสีหมอก (aFog rgb + a = สัดส่วน) · setTime(วินาที) ขยับน้ำ */
 export function createTerrainMaterial(roughness, metalness) {
   const atlas = buildAtlas(), uniforms = { uTerrainAtlas: { value: atlas }, uTexTime: { value: 0 } };
@@ -283,7 +286,7 @@ export function createTerrainMaterial(roughness, metalness) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTex = aTex; vWuv = aWuv; vFog = aFog;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${GLSL_DEFS}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(terrainAlbedo() * vColor.rgb, vFog.rgb, vFog.a);');
+      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 tAlb = terrainAlbedo() * vColor.rgb;\n${TERRAIN_HOOK}\ndiffuseColor.rgb = mix(tAlb, vFog.rgb, vFog.a);`);
   };
   material.customProgramCacheKey = () => 'terrain3d-atlas';
   return { material, setTime: (sec) => { uniforms.uTexTime.value = sec; }, dispose: () => { atlas.dispose(); material.dispose(); } };
@@ -394,6 +397,7 @@ export function createMist(scene, snap, ground) {
 // ====================== ใบไม้โยกตามลม (ทุ่งข้าว) ======================
 /** วัสดุของ InstancedMesh ต้นพืช : คลื่นลมเคลื่อนตามทิศ wind.dir ผ่านตำแหน่งโลกของ instance · ใบงอมากที่ปลาย (สูง² เทียบ height) · ยอดคลื่นสว่างขึ้น (แสงวาวบนทุ่ง)
  *  wind = { amp เอนสุดที่ปลาย (หน่วยโลก), speed, len ความยาวคลื่น, dir [x, z], flutter สั่นถี่, sheen } · เวลา : material.userData.wind.uTime.value (วินาที) */
+export const WIND_HOOK = '// wind-world-hook';   // จุดเกาะ : mvPosition ตรงนี้ = ตำแหน่งหลัง instance + ลม ก่อนเข้ากล้อง (weather3d แทนที่ด้วยโค้ดฤดู)
 export function createWindMaterial(height, wind) {
   const mat = new MeshStandardMaterial({ flatShading: true, roughness: 0.85, vertexColors: true }), f = (v) => v.toFixed(4);
   const uni = { uTime: { value: 0 }, uWindDir: { value: new Vector2(...wind.dir).normalize() } };
@@ -411,6 +415,7 @@ float gust = 0.55 + 0.45 * sin(wv) + 0.2 * sin(wv * 2.3 + wp.x * 3.1);
 float bend = wh * wh * sc * ${f(wind.amp)} * (gust + ${f(wind.flutter)} * sin(uTime * 6.0 + wp.x * 9.0 + wp.y * 7.0));
 mvPosition.xz += uWindDir * bend; mvPosition.y -= abs(bend) * wh * 0.4;
 vSheen = ${f(wind.sheen)} * max(0.0, sin(wv)) * wh;
+${WIND_HOOK}
 mvPosition = modelViewMatrix * mvPosition;
 gl_Position = projectionMatrix * mvPosition;`;
   mat.userData.wind = uni;
@@ -488,6 +493,8 @@ function plantGeometry(P) {
 let fieldShared = null;
 const fieldParts = () => (fieldShared ??= { mat: createWindMaterial(FIELD_WIND.height, FIELD_WIND), geo: {}, tmp: new Object3D(), col: new Color(), base: new Color() });
 const plantGeo = (kind) => (fieldParts().geo[kind] ??= plantGeometry(FIELD_PLANT[kind]));
+/** วัสดุต้นพืชในนา (ใช้ร่วมทุกนา) : weather3d แปะ shader ฤดู */
+export const fieldMaterial = () => fieldParts().mat;
 /** เวลาของลม (วินาที) : เรียกทุกเฟรม */
 export const tickFields = (t) => { if (fieldShared) fieldShared.mat.userData.wind.uTime.value = t; };
 

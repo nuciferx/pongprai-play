@@ -8,6 +8,7 @@ import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrai
 import { MODELS_URL, PROPS_URL, RES_URL, campGeometry, createCampfire, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey, tickFields } from './buildings3d.js';
 import { createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
 import { createMist } from './textures3d.js';
+import { createWeather3d } from './weather3d.js';
 
 /** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น · bridgeSink = ยุบสะพานลงจากฝั่ง */
 const VIEW = Object.freeze({ dragPx: 5, tilt: 40, bridgeSink: 0.12, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
@@ -116,14 +117,16 @@ export function createWorld3dView(canvas) {
   const view = createTerrain3d(canvas, { tilt: VIEW.tilt, zoom, crisp: q.get(VIEW.crispParam) === '1' });
   const st = { snap: null, models: null, actors: null, meshes: new Map(), signs: new Map(), piles: new Map(), ores: new Map(), fires: new Map(), camps: new Map(), sows: new Map(), mist: null, mistVis: -1, look: null, clickCb: null, ready: false, last: 0, time: 0 };
   const raycaster = new Raycaster();
+  const actorMat = view.propMat.clone();   // คน สัตว์ ของในมือ : วัสดุแยกจากอาคาร (สำเนาก่อนแปะ shader ฤดู · หิมะไม่เกาะตัวคน)
+  const weather = createWeather3d(view, q);   // ฤดูและอากาศ (ฝน หิมะ แล้ง น้ำท่วม) · ?wx= ?wxday= บังคับภาพตอนถ่าย
 
   /** โมเดลอาคาร + กองของ + โมเดลกองทรัพยากร (คีย์ไม่ซ้ำกัน) รวมเป็นก้อนเดียว */
   Promise.all([MODELS_URL, PROPS_URL, RES_URL].map((u) => fetch(u).then((r) => r.json()))).then(([b, p, r]) => { st.models = { ...r, ...p, ...b }; }).catch((err) => console.warn('models', err));
   /** คนและสัตว์ : สร้างตัววาดเมื่อโหลดโมเดลเสร็จ (ก่อนนั้นยังไม่วาดคน) */
   const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => groundAt(snap, x, z).y };
   loadActorModels().then((m) => {
-    const gear = createWorkGear(view.scene, m, view.propMat, { ...actorEnv, fx: createWorkFx(view.scene) });
-    st.actors = createActors(view.scene, m, view.propMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed, fieldSpot });
+    const gear = createWorkGear(view.scene, m, actorMat, { ...actorEnv, fx: createWorkFx(view.scene) });
+    st.actors = createActors(view.scene, m, actorMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed, fieldSpot });
   }).catch((err) => console.warn('actor models', err));
 
   // ---------- อาคาร ----------
@@ -463,6 +466,7 @@ export function createWorld3dView(canvas) {
     const c = snap.clock;
     const minute = (c.minute + alpha * GAME_META.minutesPerTick) % DAY_MIN;
     st.look = view.setMinute(minute);
+    weather.update(snap, alpha, dt);
     syncSites(snap);
     syncOres(snap);
     syncCamps(snap);

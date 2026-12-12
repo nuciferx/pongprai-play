@@ -118,14 +118,14 @@ function fogMix(vis, fullHex) {
 // ====================== ตัวสร้าง geometry (สามเหลี่ยมสีล้วน) ======================
 function makeBuilder() { return { pos: [], col: [], wuv: [], tex: [], fog: [] }; }
 
-/** สามเหลี่ยม a b c (จุด [x,y,z]) สี c · พลิกลำดับให้ด้านหน้าหันตาม ref (ทิศออกนอก) · meta = { uv(v), tex:[cell,mode], fog:[r,g,b,k] } (ไม่ใส่ = สีล้วน) */
+/** สามเหลี่ยม a b c (จุด [x,y,z]) สี c · พลิกลำดับให้ด้านหน้าหันตาม ref (ทิศออกนอก) · meta = { uv(v), tex:[cell,mode], fog:[r,g,b,k], shore?(v) → aTex.z } (ไม่ใส่ = สีล้วน) */
 function pushTri(b, p, q, r, color, ref, meta) {
   const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
   const dot = (uy * vz - uz * vy) * ref[0] + (uz * vx - ux * vz) * ref[1] + (ux * vy - uy * vx) * ref[2];
   const order = dot >= 0 ? [p, q, r] : [p, r, q];
   for (const v of order) {
     b.pos.push(v[0], v[1], v[2]); b.col.push(color[0], color[1], color[2]);
-    if (meta) { b.wuv.push(...meta.uv(v)); b.tex.push(meta.tex[0], meta.tex[1], 0); b.fog.push(...meta.fog); }
+    if (meta) { b.wuv.push(...meta.uv(v)); b.tex.push(meta.tex[0], meta.tex[1], meta.shore ? meta.shore(v) : 0); b.fog.push(...meta.fog); }
   }
 }
 const pushQuad = (b, p, q, r, s, color, ref, meta) => { pushTri(b, p, q, r, color, ref, meta); pushTri(b, p, r, s, color, ref, meta); };
@@ -162,10 +162,17 @@ function cornerKind(map, vis, t, lt, i) {
 const wallLook = (tc, style, owner) => ({ cells: WALL_CELL[style], fog: fogMix(tc.vis[owner.idx], FOG_LOOK.wall) });
 const wallStyle = (owner, bottom) => (bottom <= TIER.baseY + HEX.eps ? 'edge' : isRock(owner) ? 'rock' : 'soil');
 
+/** ความใกล้ตลิ่งของจุดบนผิวน้ำช่อง t : 0 = กลางลำน้ำ · 1 = ชิดช่องบก (ไล่ตามระยะถึงขอบที่ติดบก) → aTex.z · weather3d เผยท้องน้ำริมตลิ่งตอนน้ำลด */
+function shoreOf(map, t) {
+  const [cx, cz] = centerOf(t), land = [];
+  CORNERS.forEach((p, e) => { const n = neighbor(map, t, e), q = CORNERS[(e + 1) % 6]; if (n && n.type !== t.type) land.push([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]); });
+  return (v) => land.reduce((s, m) => Math.max(s, Math.min(1, ((v[0] - cx) * m[0] + (v[2] - cz) * m[1]) / (m[0] * m[0] + m[1] * m[1]))), 0);
+}
+
 /** ลายผิวบน (meta + tint) ของฝา/แผ่นที่ใช้ชนิดของช่อง src */
 function topLook(ctx, src) {
-  const vs = ctx.vis[src.idx], cell = topCell(src);
-  return { meta: { uv: topUv, tex: [cell, cell === CELL.water ? MODE.water : MODE.top], fog: fogMix(vs, FOG_LOOK.top) }, tint: vs === 0 ? WHITE : topTint(src) };
+  const vs = ctx.vis[src.idx], cell = topCell(src), water = cell === CELL.water;
+  return { meta: { uv: topUv, tex: [cell, water ? MODE.water : MODE.top], fog: fogMix(vs, FOG_LOOK.top), shore: water ? shoreOf(ctx.map, src) : null }, tint: vs === 0 ? WHITE : topTint(src) };
 }
 
 // ====================== สนามบันได (distance field) ======================
@@ -817,6 +824,7 @@ export function createTerrain3d(canvas, opts = {}) {
   applyDaylight(ctx, DAY_START * 60);
   return {
     rig, renderer, scene, propMat: ctx.propMat,
+    lights, terrainMat: ctx.terrainTex.material, treeMat: ctx.treeMat,   // ให้ weather3d ปรับแสงหลัง setMinute และแปะ shader ฤดู
     setMinute: (m) => applyDaylight(ctx, m),
     setNight(kind) { if (NIGHT_KINDS[kind]) st.night = kind; return applyDaylight(ctx, st.look ? st.look.minute : DAY_START * 60); },
     getNight: () => st.night,
