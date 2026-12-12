@@ -315,6 +315,11 @@ export const PADDY = Object.freeze({
   hours: Object.freeze({ seedbed: 1.5, puddle: 3, pull: 1.5, plant: 4 }),
   seedlingHours: 4, sheafFood: 3,
 });
+/** สวนผักหลังบ้าน (fields.js) : homes = ชนิดบ้านที่มีแปลงผักเล็กในช่องของตัวเอง (ไม่กินช่องอื่น) · sowMin tendMin harvestMin = นาทีแรงงานของการหว่าน · ดูแลต่อวัน · เก็บ
+ *  growDays = วันโต (วันละ farmMult ของฤดู × ส่วนที่ดูแลครบเมื่อวาน · ไม่มีใครดูแล = ไม่โต) · yield = อาหารต่อรอบ เข้า stock ของบ้านแล้วคนขนไปคลัง
+ *  ผู้ดูแล = เด็กโต (LIFE_STAGES.child.workFromAge ขึ้นไป) ที่อยู่บ้านนั้น ช่วงทำงาน · ไม่มีเด็กโต = ผู้หญิงผู้ใหญ่ของบ้าน (แม่) เฉพาะ motherWindows (นาทีของวัน เหลื่อมตามคน : ช่วงตื่นเช้า · ชั่วโมงสุดท้ายของช่วงทำงาน)
+ *  เป้า : รอบละราว 6 วัน ⇒ บ้านละราว 0.5 อาหาร/วัน (อัตราเลี้ยงดูรวมเพิ่มไม่เกิน 10%) */
+export const GARDEN = { homes: ['gable_house'], sowMin: 60, tendMin: 30, harvestMin: 45, growDays: 4, yield: 3, motherWindows: [[330, 390], [1200, 1260]] };
 export const FARM_SOW = { spots: 28, radius: 0.46, edgeWobble: 0.3, size: [0.75, 1.25], centerBias: 0.7 };
 export const PEN = { startHerd: 2, maxHerd: 6, breedPerSeason: 1, foodPerAnimalDay: 0.5, tendHoursPerDay: 3, slaughter: { food: 6, hide: 1 } };
 

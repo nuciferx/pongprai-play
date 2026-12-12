@@ -152,19 +152,87 @@ const SHAFT_MODEL = 'bldg_19_mine_shaft';
 const modelNameOf = (site) => (site.type === 'mine' && site.face == null ? SHAFT_MODEL : MODEL_OF[site.type]);
 export const campGeometry = (models) => (models && models[CAMP_MODEL] ? modelGeometry(models[CAMP_MODEL], { yScale: 1 }) : null);
 
-/** geometry ของ site หนึ่งหลัง (null = ไม่ต้องวาดอะไร) · models = ผลโหลด buildings.json + props.json (null ระหว่างยังไม่เสร็จ → ตัวแทน) · rel(x, z) = ความสูงพื้นเทียบจุดวาง (ใช้กับผืนโคลนนา · ไม่ส่ง = พื้นราบ) */
-export function siteGeometry(site, models, rel = null) {
+/** geometry ของ site หนึ่งหลัง (null = ไม่ต้องวาดอะไร) · models = ผลโหลด buildings.json + props.json (null ระหว่างยังไม่เสร็จ → ตัวแทน) · rel(x, z) = ความสูงพื้นเทียบจุดวาง (ใช้กับผืนโคลนนา · ไม่ส่ง = พื้นราบ)
+ *  probe(x, z) → { rel, ok } = ตรวจพื้นรอบอาคาร (เลือกฝั่งแปลงผักข้างบ้าน · ไม่ส่ง = ฝั่ง +x) */
+export function siteGeometry(site, models, rel = null, probe = null) {
   if (site.stage === STAGE.planned) return merge(stakes());
   if (site.type === 'farm') { const g = fieldGeometry(site, site.field, rel); return site.damaged ? dull(g) : g; }
   if (site.stage === STAGE.clearing) return merge(bareSoil());
   const model = models && models[modelNameOf(site)];
   if (!model) return placeholderGeometry(site);
   const building = site.stage === STAGE.framing || site.stage === STAGE.finishing;
-  return modelGeometry(model, { yScale: building ? heightScale(site.stage, site.progress) : 1, timber: site.stage === STAGE.framing, damaged: site.damaged });
+  const g = modelGeometry(model, { yScale: building ? heightScale(site.stage, site.progress) : 1, timber: site.stage === STAGE.framing, damaged: site.damaged });
+  const plot = site.garden && models[GARDEN_LOOK.model];
+  return plot ? merge([g, gardenGeometry(site.garden, plot, gardenSide(probe))]) : g;
 }
 
-/** กุญแจสร้างใหม่ : เปลี่ยนเมื่อ id / ขั้น / progress ปัดเป็นขั้นหยาบ / เสียหาย / โมเดลโหลดเสร็จ */
-export const siteKey = (site, loaded) => `${site.id}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}`;
+/** กุญแจสร้างใหม่ : เปลี่ยนเมื่อ id / ขั้น / progress ปัดเป็นขั้นหยาบ / เสียหาย / โมเดลโหลดเสร็จ / ขั้นของแปลงผัก */
+export const siteKey = (site, loaded) => `${site.id}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}`;
+
+// ====================== สวนผักข้างบ้านจั่ว (snap.sites[].garden · sim fields.js) ======================
+/** โมเดลแปลงผัก (ดิน ขอบ ร่อง 3 แถว กอผัก crop_<แถว>_<ลำดับ> ค้างไม้เลื้อย) วางชิดผนังข้างบ้าน หมุนให้ด้านยาวขนานผนังข้าง (แกน z) ค้างอยู่ด้านหลัง
+ *  at = ระยะกลางแปลงจากกลางช่องตามแกน x (ฝั่งที่พื้นราบ +x ก่อน) · scale = ย่อจากขนาดโมเดลอาคาร · minCrop = ขนาดกอตอนเพิ่งหว่าน · ripe/ripeMix = สีผสมกอผักที่สุก · vineFrom = ระยะโตที่เถาบนค้างเริ่มขึ้น
+ *  probe = จุดตรวจพื้น [x, z] ของฝั่ง +x (ต้องราบและไม่ใช่ลำธาร) · stand = ที่ยืนของคนดูแล [x เทียบ at ด้านนอกแปลง, z] หันหน้าเข้าหาบ้าน (ไม่บังแปลงจากกล้อง) · clear = ครึ่งกว้าง/ครึ่งลึกที่กองของข้างอาคารต้องหลบ · keySteps = ขั้นหยาบของกุญแจ */
+const GARDEN_LOOK = Object.freeze({
+  model: 'bldg_03_farm_garden', at: 0.88, scale: 0.42, minCrop: 0.25, ripe: '#D9A441', ripeMix: 0.35, vineFrom: 0.4,
+  probe: Object.freeze([[0.88, 0], [1.1, 0.28], [1.1, -0.28], [0.68, 0.28], [0.68, -0.28]]), stand: [0.33, 0.08], clear: [0.45, 0.6], keySteps: 12,
+});
+const CROP_PART = /^crop_\d+_\d+$/, FURROW_PART = /^furrow_/, VINE_PART = 'trellis_vine', CROP_EMPTY = 0, CROP_RIPE = 3;
+const gardenScale = () => MODEL_SCALE * GARDEN_LOOK.scale;
+
+/** ฝั่งของแปลง (+1 = +x · −1 = −x) : ฝั่งแรกที่จุดตรวจพื้นราบทุกจุด · ไม่มีหรือไม่ส่ง probe = +1 */
+export function gardenSide(probe) {
+  if (!probe) return 1;
+  return [1, -1].find((side) => GARDEN_LOOK.probe.every(([x, z]) => probe(x * side, z).ok)) ?? 1;
+}
+
+/** กุญแจของแปลง (เปลี่ยนเมื่อขั้น / ระยะโตหยาบ / จำนวนกอที่เห็นเปลี่ยน) · ไม่มีแปลง = '' */
+const gardenKey = (g) => (g ? `${g.crop}.${Math.round(g.grow * GARDEN_LOOK.keySteps)}.${Math.round(g.shown * GARDEN_LOOK.keySteps)}` : '');
+
+/** จุดฐานกลางของชิ้น (ใช้ย่อกอผักลงหาโคนกอ) */
+function partBase(pos) {
+  let x = 0, z = 0, y = Infinity;
+  for (let i = 0; i < pos.length; i += 3) { x += pos[i]; z += pos[i + 2]; y = Math.min(y, pos[i + 1]); }
+  return { x: (x * 3) / pos.length, y, z: (z * 3) / pos.length };
+}
+
+/** ชิ้นที่วาดและขนาด (1 = เต็ม · 0 = ไม่วาด) : ร่องปรากฏเมื่อเริ่มหว่าน · กอผักตามลำดับแถวไม่เกินส่วนที่เห็น โตตาม grow · เถาบนค้างขึ้นเมื่อโตถึง vineFrom */
+function gardenPartSize(name, g, crops) {
+  const L = GARDEN_LOOK, sowing = g.crop !== CROP_EMPTY || g.shown > 0;
+  if (FURROW_PART.test(name)) return sowing ? 1 : 0;
+  if (name === VINE_PART) return g.grow >= L.vineFrom ? g.grow : 0;
+  if (!CROP_PART.test(name)) return 1;
+  return sowing && crops.indexOf(name) < Math.ceil(crops.length * g.shown) ? L.minCrop + (1 - L.minCrop) * g.grow : 0;
+}
+
+/** geometry แปลงผักข้างบ้าน (หน่วยโลก เทียบกลางช่อง) : g = snapshot garden { crop, grow, shown } · side = ฝั่งของแปลง */
+function gardenGeometry(g, model, side) {
+  const L = GARDEN_LOOK, S = gardenScale(), crops = Object.keys(model.parts).filter((n) => CROP_PART.test(n)).sort(), pos = [], col = [], c = new Color();
+  for (const [name, part] of Object.entries(model.parts)) {
+    const k = gardenPartSize(name, g, crops), b = k > 0 && k !== 1 ? partBase(part.pos) : null, ripe = g.crop === CROP_RIPE && CROP_PART.test(name);
+    if (k <= 0) continue;
+    for (let i = 0; i < part.pos.length; i += 3) {
+      const [mx, my, mz] = b ? [b.x + (part.pos[i] - b.x) * k, b.y + (part.pos[i + 1] - b.y) * k, b.z + (part.pos[i + 2] - b.z) * k] : [part.pos[i], part.pos[i + 1], part.pos[i + 2]];
+      pos.push(side * (L.at + mz * S), my * S, -mx * S);   // ด้านยาวของโมเดล (x) → แกน z ของโลก · ค้าง (+x ของโมเดล) อยู่ด้านหลัง
+      c.setRGB(part.col[i], part.col[i + 1], part.col[i + 2]);
+      if (ripe) mixHex(c, L.ripe, L.ripeMix);
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const out = new BufferGeometry();
+  out.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  out.setAttribute('color', new Float32BufferAttribute(col, 3));
+  return out;
+}
+
+/** ที่ยืนของคนดูแลแปลง (เทียบกลางช่อง) : ขอบนอกแปลง หันเข้าแปลงและบ้าน · probe ใช้เลือกฝั่งเดียวกับภาพแปลง */
+export function gardenStand(probe) {
+  const side = gardenSide(probe), [dx, z] = GARDEN_LOOK.stand;
+  return { x: side * (GARDEN_LOOK.at + dx), z, face: (-side * Math.PI) / 2 };
+}
+
+/** จุดนี้ (เทียบกลางช่อง) ทับแปลงผักฝั่ง side ไหม (กองของข้างอาคารหลบ) */
+const onGarden = (x, z, side) => Math.abs(x - side * GARDEN_LOOK.at) < GARDEN_LOOK.clear[0] && Math.abs(z) < GARDEN_LOOK.clear[1];
 
 // ====================== กองของข้างอาคาร (จาก site.stock) ======================
 const tiered = (model) => Object.freeze({ model, tiered: true });
@@ -242,7 +310,8 @@ function pickSlots(count, k, probe) {
 /** geometry กองของทั้งหมดของ site (หน่วยโลก · วางที่จุดกลางช่องเหมือน siteGeometry) · ไม่มีของหรือโมเดลยังไม่โหลด = null */
 export function pileGeometry(site, models, probe = null) {
   const list = models ? pileList(site).filter((p) => models[p.entry.model]) : [];
-  const slots = pickSlots(list.length, site.type === CAMP_TYPE ? PILE.campScale : 1, probe);
+  const side = site.garden ? gardenSide(probe) : 0, free = side ? (x, z) => (onGarden(x, z, side) ? { ok: false, rel: 0 } : probe ? probe(x, z) : { ok: true, rel: 0 }) : probe;   // บ้านที่มีแปลงผัก : กองของไม่ทับแปลง
+  const slots = pickSlots(list.length, site.type === CAMP_TYPE ? PILE.campScale : 1, free);
   return slots.length ? merge(slots.map((sl, i) => onePile(list[i], models, i, sl.at, sl.y))) : null;
 }
 

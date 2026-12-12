@@ -1,9 +1,10 @@
 // modal.js — หน้าต่างลอย (โครงเปิด/ปิด) + แผงการ์ดด้านขวา (แบบ ข) : การ์ดสิ่งปลูกสร้าง/อาคารผลิต และการ์ดคน
 // open(title, body) : body เป็น Node · ปิดด้วยปุ่ม ✕ · คลิกฉากหลัง · Esc จัดการที่ app.js (ปุ่มลัดอยู่ที่เดียว)
-import { BUILDINGS, GAME_META, RESOURCES, SEASONS, STAGES, UNITS, WORK_ZONE } from '../sim/gameDb.js';
+import { BUILDINGS, GAME_META, GATHER, PEN, RECIPES, RESOURCES, SEASONS, STAGES, UNITS, WORK_ZONE } from '../sim/gameDb.js';
+import { icon } from '../../assets/icons/icons.js';
 import * as summary from '../sim/summary.js';
 import { VILLAGER } from '../render/isoMap.js';
-import { CHRONICLE_UI, PERSON_UI, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, UI, personName } from './strings.js';
+import { CHRONICLE_UI, PERSON_UI, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, UI, personName } from './strings.js';
 
 /** สร้าง element (ตัวช่วยร่วมของไฟล์ ui) */
 export function el(tag, cls, text) {
@@ -49,6 +50,44 @@ export function createModal(root) {
   root.addEventListener('click', (e) => { if (e.target === root && !locked) close(); });
   close();
   return { open, close, isOpen: () => !root.hidden };
+}
+
+// ====================== หน้าต่างรายละเอียดทรัพยากร ======================
+/** ของที่อาคารทำได้นอกจาก yields/outputs : นาให้อาหาร · คอกให้ของตามตาราง PEN.slaughter */
+const EXTRA_SOURCES = { farm: ['food'], pen: Object.keys(PEN.slaughter) };
+/** ขนาดไอคอนใหญ่ในหน้าต่างรายละเอียด (px) */
+const RES_ICON_PX = 40;
+const hasKey = (obj, id) => !!obj && Object.prototype.hasOwnProperty.call(obj, id);
+const addAt = (out, ats) => { for (const at of ats) if (!out.includes(at)) out.push(at); return out; };
+
+/** อาคารที่ได้ของชนิดนี้ (yields · outputs · สูตรอาวุธ · นาและคอก) */
+function sourcesOf(id) {
+  const out = Object.values(BUILDINGS).filter((b) => b.yields?.includes(id) || hasKey(b.outputs, id) || EXTRA_SOURCES[b.id]?.includes(id)).map((b) => b.id);
+  return addAt(out, RECIPES[id]?.at || []);
+}
+
+/** อาคารที่ใช้ของชนิดนี้ (ค่าสร้าง · วัตถุดิบ · สูตรอาวุธ) */
+function usesOf(id) {
+  const out = Object.values(BUILDINGS).filter((b) => hasKey(b.cost, id) || hasKey(b.inputs, id)).map((b) => b.id);
+  for (const r of Object.values(RECIPES)) if (hasKey(r.inputs, id)) addAt(out, r.at);
+  return out;
+}
+
+/** หัวข้อ + รายการ (ว่าง = ไม่แสดง) */
+function infoList(head, items) {
+  if (!items.length) return [];
+  const box = el('div', 'unlocked');
+  box.append(el('h4', '', head), ...items.map((t) => el('div', 'kv', t)));
+  return [box];
+}
+
+/** showResource(modal, id, n) : หน้าต่างบอกว่าของชนิดนี้คืออะไร มีเท่าไร ได้จากไหน ใช้ที่ไหน */
+export function showResource(modal, id, n) {
+  const body = el('div', 'page res-detail'), top = el('div', 'res-detail-top'), big = icon(id, RES_ICON_PX);
+  top.append(big, el('b', 'gold', RES_INFO.amount(n)));
+  const from = [...(hasKey(GATHER, id) ? [RES_INFO.gather] : []), ...sourcesOf(id).map((b) => BUILDINGS[b].name)];
+  body.append(top, el('p', '', RES_INFO.desc[id] || ''), ...infoList(RES_INFO.fromHead, from), ...infoList(RES_INFO.useHead, usesOf(id).map((b) => BUILDINGS[b].name)));
+  modal.open(RESOURCES[id].name, body);
 }
 
 // ====================== หน้าผ่านด่าน และหน้าสูญพันธุ์ ======================
@@ -233,7 +272,16 @@ function productionRows(card) {
   if (card.paddy && card.paddy.sheaves) rows.push(kv(SITE_UI.sheaves, SITE_UI.sheavesN(card.paddy.sheaves)));
   if (card.type === 'pen') rows.push(kv(SITE_UI.herd, SITE_UI.herdN(card.herd)));
   if (card.type === 'campfire') rows.push(kv(SITE_UI.fire, card.lit ? SITE_UI.fireLit : SITE_UI.fireOut));
-  return [...rows, ...stockRows(card)];
+  return [...rows, ...(card.garden ? gardenRows(card.garden) : []), ...stockRows(card)];
+}
+
+/** แถวแปลงผักข้างบ้าน : ระยะผักและที่โตแล้ว · งานต่อไป · ผู้ดูแล (เด็กโตของบ้าน / แม่ช่วงเช้าเย็น / ไม่มี) · ใครกำลังลงมือ */
+function gardenRows(g) {
+  const stage = SITE_UI.gardenCrops[g.crop || 0], names = g.keepers.map((k) => personName(k.id)).join(', ');
+  const keeper = g.keeper === 'kid' ? SITE_UI.gardenKid(names) : g.keeper === 'mother' ? SITE_UI.gardenMom(names) : SITE_UI.gardenNobody;
+  const rows = [kv(SITE_UI.garden, g.crop ? SITE_UI.gardenGrow(stage, g.grow) : stage), el('div', 'note', SITE_UI.gardenNext[g.action || 'none']), kv(SITE_UI.gardenBy, keeper)];
+  if (g.working !== null) rows.push(el('div', 'note', SITE_UI.gardenNow(personName(g.working))));
+  return rows;
 }
 
 /** ชื่อเขตทำงานของอาคารชนิดนี้ (เขตปลูก เขตตัดไม้ ...) */

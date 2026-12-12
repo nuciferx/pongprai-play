@@ -5,7 +5,7 @@ import { ageOf, clockOf, lifeStageOf } from './state.js';
 import { foesOf } from './agents.js';
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList, zoneMask } from './wildlife.js';
 import { waterShort, weatherToday } from './hazards.js';
-import { farmTask, fieldKind, paddyView } from './fields.js';
+import { farmTask, fieldKind, gardenAction, gardenKeepers, gardenView, hasGarden, paddyView } from './fields.js';
 import { appealOf } from './life.js';
 import { blockedBy, canPlace, constructionWaits, CROP, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress } from './sites.js';
 
@@ -52,7 +52,7 @@ export function buildRenderSnapshot(w) {
     animals: w.animals.filter((a) => w.vis[a.at] === 1 || w.vis[a.to] === 1).map((a) => ({ id: a.id, type: a.type, look: a.look, at: a.at, to: a.to, t: a.moveT, pose: a.state, carry: !!a.carry })),
     sites: w.sites.filter((s) => !s.cancelled).map((s) => ({
       id: s.id, type: s.type, tile: s.tile, face: s.face ?? null, stage: s.stage, progress: progressOf(s),
-      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked,
+      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked, garden: gardenView(s),
     })),
     wildlife: wildlifeSnapshot(w),
     camps: (w.camps || []).filter((c) => w.vis[c.tile] === 1).map((c) => ({ id: c.id, tile: c.tile, n: c.members.length })),   // แคมป์กลางคืน (เฉพาะช่องที่เห็น)
@@ -233,7 +233,15 @@ export function siteCard(w, id) {
     waits: constructionWaits(w).filter((x) => x.site === s.id).map(({ res, n, why, building }) => ({ res, n, why, building })),   // ของที่งานก่อสร้างรอและเหตุ
     noHands: lacksHands(w, s),   // ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนี้ (ผู้ใหญ่ไม่พอ)
     tapped: prospectDone(w, s),   // กระท่อมนักหาแร่เคาะครบเขต/รัศมีแล้ว แร่ยังหาไม่ครบ
+    garden: gardenCard(w, s),   // สวนผักหลังบ้าน (บ้านจั่ว) · ไม่มีแปลง = null
   };
+}
+
+/** การ์ดแปลงผักของบ้าน : ภาพ (gardenView) + action (sow | tend | harvest | null) · keeper = 'kid' | 'mother' | null (ผู้ดูแลตามกฎ) · keepers = [{ id, age }] · working = id คนที่กำลังลงมืออยู่ | null · ไม่มีแปลง = null */
+function gardenCard(w, s) {
+  if (!hasGarden(s)) return null;
+  const k = gardenKeepers(w, s), busy = w.people.find((p) => p.job && p.job.kind === 'garden' && p.job.site === s.id);
+  return { ...gardenView(s), action: gardenAction(s), keeper: k ? k.kind : null, keepers: k ? k.people.map((p) => ({ id: p.id, age: Math.floor(ageOf(w, p)) })) : [], working: busy ? busy.id : null };
 }
 
 /** การ์ดคน : id · age (ปีทศนิยม) · stage · role · home { id, type, name } | null · family (จำนวนคนในครอบครัวที่ยังอยู่ รวมตัวเอง) · skill { [อาชีพ]: 0..1 } · hp · hpMax · doing (ท่าเดียวกับ snapshot : walk | sit | work:<งาน> ...) · ไม่พบ = null */

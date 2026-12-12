@@ -4,7 +4,7 @@
 import { BIOME_TILES, BUILD, BUILDINGS, FARM, FIRE, FORAGE_RESERVE, GAME_META, GATHER, HAUL, LICK, NATURE, OPENING, PEN, RECIPES, START, STOCKPILE } from './gameDb.js';
 import { clearRouteCache, cliffFace, findRoute, hexDist, neighbor, isRim, isWalkable, reachFromStart, siteSpan, workTile } from './map.js';
 import { clockOf, makeSite } from './state.js';
-import { cropAction, farmStep, growCrop } from './fields.js';
+import { cropAction, farmStep, growCrop, growGarden } from './fields.js';
 import { addStump, dropFromZones, dropTree, faceFor, mineCycle, mineVein, oreToFind, prospectWanted, treesNear, zoneRoom } from './wildlife.js';
 
 const MIN_PER_HOUR = 60;
@@ -764,6 +764,7 @@ export function dailyProduction(w) {
     if (!isDone(s) || s.cancelled) continue;
     if (s.type === 'farm') growCrop(w, s, season);
     else if (s.type === 'pen') dayPen(w, s, newSeason);
+    else if (s.garden) growGarden(s, season);   // สวนผักหลังบ้าน (fields.js)
   }
 }
 

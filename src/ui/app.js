@@ -8,7 +8,7 @@ import { createIsoView } from '../render/isoMap.js';
 import { createWorld3dView } from '../render/world3d.js';
 import { createHud } from './hud.js';
 import { createBuildMenu } from './buildMenu.js';
-import { createModal, createSiteSheet, showChronicle, showExtinct, showStagePass, showStart } from './modal.js';
+import { createModal, createSiteSheet, showChronicle, showExtinct, showResource, showStagePass, showStart } from './modal.js';
 import { setHostileTribe, setPlaceOverlay } from '../render/entities.js';
 import { TITLE, UI } from './strings.js';
 
@@ -269,10 +269,11 @@ function previewNotice() {
   }
 }
 
-/** ?card=person:<id> หรือ site:<ชนิดอาคาร> : เปิดการ์ดค้างไว้ (ใช้ถ่ายภาพ) */
+/** ?card=person:<id> หรือ site:<ชนิดอาคาร> หรือ res:<ชนิดของ> : เปิดการ์ด/หน้าต่างค้างไว้ (ใช้ถ่ายภาพ) */
 function previewCard() {
   const [kind, id] = (params.get('card') || ':').split(':');
   if (kind === 'person') S.sheet.showPerson(Number(id));
+  if (kind === 'res') showResource(S.modal, id, (snapshot() && S.sum.stock[id]) || 0);
   const site = kind === 'site' && snapshot().sites.find((s) => s.type === id);
   if (site) S.sheet.show(site.id);
 }
@@ -307,7 +308,7 @@ function begin(w, preview, saved = false) {
   const makeView = params.get(VIEW_PARAM.key) === VIEW_PARAM.threeD ? createWorld3dView : createIsoView;
   S.view = makeView(document.getElementById(MOUNT.map));
   if (preview) { previewWorld(); previewNotice(); }
-  const hudActions = { onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onPolicy: (id) => run({ type: 'policy', id }), onChronicle: () => showChronicle(S.modal, S.sum.history, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onBuild: (id) => S.menu.focus(id) };
+  const hudActions = { onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onPolicy: (id) => run({ type: 'policy', id }), onChronicle: () => showChronicle(S.modal, S.sum.history, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0) };
   S.hud = createHud(document.getElementById(MOUNT.hud), document.getElementById(MOUNT.hudRight), document.getElementById(MOUNT.policy), hudActions);
   /** ชั้นไฮไลต์ตอนเลือกช่อง : มุมมอง 3D มีตัวรับของตัวเอง · 2D ใช้ของ entities.js */
   const deps = {

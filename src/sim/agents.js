@@ -13,6 +13,7 @@ import {
 } from './sites.js';
 import { inTribeLand } from './hazards.js';
 import { NATURE_KINDS, isNatureRole, natureLegTile, natureToHaul, pickNatureJob, runNatureJob } from './wildlife.js';
+import { gardenAction, gardenKeepers, gardenStep, hasGarden, motherHours } from './fields.js';
 
 /** เดินเล่นช่วง WORK (ยังไม่มีงานจริง · ไม่อยู่ใน gameDb) : รัศมีรอบถ้ำ (ช่อง) · ยืนพักกี่ tick */
 const WANDER_RADIUS = { adult: 4, child: 2 };
@@ -106,6 +107,7 @@ function intentOf(w, p, behavior, ctx, mayPick) {
   if (p.job) return { tile: legTile(w, p), rest: 'stand', job: true };
   if (behavior === 'SLEEP' && p.camp) return { tile: campTileOf(w, p) ?? bedTileOf(w, p) ?? gatherSpot(ctx, p), rest: 'sleep' };   // นอนที่แคมป์
   if (behavior === 'SLEEP') return { tile: bedTileOf(w, p) ?? gatherSpot(ctx, p), rest: 'sleep' };   // ไม่มีเตียง = นอนรอบกองไฟ (ไม่มีไฟ = รอบกองของ)
+  if (behavior === 'HOME' && mayPick && (p.job = pickGarden(w, p, behavior))) return { tile: legTile(w, p), rest: 'stand', job: true };   // แม่ดูแลแปลงผักช่วงตื่นเช้า
   if (behavior === 'HOME') return { tile: gatherSpot(ctx, p), rest: 'stand' };
   return workIntent(w, p, ctx, mayPick);
 }
@@ -435,11 +437,40 @@ function kidJobs(ctx) {
 
 /** เลือกงานให้คนที่ว่าง : ช่างก่อสร้างและว่างงาน = ก่อสร้างก่อนแล้วขน · คนขนส่ง = ขนอย่างเดียว · คนเก็บของ = เก็บของ · คนประจำอาคาร = งานของอาคารก่อนแล้วขน · เด็กโต = kidJobs */
 function pickJob(w, p, ctx) {
+  const garden = pickGarden(w, p, 'WORK');
+  if (garden) return garden;
   for (const pick of lifeStageOf(w, p) === 'child' ? kidJobs(ctx) : jobOrder(p)) {
     const job = pick(w, p);
     if (job) return job;
   }
   return null;
+}
+
+// ---------- สวนผักหลังบ้าน (GARDEN · fields.js) ----------
+const GARDEN_KIND = 'garden', GARDEN_TASK = 'garden_', ROLE_FARMER = 'farmer';
+/** นาทีของวันของคนนี้ (เหลื่อมตาม id เหมือนตารางวัน) */
+const localMinute = (w, p) => mod(clockOf(w).minute - jitterOf(p.id), MINUTES_PER_DAY);
+/** ดูแลแปลงของบ้าน house ได้ตอนนี้ไหม : ต้องเป็นผู้ดูแลของบ้านนั้น (gardenKeepers) · เด็กโต = ช่วงทำงาน · แม่ = ช่วงสั้น GARDEN.motherWindows (เช้าก่อนงาน · เย็นท้ายงาน) */
+function mayGarden(w, p, behavior, house) {
+  if (!house || !hasGarden(house) || p.home !== house.id) return false;
+  const k = gardenKeepers(w, house);
+  if (!k || !k.people.includes(p)) return false;
+  return k.kind === 'kid' ? behavior === 'WORK' : motherHours(localMinute(w, p));
+}
+/** งานแปลงผักของบ้านตัวเอง : มีงานในแปลง และยังไม่มีคนอื่นทำอยู่ · ไม่มี = null */
+function pickGarden(w, p, behavior) {
+  const house = p.home === null ? null : siteOf(w, p.home);
+  if (!house || !gardenAction(house) || !mayGarden(w, p, behavior, house)) return null;
+  if (w.people.some((q) => q !== p && q.job && q.job.kind === GARDEN_KIND && q.job.site === house.id)) return null;
+  return { kind: GARDEN_KIND, site: house.id };
+}
+/** ผู้ดูแลลงมือ 1 tick ที่แปลง (ฝีมือชาวไร่) · ไม่มีงานเหลือ = จบงาน */
+function runGarden(w, p, j) {
+  const site = siteOf(w, j.site), task = site ? gardenAction(site) : null, spent = task ? gardenStep(w, site, laborPerTick(w, p, ROLE_FARMER)) : 0;
+  if (spent <= 0) return endJob(p);
+  p.state = 'work';
+  p.task = GARDEN_TASK + task;
+  return undefined;
 }
 
 // ====================== ลงมือ ======================
@@ -537,6 +568,7 @@ function runJob(w, p) {
   if (STAFF_KINDS.includes(j.kind)) return runStaff(w, p, j);
   if (j.kind === 'guard') return runGuard(p);
   if (j.kind === 'scout') return runScout(p, j);
+  if (j.kind === GARDEN_KIND) return runGarden(w, p, j);
   p.state = 'stand';
   p.task = j.kind === 'gift' ? 'gift' : 'haul';
   if (j.kind === 'gift') return j.leg === 0 ? pickUp(w, p, j) : giveGift(w, p, j);
@@ -588,6 +620,7 @@ export function removePerson(w, personId) {
 function syncJob(w, p, behavior) {
   const j = p.job;
   if (!j) return;
+  if (j.kind === GARDEN_KIND) { if (!mayGarden(w, p, behavior, siteOf(w, j.site))) releaseJob(w, p); return; }
   if (j.kind === 'build') {
     const site = siteOf(w, j.site);
     if (behavior !== 'WORK' || !site || !isBuilding(site)) releaseJob(w, p);
@@ -617,7 +650,7 @@ function syncJob(w, p, behavior) {
 const GUARD_LEASH = 3, SCOUT_PAUSE = 12, SCOUT_TRIES = 8;
 const ROLE_WARRIOR = 'warrior', ROLE_SCOUT = 'scout', SHIFT_NIGHT = 'night', SHIFT_DAY = 'day', FOG_EDGE = 2;
 /** งานที่ยืนประจำจุด (ไม่ใช่งานขน) : ยามที่ป้อม · นักสำรวจที่เดินไปจุดหน้าหมอก */
-const POST_KINDS = Object.freeze(['guard', 'scout']);
+const POST_KINDS = Object.freeze(['guard', 'scout', 'garden']);
 const tileOf = (w, idx) => w.map.tiles[idx];
 
 /** ศัตรูที่กำลังจากไป (สัตว์ถอยกลับถิ่น โจรหนีออกแผนที่) ไม่ไล่ใคร : คนไม่ต้องวิ่งหนี */

@@ -1,8 +1,8 @@
-// fields.js — นาและบ้านเพาะปลูก : งานของนา (หว่าน · นาดำ ตกกล้า ทำเทือก ถอนกล้า ปักดำ · ดูแล เกี่ยว) · นาโตรายวัน · เขตนาของบ้านเพาะปลูก (นาเกิดและเลิกตามเขต) · แปลงบันทึกเก่า
-// ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ FARM FARM_SOW PADDY SEASONS ใน gameDb.js
-import { BUILDINGS, FARM, FARM_SOW, FIELD_DEFAULT, FIELD_OF_TILE, GAME_META, PADDY, SEASONS, WORK_ZONE } from './gameDb.js';
+// fields.js — นาและบ้านเพาะปลูก : งานของนา (หว่าน · นาดำ ตกกล้า ทำเทือก ถอนกล้า ปักดำ · ดูแล เกี่ยว) · นาโตรายวัน · เขตนาของบ้านเพาะปลูก (นาเกิดและเลิกตามเขต) · แปลงบันทึกเก่า · สวนผักหลังบ้านจั่ว
+// ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ FARM FARM_SOW PADDY SEASONS GARDEN ใน gameDb.js
+import { BUILDINGS, FARM, FARM_SOW, FIELD_DEFAULT, FIELD_OF_TILE, GAME_META, GARDEN, LIFE_STAGES, PADDY, SEASONS, WORK_ZONE } from './gameDb.js';
 import { hexDist } from './map.js';
-import { rand } from './state.js';
+import { ageOf, lifeStageOf, rand } from './state.js';
 import { addTended, isDone, ledgerBump, placeSite, retireIfEmpty, TEND_MIN } from './sites.js';
 import { zoneAccepts } from './wildlife.js';
 
@@ -194,5 +194,80 @@ export function migrateFarms(w) {
     Object.assign(s, { type: FARMSTEAD, crop: null, workers: [] });
     delete s.seeds;
   }
+}
+
+
+// ====================== สวนผักหลังบ้าน (GARDEN · บ้านจั่ว) ======================
+// แปลงผักเป็นส่วนหนึ่งของช่องบ้านเอง (site.garden) ไม่กินช่องอื่น ไม่ต้องวาง ไม่ขวางทาง · บ้านที่ไม่มี site.garden (บันทึกเก่า บ้านที่เพิ่งเสร็จ) = แปลงว่างรอหว่าน
+// site.garden = { crop (CROP), work (นาทีแรงงานของหว่าน/เก็บที่ทำไปแล้ว), tended (นาทีดูแลวันนี้), growth (วันโตสะสม) }
+// ความคืบหน้าเดินเฉพาะตอนมีคนลงมือ (กฎเหล็ก 3) : หว่าน/เก็บ = นาทีแรงงาน · โตรายเช้าตามส่วนที่ดูแลเมื่อวาน (ไม่มีใครดูแลเลย = ไม่โต) · ผลผลิตเข้า site.stock ของบ้าน แล้วคนขนไปคลัง (คำขอ store)
+const GARDEN_KEEPER = Object.freeze({ kid: 'kid', mother: 'mother' });
+const KID_AGE = LIFE_STAGES.child.workFromAge, FEMALE = 'f';
+
+/** บ้านนี้มีแปลงผักที่ใช้ได้ (ชนิดอยู่ใน GARDEN.homes · เสร็จแล้ว · ไม่ถูกยกเลิก) */
+export const hasGarden = (s) => GARDEN.homes.includes(s.type) && isDone(s) && !s.cancelled;
+const gardenState = (s) => (s.garden ??= { crop: CROP.empty, work: 0, tended: 0, growth: 0 });
+
+/** งานของแปลงผัก : 'sow' (ว่าง) · 'harvest' (สุก) · 'tend' (โตอยู่และวันนี้ดูแลยังไม่ครบ GARDEN.tendMin) · null */
+export function gardenAction(s) {
+  const g = s.garden;
+  if (!g || g.crop === CROP.empty) return 'sow';
+  if (g.crop === CROP.ripe) return 'harvest';
+  return g.tended < GARDEN.tendMin - EPS ? 'tend' : null;
+}
+
+/** ผู้ดูแลลงมือ `minutes` นาทีแรงงาน : ดูแล = นับนาทีของวัน · หว่าน/เก็บ = ครบเวลาแล้วเปลี่ยนขั้น (เก็บเสร็จ = อาหาร GARDEN.yield เข้า stock ของบ้าน ลง ledger.made) · คืนนาทีที่ใช้จริง */
+export function gardenStep(w, s, minutes) {
+  const action = gardenAction(s), g = gardenState(s);
+  if (!action) return 0;
+  if (action === 'tend') { const step = Math.max(0, Math.min(minutes, GARDEN.tendMin - g.tended)); g.tended += step; return step; }
+  const total = action === 'sow' ? GARDEN.sowMin : GARDEN.harvestMin, step = Math.max(0, Math.min(minutes, total - g.work));
+  g.work += step;
+  if (g.work < total - EPS) return step;
+  g.work = 0;
+  g.growth = 0;
+  g.crop = action === 'sow' ? CROP.sown : CROP.empty;
+  if (action === 'harvest') { ledgerBump(w, s, FOOD, GARDEN.yield, 'made'); w.gardenMade = (w.gardenMade || 0) + GARDEN.yield; }   // gardenMade = อาหารจากสวนผักทั้งเกม (สถิติ · ชุด long พิมพ์)
+  return step;
+}
+
+/** แปลงผักโตของเมื่อวาน (dailyProduction) : วันละ farmMult ของฤดู × ส่วนที่ดูแลครบ (ไม่ดูแล = ไม่โต) · สุกเมื่อสะสมถึง GARDEN.growDays */
+export function growGarden(s, season) {
+  const g = s.garden;
+  if (!g) return;
+  if (g.crop === CROP.sown || g.crop === CROP.growing) {
+    g.growth = Math.min(GARDEN.growDays, g.growth + seasonMult(season) * Math.min(1, g.tended / GARDEN.tendMin));
+    g.crop = g.growth >= GARDEN.growDays - EPS ? CROP.ripe : g.growth >= GARDEN.growDays * SPROUT_SHARE ? CROP.growing : CROP.sown;
+  }
+  g.tended = 0;
+}
+
+/** ครอบครัวเจ้าของบ้าน : ครอบครัวที่มีสมาชิกอยู่บ้านนี้มากที่สุด (เสมอกัน = เลขครอบครัวน้อย) · คืนสมาชิกที่อยู่บ้านนี้ · บ้านว่าง = [] */
+function houseFamily(w, s) {
+  const home = w.people.filter((p) => p.home === s.id), count = new Map();
+  for (const p of home) count.set(p.family, (count.get(p.family) || 0) + 1);
+  const fam = [...count.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+  return fam ? home.filter((p) => p.family === fam[0]) : [];
+}
+
+/** ผู้ดูแลแปลงของบ้าน (เฉพาะครอบครัวเจ้าของบ้าน · คนที่มาอาศัยเตียงที่เหลือไม่ดูแล) : เด็กโต (อายุ ≥ workFromAge) ก่อน · ไม่มี = ผู้หญิงผู้ใหญ่ (แม่) · { kind: 'kid' | 'mother', people } | null */
+export function gardenKeepers(w, s) {
+  const home = houseFamily(w, s);
+  const kids = home.filter((p) => lifeStageOf(w, p) === 'child' && ageOf(w, p) >= KID_AGE);
+  if (kids.length) return { kind: GARDEN_KEEPER.kid, people: kids };
+  const moms = home.filter((p) => p.sex === FEMALE && lifeStageOf(w, p) === 'adult');
+  return moms.length ? { kind: GARDEN_KEEPER.mother, people: moms } : null;
+}
+
+/** แม่ดูแลแปลงได้ตอนนี้ไหม : นาทีของวันของคนนั้น (เหลื่อมแล้ว) อยู่ในช่วงใดช่วงหนึ่งของ GARDEN.motherWindows */
+export const motherHours = (minute) => GARDEN.motherWindows.some(([from, to]) => minute >= from && minute < to);
+
+const GARDEN_DIGITS = 100;
+/** ภาพแปลงผัก (snapshot) : crop · grow = ระยะโต 0..1 · shown = ส่วนของกอผักที่เห็น 0..1 (ระหว่างหว่านค่อย ๆ เพิ่ม · ระหว่างเก็บค่อย ๆ หาย) · ไม่มีแปลง = null */
+export function gardenView(s) {
+  if (!hasGarden(s)) return null;
+  const g = s.garden || { crop: CROP.empty, work: 0, growth: 0 }, r = (v) => Math.round(Math.max(0, Math.min(1, v)) * GARDEN_DIGITS) / GARDEN_DIGITS;
+  const shown = g.crop === CROP.empty ? g.work / GARDEN.sowMin : g.crop === CROP.ripe ? 1 - g.work / GARDEN.harvestMin : 1;
+  return { crop: g.crop, grow: g.crop === CROP.ripe ? 1 : r(g.growth / GARDEN.growDays), shown: r(shown) };
 }
 

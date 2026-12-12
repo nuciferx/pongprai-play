@@ -219,6 +219,7 @@ const TOOL_OF_ROLE = Object.freeze({ builder: 'tool_hammer', farmer: 'tool_hoe',
 const TOOL_OF_TASK = Object.freeze({
   build: 'tool_hammer', clear: 'tool_hoe', fell_chop: 'tool_axe', fell_fall: 'tool_axe', fell_limb: 'tool_axe', fell_buck: 'tool_axe', plant: 'tool_hoe', prospect: 'tool_hammer',
   farm_sow: null, farm_seedbed: null, farm_puddle: 'tool_hoe', farm_pull: null, farm_plant: null, farm_harvest: 'tool_sickle',
+  garden_sow: null, garden_tend: null, garden_harvest: null,   // แปลงผักข้างบ้าน : มือเปล่า
 });
 const TOOL_TORCH = 'tool_torch', ROLE_GUARD = 'warrior';
 /** แสงคบเพลิง : เปลวสว่างเอง (ไม่รับแสงฉาก) + วงแสงบนพื้นรอบตัวแบบบวกสี (ไม่ใช้ PointLight ต่อคน) · radius หน่วยโมเดลคน · pulse = [ฐาน, แกว่ง, ความถี่] */
@@ -228,6 +229,7 @@ const TOOL_GRIP = Object.freeze({ tool_hammer: [HALF_PI, 0, 0], tool_hoe: [HALF_
 const WORK_OF_TASK = Object.freeze({
   build: 'hammer', clear: 'chop', gather: 'gather', craft: 'craft', tend: 'sprinkle', operate: 'stir',
   farm_sow: 'sprinkle', farm_tend: 'sprinkle', farm_seedbed: 'sprinkle', farm_puddle: 'chop', farm_pull: 'pull', farm_plant: 'transplant', farm_harvest: 'reap',
+  garden_sow: 'sprinkle', garden_tend: 'pull', garden_harvest: 'gather',   // แปลงผักข้างบ้าน : หยอดเมล็ด · ก้มถอนหญ้า · เก็บผัก
 });
 const POSE = Object.freeze({ walk: 'walk', sit: 'sit', fight: 'fight', flee: 'flee', graze: 'graze', workPrefix: 'work:' });
 const SQRT3 = Math.sqrt(3);

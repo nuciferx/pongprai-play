@@ -2,7 +2,7 @@
 // อ่านจาก snapshot (นาฬิกา อาคาร) และ summary (stock foodDays pop beds fire) เท่านั้น · ผูก event ใน JS ที่นี่ที่เดียว · ข้อความมาจาก strings.js
 import { BUILDINGS, GAME_META, LIFE, POLICIES, RESOURCES, UNITS } from '../sim/gameDb.js';
 import { icon } from '../../assets/icons/icons.js';
-import { SEASON_TEXT, UI, SPEED_TEXT, RES_BAR, GOAL_UI, BUILDING_PURPOSE, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI } from './strings.js';
+import { SEASON_TEXT, UI, SPEED_TEXT, RES_BAR, GOAL_UI, BUILDING_PURPOSE, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO } from './strings.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const timeText = (minute) => `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
@@ -60,11 +60,49 @@ function resChip(id, n) {
   return c;
 }
 
+// ====================== ตารางทรัพยากร ======================
+const RES_PREVIEW = 'res';
+
+/** แถวตาราง : ไอคอน + ชื่อ · จำนวน · คืออะไร (สั้น) · แตะแถว = หน้าต่างรายละเอียด (onPick) */
+function resTableRow(id, n, onPick) {
+  const row = el('tr', n > 0 ? 'res-row' : 'res-row none'), name = el('td', 'res-name', RESOURCES[id].name), what = el('td', 'muted', RES_INFO.what[id] || '');
+  name.prepend(icon(id));
+  row.tabIndex = 0;
+  row.title = RES_INFO.rowTip;
+  row.append(name, el('td', 'res-n', String(Math.floor(n))), what);
+  row.addEventListener('click', (e) => { e.stopPropagation(); onPick(id); });
+  row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(id); } });
+  return row;
+}
+
+/** ตารางที่กางใต้แถวไอคอน : ทุกชนิดในเกม (ยังไม่มี = จาง) · แตะแถวไอคอนเพื่อกาง/พับ */
+function resInfoPanel(onPick) {
+  const panel = el('div', 'panel goals res-panel'), last = { sig: '' };
+  panel.hidden = !new URLSearchParams(location.search).has(RES_PREVIEW);   // ?res=1 : กางค้างไว้ (ใช้ถ่ายภาพ)
+  function toggle() { panel.hidden = !panel.hidden; last.sig = ''; }
+  function update(stock) {
+    if (panel.hidden) return;
+    const ids = Object.keys(RESOURCES), sig = ids.map((id) => Math.floor(stock[id] || 0)).join(',');
+    if (sig === last.sig) return;
+    last.sig = sig;
+    const table = el('table', 'res-table'), head = el('tr');
+    for (const h of RES_INFO.cols) head.append(el('th', '', h));
+    table.append(head, ...ids.map((id) => resTableRow(id, stock[id] || 0, onPick)));
+    panel.replaceChildren(el('div', 'goals-head', RES_INFO.head), table, el('small', 'muted', RES_INFO.close));
+  }
+  return { panel, toggle, update };
+}
+
 const fireText = (fire, has) => (!has ? RES_BAR.fireNone : fire.lit ? RES_BAR.fireLit(fire.wood) : RES_BAR.fireOut);
 
 /** แผงขวาบน : วาดใหม่เมื่อเนื้อหาเปลี่ยนจริง · ชนิดที่ไม่เคยมี (stock > 0 สักครั้ง) ไม่แสดง · แถวสถานะมีปุ่มความน่าอยู่ (extra) และปุ่มเปิดพงศาวดารต่อท้าย */
-function resourcePanels(onChronicle, extra) {
-  const seen = new Set(), resRow = el('div', 'panel res'), statRow = el('div', 'panel chip'), statText = el('span', 'stat-text'), last = { res: '', stat: '' };
+function resourcePanels(onChronicle, extra, onResource) {
+  const seen = new Set(), resRow = el('div', 'panel res'), statRow = el('div', 'panel chip'), statText = el('span', 'stat-text'), last = { res: '', stat: '' }, info = resInfoPanel(onResource);
+  resRow.title = RES_INFO.tip;
+  resRow.setAttribute('role', 'button');
+  resRow.tabIndex = 0;
+  resRow.addEventListener('click', info.toggle);
+  resRow.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); info.toggle(); } });
   const book = el('button', 'chron-btn', CHRONICLE_UI.open);
   book.type = 'button';
   book.prepend(icon('chronicle'));
@@ -74,6 +112,7 @@ function resourcePanels(onChronicle, extra) {
     for (const [id, n] of Object.entries(sum.stock)) if (n > 0) seen.add(id);
     const ids = Object.keys(RESOURCES).filter((id) => seen.has(id)), resSig = ids.map((id) => `${id}:${Math.floor(sum.stock[id])}`).join(',');
     if (resSig !== last.res) { resRow.replaceChildren(...ids.map((id) => resChip(id, sum.stock[id]))); resRow.hidden = !ids.length; last.res = resSig; }
+    info.update(sum.stock);
     const hasFire = snap.sites.some((s) => s.type === 'campfire' && s.stage === 'done');
     const food = RES_BAR.foodDays(sum.foodDays), stat = [food, RES_BAR.people(sum.pop.total), RES_BAR.beds(sum.beds.used, sum.beds.total), fireText(sum.fire, hasFire)];
     const sig = stat.join(' · ');
@@ -82,7 +121,7 @@ function resourcePanels(onChronicle, extra) {
     const parts = stat.map((t, i) => el('span', i === 0 && sum.foodDays < FOOD_WARN_DAYS ? 'bad' : i === 3 && hasFire && !sum.fire.lit ? 'bad' : '', t));
     statText.replaceChildren(...parts.flatMap((p, i) => (i ? [document.createTextNode(' · '), p] : [p])));
   }
-  return { nodes: [resRow, statRow], update };
+  return { nodes: [resRow, info.panel, statRow], update };
 }
 
 // ====================== ความน่าอยู่ ======================
@@ -294,9 +333,9 @@ function alertsPanel(onFocus) {
 const hasKiln = (snap) => snap.sites.some((s) => s.type === 'kiln' && s.stage === 'done');
 const visibleWarnings = (snap, warnings) => warnings.filter((w) => w.kind !== 'water_short' || hasKiln(snap));
 
-/** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onPolicy(id), onChronicle(), onGift(), onBuild(id) }) → { update(snap, summary, speed), closePolicy() → เคยเปิดอยู่ไหม } */
-export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onPolicy, onChronicle, onGift, onBuild }) {
-  const gift = giftPanel(onGift), clock = clockPanel(onSpeed), appeal = appealPanel(), res = resourcePanels(onChronicle, appeal.btn), goals = goalsPanel(onBuild), alerts = alertsPanel(onFocus), policy = policyPanel(onPolicy);
+/** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onPolicy(id), onChronicle(), onGift(), onBuild(id), onResource(id) }) → { update(snap, summary, speed), closePolicy() → เคยเปิดอยู่ไหม } */
+export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onPolicy, onChronicle, onGift, onBuild, onResource }) {
+  const gift = giftPanel(onGift), clock = clockPanel(onSpeed), appeal = appealPanel(), res = resourcePanels(onChronicle, appeal.btn, onResource), goals = goalsPanel(onBuild), alerts = alertsPanel(onFocus), policy = policyPanel(onPolicy);
   mountLeft.replaceChildren(clock.panel, goals.panel, alerts.box);
   mountRight.replaceChildren(...res.nodes, appeal.panel, gift.panel);
   mountPolicy.replaceChildren(policy.root);

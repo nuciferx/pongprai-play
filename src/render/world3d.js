@@ -5,7 +5,7 @@ import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMat
 import { GAME_META, WEAR } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, edgeIndex, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
-import { MODELS_URL, PROPS_URL, RES_URL, campGeometry, createCampfire, createSowField, createWorkGear, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey, tickFields } from './buildings3d.js';
+import { MODELS_URL, PROPS_URL, RES_URL, campGeometry, createCampfire, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey, tickFields } from './buildings3d.js';
 import { createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
 import { createMist } from './textures3d.js';
 
@@ -21,6 +21,8 @@ const DAY_MIN = 24 * 60;
 const PATH = Object.freeze({ show: 30, color: ['#8C6A44', '#6B4E32'], alpha: [0.34, 0.68], width: [0.2, 0.42], jitter: 0.32, bend: 0.28, wobble: 0.45, fray: 0.6, samples: 12, lift: 0.025,
   patch: { from: 0.6, full: 3, radius: [0.5, 0.95], rim: 16, lumpy: 0.3, alpha: 0.55 } });
 const SEEN = 1;
+/** งานในแปลงผักข้างบ้าน (pose work:garden_<งาน> จาก sim) */
+const GARDEN_TASK = 'garden_';
 const PRIMARY = 0;
 
 const tileCenter = (t) => [t.px * S3, t.py * S3];
@@ -134,7 +136,7 @@ export function createWorld3dView(canvas) {
     const key = siteKey(site, !!st.models), old = st.meshes.get(site.id);
     if (old && old.userData.key === key) return;
     dropMesh(site.id);
-    const p = sitePose(snap, site), mesh = new Mesh(siteGeometry(site, st.models, groundRel(snap, p)), view.propMat);
+    const p = sitePose(snap, site), mesh = new Mesh(siteGeometry(site, st.models, groundRel(snap, p), slotProbe(snap, p)), view.propMat);
     mesh.position.set(p.x, p.y, p.z);
     mesh.rotation.y = p.yaw;
     mesh.scale.y = p.stretch;
@@ -242,8 +244,17 @@ export function createWorld3dView(canvas) {
 
   /** ที่ยืนของชาวไร่ที่ทำงานในนา (rig3d env.fieldSpot) : นาบนช่อง tile ที่วาดอยู่ → workSpot(task) · ไม่มี = null */
   function fieldSpot(snap, tile, task) {
+    if (task.startsWith(GARDEN_TASK)) return gardenSpot(snap, tile);
     const site = snap.sites.find((s) => s.tile === tile && s.type === 'farm'), f = site && st.sows.get(site.id);
     return f ? f.workSpot(task) : null;
+  }
+
+  /** ที่ยืนของคนดูแลแปลงผักข้างบ้าน (งาน garden_*) : บ้านบนช่อง tile ที่มีแปลง → ขอบหน้าแปลง · ไม่มี = null */
+  function gardenSpot(snap, tile) {
+    const site = snap.sites.find((s) => s.tile === tile && s.garden);
+    if (!site) return null;
+    const p = sitePose(snap, site), g = gardenStand(slotProbe(snap, p));
+    return { x: p.x + g.x, z: p.z + g.z, face: g.face };
   }
 
   /** ป้ายแร่ : ป้ายประเมินที่ตีนผา (snap.signs) กับป้ายของสายที่เจอแล้วบนเขา (snap.ore · ชนิดเดียว) · สร้างครั้งเดียวต่อกุญแจ ป้ายที่ไม่อยู่แล้ว (สายหมด) ถูกถอน */
