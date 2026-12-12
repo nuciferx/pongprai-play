@@ -215,13 +215,20 @@ const CREATURE_MODEL = Object.freeze({
 });
 /** เครื่องมือถือตามอาชีพ / ตามงานที่กำลังทำ (งานชนะอาชีพ) · ท่าจับ = หมุนเพิ่มในกรอบแขนขวา */
 const TOOL_OF_ROLE = Object.freeze({ builder: 'tool_hammer', farmer: 'tool_hoe', warrior: 'tool_spear', woodcutter: 'tool_axe' });
-const TOOL_OF_TASK = Object.freeze({ build: 'tool_hammer', clear: 'tool_hoe', fell_chop: 'tool_axe', fell_fall: 'tool_axe', fell_limb: 'tool_axe', fell_buck: 'tool_axe', plant: 'tool_hoe', prospect: 'tool_hammer' });
+/** null = มือเปล่า (ตกกล้า หว่าน ถอนกล้า ปักดำ ใช้มือ) · เคียว tool_sickle ปั้นจาก tools/art/farmTools.mjs */
+const TOOL_OF_TASK = Object.freeze({
+  build: 'tool_hammer', clear: 'tool_hoe', fell_chop: 'tool_axe', fell_fall: 'tool_axe', fell_limb: 'tool_axe', fell_buck: 'tool_axe', plant: 'tool_hoe', prospect: 'tool_hammer',
+  farm_sow: null, farm_seedbed: null, farm_puddle: 'tool_hoe', farm_pull: null, farm_plant: null, farm_harvest: 'tool_sickle',
+});
 const TOOL_TORCH = 'tool_torch', ROLE_GUARD = 'warrior';
 /** แสงคบเพลิง : เปลวสว่างเอง (ไม่รับแสงฉาก) + วงแสงบนพื้นรอบตัวแบบบวกสี (ไม่ใช้ PointLight ต่อคน) · radius หน่วยโมเดลคน · pulse = [ฐาน, แกว่ง, ความถี่] */
 const TORCH_GLOW = Object.freeze({ color: '#FF9A40', radius: 1.1, segs: 20, alpha: 0.4, lift: 0.04, pulse: [0.85, 0.15, 9] });
-const TOOL_GRIP = Object.freeze({ tool_hammer: [HALF_PI, 0, 0], tool_hoe: [HALF_PI, 0, 0], tool_axe: [HALF_PI, 0, 0], tool_spear: [0.15, 0, 0], tool_torch: [1.1, 0, 0] });
+const TOOL_GRIP = Object.freeze({ tool_hammer: [HALF_PI, 0, 0], tool_hoe: [HALF_PI, 0, 0], tool_axe: [HALF_PI, 0, 0], tool_spear: [0.15, 0, 0], tool_torch: [1.1, 0, 0], tool_sickle: [HALF_PI, 0, 0] });
 /** งาน work:<task> → ชื่อท่า (ใน WORK_ANIM) · งานที่ไม่อยู่ในตารางยืนเฉย ๆ */
-const WORK_OF_TASK = Object.freeze({ build: 'hammer', clear: 'chop', gather: 'gather', craft: 'craft', tend: 'sprinkle', operate: 'stir' });
+const WORK_OF_TASK = Object.freeze({
+  build: 'hammer', clear: 'chop', gather: 'gather', craft: 'craft', tend: 'sprinkle', operate: 'stir',
+  farm_sow: 'sprinkle', farm_tend: 'sprinkle', farm_seedbed: 'sprinkle', farm_puddle: 'chop', farm_pull: 'pull', farm_plant: 'transplant', farm_harvest: 'reap',
+});
 const POSE = Object.freeze({ walk: 'walk', sit: 'sit', fight: 'fight', flee: 'flee', graze: 'graze', workPrefix: 'work:' });
 const SQRT3 = Math.sqrt(3);
 /** แขนขวาของผู้สูงอายุที่ถือไม้เท้า : ยื่นไปข้างหน้าจับไม้เท้า (ไม้เท้าติดกับลำตัว ไม่แกว่งตามแขน) */
@@ -268,6 +275,10 @@ export const HUNT_T = Object.freeze({ nock: [0, 0.4], draw: [0.4, 1.4], release:
 export const FISH_T = Object.freeze({ back: [0, 0.35], snap: [0.35, 0.5], ready: [0.5, 1.2], fly: [0.5, 1.1], nibble: 3.1, nibbleAt: [0.85, 0.95], strike: [0, 0.15], reel: [0.15, 0.4], lift: [0, 0.5], swing: [0.5, 1], lostFrom: 0.6, lostTo: 1.3, escape: 0.6 });
 export const CHOP_T = Object.freeze({ swing: 0.8, hitAt: 0.6, drop: 0.2, hitFrac: 0.95, limb: 0.6, tap: 0.7 });
 export const PLANT_T = Object.freeze({ cycle: 4.4, dig: 2.4, kneel: 3.4 });
+/** งานนาดำ (วินาที) : pull = คาบถอนกล้า · plant = คาบปักหนึ่งกอ · step = ถอยเท้าทุกกี่กอ · reap = คาบเกี่ยวหนึ่งกำ */
+const FARM_T = Object.freeze({ pull: 2.2, plant: 0.9, step: 3, reap: 1.3 });
+/** ท่าก้มลึกในนา (หลังเกือบขนานพื้น ขาแยกงอเข่าเล็กน้อย) */
+const FARM_BEND = Object.freeze({ _y: -0.06, torso: [1.15, 0, 0], head: [-0.45, 0, 0], legL: [-0.35, 0, 0.12], legR: [-0.35, 0, -0.12] });
 const HT = HUNT_T, FT = FISH_T;
 
 const HP = Object.freeze({
@@ -364,6 +375,22 @@ const WORK_ANIM = Object.freeze({
   stir(t) {
     const s = Math.sin(t * 4);
     return { torso: [0.3, 0, 0], head: [0.2, 0, 0], armL: [-1.0 + s * 0.3, 0, 0.1], armR: [-1.0 - s * 0.3, 0, -0.1] };
+  },
+  /** ถอนกล้า : ก้มลึก สองมือสลับดึงกล้าขึ้น แล้วฟาดโคนกล้าเบา ๆ ให้ดินหลุดทุกคาบ */
+  pull(t) {
+    const c = (t % FARM_T.pull) / FARM_T.pull, up = c < 0.7 ? Math.max(0, Math.sin((c / 0.7) * TWO_PI * 2)) : 0, tap = c >= 0.7 ? Math.sin(((c - 0.7) / 0.3) * TWO_PI * 2) : 0;
+    return { ...FARM_BEND, armL: [-1.45 + up * 0.35 + tap * 0.25, 0, 0.12], armR: [-1.45 + (c < 0.7 ? Math.max(0, -Math.sin((c / 0.7) * TWO_PI * 2)) * 0.35 : tap * 0.25), 0, -0.12] };
+  },
+  /** ปักดำ : ก้มลึก มือซ้ายถือกำกล้าใกล้เข่า มือขวาแยกกล้าแล้วจิ้มลงโคลน · ทุก step คาบถอยเท้าทีละข้าง */
+  transplant(t) {
+    const c = (t % FARM_T.plant) / FARM_T.plant, poke = c < 0.45 ? ease(c / 0.45) : 1 - ease((c - 0.45) / 0.55);
+    const k = Math.floor(t / FARM_T.plant) % FARM_T.step, foot = k === 0 ? Math.sin(c * Math.PI) * 0.35 : 0, side = Math.floor(t / (FARM_T.plant * FARM_T.step)) & 1;
+    return { ...FARM_BEND, armL: [-1.25, 0, 0.3], armR: [-1.15 - poke * 0.55, 0, -0.1 + poke * 0.12], legL: [-0.35 + (side ? foot : 0), 0, 0.12], legR: [-0.35 + (side ? 0 : foot), 0, -0.12] };
+  },
+  /** เกี่ยวข้าว : ก้ม มือซ้ายรวบกอข้าว มือขวากวาดเคียวเข้าหาตัวแล้วยกกำข้าววางข้าง */
+  reap(t) {
+    const c = (t % FARM_T.reap) / FARM_T.reap, cut = c < 0.35 ? ease(c / 0.35) : c < 0.6 ? 1 : 1 - ease((c - 0.6) / 0.4), lift = c >= 0.6 && c < 0.85 ? Math.sin(((c - 0.6) / 0.25) * Math.PI) : 0;
+    return { _y: -0.05, torso: [0.85 - lift * 0.3, 0, 0], head: [-0.05, 0, 0], legL: [-0.4, 0, 0.1], legR: [0.05, 0, -0.1], armL: [-1.5 + cut * 0.25 + lift * 0.5, 0, 0.1], armR: [-1.6 + cut * 0.55, lerp(-0.4, 0.5, cut), -0.25] };
   },
 });
 const fightPose = (t) => ({ torso: [0.25, 0, 0], armR: [-1.6 + Math.sin(t * 14) * 0.9, 0, 0], armL: [-0.5, 0, 0.2], legL: [-0.3, 0, 0], legR: [0.25, 0, 0] });
@@ -568,8 +595,10 @@ export function createActors(scene, models, mat, env) {
 
   /** ตำแหน่งเป้าของ tick นี้ (โลก) : ช่องกับช่องปลายทางเกลี่ยด้วย t + เกลี่ยกระจายต่อ id */
   function target(snap, a) {
-    const A = snap.map.tiles[a.at], B = snap.map.tiles[a.to], u = env.unit, sp = ACTOR.spread;
-    if (a.at === a.to && taskOf(a.pose) && st.siteTiles.has(a.at)) {
+    const A = snap.map.tiles[a.at], B = snap.map.tiles[a.to], u = env.unit, sp = ACTOR.spread, task = taskOf(a.pose);
+    const fs = a.at === a.to && task && env.fieldSpot ? env.fieldSpot(snap, a.at, task) : null;
+    if (fs) return { x: fs.x, z: fs.z, y: env.ground(snap, fs.x, fs.z), face: fs.face };
+    if (a.at === a.to && task && st.siteTiles.has(a.at)) {
       const r = ringSpot(A, a.id, env);
       return { x: r.x, z: r.z, y: env.ground(snap, r.x, r.z), face: r.face };
     }
@@ -601,7 +630,8 @@ export function createActors(scene, models, mat, env) {
   function toolNameOf(a, night) {
     const task = taskOf(a.pose);
     if (a.torch || (night && a.role === ROLE_GUARD)) return TOOL_TORCH;
-    return (task && TOOL_OF_TASK[task]) || TOOL_OF_ROLE[a.role] || null;
+    if (task && task in TOOL_OF_TASK) return TOOL_OF_TASK[task];
+    return TOOL_OF_ROLE[a.role] || null;
   }
 
   /** เครื่องมือถือมือขวา : สร้างตอนต้องใช้ครั้งแรก · ซ่อนตัวอื่น · ไม่ถือเมื่อแบกของ */

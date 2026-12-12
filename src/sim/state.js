@@ -8,6 +8,8 @@ import { FOG_FRINGE, buildMap, forestDepths, findRoute, hexDist, isWalkable, pic
 import { initWildlife } from './wildlife.js';
 
 export const TICKS_PER_YEAR = GAME_META.ticksPerDay * GAME_META.daysPerSeason * GAME_META.seasonsPerYear;
+/** รุ่นของสูตรอายุใน w.ageV (1 = เด็กโตเร็วตาม LIFE.growth) · ไม่มี = เซฟเก่า deserialize แปลง born ให้ */
+const AGE_VERSION = 1;
 /** ช่วงที่คนตื่น (behavior HOME) : นาทีเริ่มของมันคือจุดเริ่มเกมและจุดเรียกงานประจำเช้า */
 const WAKE = DAILY_PHASES.find((p) => p.behavior === 'HOME');
 export const WAKE_MINUTE = WAKE.from;
@@ -70,7 +72,16 @@ export const isDawn = (w) => clockOf(w).minute === WAKE_MINUTE;
 export const tickOfMinute = (minute) => minute / GAME_META.minutesPerTick;
 
 // ====================== คน ======================
-export const ageOf = (w, p) => (w.tick - p.born) / TICKS_PER_YEAR;
+/** ปีเกมที่ใช้โตจาก 0 ถึง LIFE.growth.untilAge (ช่วงโตเร็ว) */
+const fastYears = () => LIFE.growth.untilAge / LIFE.growth.perYear;
+/** อายุ (ปี) จากปีเกมที่ผ่านไปตั้งแต่เกิด : ช่วงโตเร็ว perYear ขวบต่อปีเกม แล้วปีละ 1 */
+const ageAfter = (years) => (years < fastYears() ? years * LIFE.growth.perYear : LIFE.growth.untilAge + (years - fastYears()));
+/** ปีเกมที่ต้องผ่านไปจากเกิดจนอายุ age (ฟังก์ชันผกผันของ ageAfter) */
+const yearsToAge = (age) => (age < LIFE.growth.untilAge ? age / LIFE.growth.perYear : fastYears() + (age - LIFE.growth.untilAge));
+/** อายุของคน (ปี ทศนิยม) : ที่เดียวที่แปลง born → อายุ */
+export const ageOf = (w, p) => ageAfter((w.tick - p.born) / TICKS_PER_YEAR);
+/** tick เกิดของคนที่อายุ age ปีในตอนนี้ (ใช้สร้างคนและตั้งฉากเทส) */
+export const bornForAge = (w, age) => Math.round(w.tick - yearsToAge(age) * TICKS_PER_YEAR);
 /** วัยของคน : 'child' | 'adult' | 'elder' ตาม LIFE_STAGES.ageRange */
 export function lifeStageOf(w, p) {
   const age = ageOf(w, p);
@@ -83,7 +94,7 @@ export function makePerson(w, stage, at, ageYears, sex = null) {
   const skill = Object.fromEntries(def.canWorkRoles.map((r) => [r, LIFE.skill.start]));
   return {
     id: w.nextId++, look: Math.floor(rand(w) * LOOK_SPACE), sex: sex || (rand(w) < 0.5 ? 'f' : 'm'),
-    born: Math.round(w.tick - age * TICKS_PER_YEAR),
+    born: bornForAge(w, age),
     home: null, work: null, role: null, skill, family: 0,
     at, to: at, moveT: 0, route: [], routeI: 0,
     state: 'idle', task: null, job: null, carry: null,
@@ -189,7 +200,7 @@ export function createWorld(seed) {
     tribe: { camp: null, relation: 'unknown' }, policy: Object.keys(POLICIES)[0], stage: STAGES[0].id, stageSince: 0,
     ledger: Object.fromEntries(Object.keys(RESOURCES).map((r) => [r, { gathered: 0, made: 0, eaten: 0, used: 0, lost: 0 }])),
     weather: { flooded: [] },   // ช่องที่ท่วมอยู่ (hazards.js dailyWeather · เฉพาะฤดูฝน)
-    rev: { wear: 0, nature: 0, vis: 0 }, history: [], nextId: 1,
+    rev: { wear: 0, nature: 0, vis: 0 }, history: [], nextId: 1, fieldsV: 1, ageV: AGE_VERSION,
   };
   const pile = makeSite(w, START.hub, map.start.idx, 'done');
   pile.need = {};
@@ -213,11 +224,25 @@ export function serialize(w) {
   return JSON.parse(JSON.stringify(out));
 }
 
+/** เซฟก่อนเด็กโตเร็ว (ไม่มี w.ageV) : born แปลตรงเป็นปีเกม · ตั้ง born ใหม่ให้อายุทุกคนเท่าเดิม (ผู้ใหญ่ไม่กระโดด · เด็กโตเร็วขึ้นจากอายุเดิม)
+ *  ผู้ใหญ่ที่อายุต่ำกว่าเกณฑ์ผู้ใหญ่ใหม่ (เดิมเริ่ม 14) ตั้งเป็นอายุเกณฑ์ เพื่อไม่ย้อนกลับเป็นเด็ก */
+function migrateAges(w) {
+  if (w.ageV === AGE_VERSION) return;
+  const adultAt = LIFE_STAGES.adult.ageRange[0];
+  for (const p of w.people) {
+    const old = (w.tick - p.born) / TICKS_PER_YEAR;
+    const grown = p.lifeStage === 'adult' || p.lifeStage === 'elder';
+    p.born = bornForAge(w, grown && old < adultAt ? adultAt : old);
+  }
+  w.ageV = AGE_VERSION;
+}
+
 /** คืนโลกจากผล serialize (รับวัตถุหรือสตริง JSON) */
 export function deserialize(data) {
   const src = typeof data === 'string' ? JSON.parse(data) : JSON.parse(JSON.stringify(data));
   const w = { ...src, map: buildMap(src.seed) };
   for (const [k, Type] of Object.entries(TYPED)) w[k] = Type.from(src[k] || new Array(src.trees.length).fill(0));   // บันทึกเก่าไม่มี oldTier/oldTrees = ทุกต้นชั้น 0
+  migrateAges(w);
   return w;
 }
 

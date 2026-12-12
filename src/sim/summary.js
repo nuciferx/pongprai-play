@@ -5,7 +5,9 @@ import { ageOf, clockOf, lifeStageOf } from './state.js';
 import { foesOf } from './agents.js';
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList, zoneMask } from './wildlife.js';
 import { waterShort, weatherToday } from './hazards.js';
-import { blockedBy, canPlace, CROP, isDone, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress } from './sites.js';
+import { farmTask, fieldKind, paddyView } from './fields.js';
+import { appealOf } from './life.js';
+import { blockedBy, canPlace, constructionWaits, CROP, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress } from './sites.js';
 
 const publicClock = (w) => {
   const { year, season, day, minute, phase, light } = clockOf(w);
@@ -15,7 +17,14 @@ const hasCrossing = (w) => w.sites.some((s) => s.type === 'bridge' && isDone(s))
 
 /** ท่าที่ render วาด : walk | stand | sit | sleep | work:<task> */
 const POSE_OF_STATE = { walk: 'walk', sit: 'sit', sleep: 'sleep', inside: 'sleep' };
-const poseOf = (p) => (p.state === 'work' ? `work:${p.task}` : POSE_OF_STATE[p.state] || 'stand');
+/** ชาวไร่ที่ทำงานอยู่ที่นา (task tend) ส่งงานจริงของนาเป็น work:farm_<งาน> (fields.js farmTask) · siteOf(id) → site */
+const FARM_TASK = 'farm_';
+function workOf(w, p, siteOf) {
+  const site = p.task === 'tend' && p.job && siteOf ? siteOf(p.job.site) : null;
+  return site && site.type === 'farm' ? FARM_TASK + farmTask(w, site) : p.task;
+}
+const poseOf = (w, p, siteOf) => (p.state === 'work' ? `work:${workOf(w, p, siteOf)}` : POSE_OF_STATE[p.state] || 'stand');
+const siteFinder = (w) => { const m = new Map(w.sites.map((s) => [s.id, s])); return (id) => m.get(id); };
 /** อยู่ในอาคาร (ไม่วาดตัวบนจอ) : หลบภัยอยู่ในป้อม หรือหลับอยู่บนช่องของอาคารที่มีเตียง · หลับนอกบ้าน (รอบกองไฟ/กองของ) ยังวาดนอนอยู่บนพื้น */
 const isInside = (p, bedTiles) => p.state === 'inside' || (p.state === 'sleep' && bedTiles.has(p.at));
 
@@ -32,18 +41,18 @@ function sowOf(s) {
 
 /** ข้อมูลที่ render ใช้วาดหนึ่งเฟรม · array ขนาดใหญ่ส่งตัวเดิม (อ่านอย่างเดียว) */
 export function buildRenderSnapshot(w) {
-  const bedTiles = new Set(w.sites.filter((s) => isDone(s) && !s.cancelled && BUILDINGS[s.type].beds).map((s) => s.tile));
+  const bedTiles = new Set(w.sites.filter((s) => isDone(s) && !s.cancelled && BUILDINGS[s.type].beds).map((s) => s.tile)), siteOf = siteFinder(w);
   return {
     seed: w.seed, tick: w.tick, map: w.map, clock: publicClock(w),
     weather: weatherToday(w),
     people: w.people.map((p) => ({
       id: p.id, kind: lifeStageOf(w, p), role: p.role, look: p.look, at: p.at, to: p.to, t: p.moveT,
-      pose: poseOf(p), carry: p.carry ? { ...p.carry } : null, inside: isInside(p, bedTiles), sick: !!p.sick, torch: !!p.torch, aim: p.job && p.job.aim != null ? p.job.aim : null,
+      pose: poseOf(w, p, siteOf), carry: p.carry ? { ...p.carry } : null, inside: isInside(p, bedTiles), sick: !!p.sick, torch: !!p.torch, aim: p.job && p.job.aim != null ? p.job.aim : null,
     })),
     animals: w.animals.filter((a) => w.vis[a.at] === 1 || w.vis[a.to] === 1).map((a) => ({ id: a.id, type: a.type, look: a.look, at: a.at, to: a.to, t: a.moveT, pose: a.state, carry: !!a.carry })),
     sites: w.sites.filter((s) => !s.cancelled).map((s) => ({
       id: s.id, type: s.type, tile: s.tile, face: s.face ?? null, stage: s.stage, progress: progressOf(s),
-      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked,
+      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked,
     })),
     wildlife: wildlifeSnapshot(w),
     camps: (w.camps || []).filter((c) => w.vis[c.tile] === 1).map((c) => ({ id: c.id, tile: c.tile, n: c.members.length })),   // แคมป์กลางคืน (เฉพาะช่องที่เห็น)
@@ -140,14 +149,15 @@ function historyOf(w) {
 
 // ====================== คำเตือน ======================
 /** ชนิดคำเตือน (strings.js ใช้เป็นคีย์ข้อความ) */
-export const WARNING = Object.freeze({ fireOut: 'fire_out', foodLow: 'food_low', noBed: 'no_bed', waterShort: 'water_short', foe: 'foe' });
+export const WARNING = Object.freeze({ fireOut: 'fire_out', foodLow: 'food_low', noBed: 'no_bed', waterShort: 'water_short', foe: 'foe', stalled: 'stalled', shortHands: 'short_hands', oreMissed: 'ore_missed' });
 /** อาหารเหลือน้อยกว่านี้ (วัน) = เตือน */
 const FOOD_WARN_DAYS = 2;
 const COLD = 'cold', DROUGHT = 'drought';
 const seasonAhead = (w, n) => SEASONS[(clockOf(w).seasonIndex + n) % SEASONS.length];
 
 /** คำเตือนที่ยืนอยู่ตอนนี้ [{ kind, tile? }] · หายเองเมื่อเงื่อนไขหาย
- *  ไฟดับ : มีกองไฟที่เสร็จแล้วแต่ไม่ติดสักกอง · อาหาร < 2 วัน · คนไม่มีเตียงเมื่อฤดูถัดไปคือฤดูหนาว · โอ่งไม่พอเมื่อฤดูนี้หรือถัดไปคือฤดูแล้ง · ศัตรูอยู่ในช่องที่มองเห็น */
+ *  ไฟดับ : มีกองไฟที่เสร็จแล้วแต่ไม่ติดสักกอง · อาหาร < 2 วัน · คนไม่มีเตียงเมื่อฤดูถัดไปคือฤดูหนาว · โอ่งไม่พอเมื่อฤดูนี้หรือถัดไปคือฤดูแล้ง · ศัตรูอยู่ในช่องที่มองเห็น
+ *  stalled : งานก่อสร้างรอของที่ไม่มีใครทำ { building, res, why, from } (ทีละแถวต่อ site) · short_hands : อาคารที่ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนั้น { roles } (ผู้ใหญ่ไม่พอ) */
 function warningsOf(w, foodDays) {
   const out = [], fires = w.sites.filter((s) => isDone(s) && !s.cancelled && s.type === 'campfire');
   if (fires.length && !fires.some((s) => s.lit)) out.push({ kind: WARNING.fireOut, tile: fires[0].tile });
@@ -157,7 +167,24 @@ function warningsOf(w, foodDays) {
   if (dry && waterShort(w, dry)) out.push({ kind: WARNING.waterShort });
   const foe = foesOf(w).find((a) => w.vis[a.at] === 1);
   if (foe) out.push({ kind: WARNING.foe, tile: foe.at });
-  return out;
+  return [...out, ...stallWarnings(w), ...handsWarning(w), ...oreWarning(w)];
+}
+/** ทุกกระท่อมนักหาแร่เคาะครบเขตแล้วแต่ยังไม่เจอแร่ครบ : ชี้ไปกระท่อมแรก */
+function oreWarning(w) {
+  const huts = w.sites.filter((s) => BUILDINGS[s.type].prospects && isDone(s) && !s.cancelled);
+  return huts.length && huts.every((s) => prospectDone(w, s)) ? [{ kind: WARNING.oreMissed, tile: huts[0].tile }] : [];
+}
+const siteOf = (w, id) => w.sites.find((s) => s.id === id);
+function stallWarnings(w) {
+  const seen = new Set();
+  return constructionWaits(w).filter((x) => x.why && !seen.has(x.site) && seen.add(x.site)).map((x) => {
+    const s = siteOf(w, x.site);
+    return { kind: WARNING.stalled, tile: s.tile, building: s.type, res: x.res, why: x.why, from: x.building };
+  });
+}
+function handsWarning(w) {
+  const list = unstaffedSites(w);
+  return list.length ? [{ kind: WARNING.shortHands, tile: siteOf(w, list[0].site).tile, roles: list.map((x) => x.role) }] : [];
 }
 
 export function buildWorldSummary(w) {
@@ -170,6 +197,7 @@ export function buildWorldSummary(w) {
     stage: { id: stageDef.id, name: stageDef.name, goals: goalRows(w, { year: clock.year, pop: pop.total, stock }) },
     unlocked: unlockedOf(w), shelterFirst: !shelterReady(w), warnings: warningsOf(w, need > 0 ? stock.food / need : 0), threats: threatsOf(w), tribe: tribeOf(w), history: historyOf(w),
     extinct: w.people.length === 0,
+    appeal: appealOf(w),   // ความน่าอยู่ : { chance (โอกาสคนย้ายเข้าต่อฤดู 0..1), factors [{ key: base|food|jobs|tribe|townhall|stage, value, add }], blocked: beds|food|null, freeBeds, foodDays }
   };
 }
 
@@ -200,8 +228,11 @@ export function siteCard(w, id) {
     id: s.id, type: s.type, name: def.name, tile: s.tile, stage: s.stage, progress: stageProgress(s),
     cost: { ...def.cost }, need: stageNeed(s), stock: { ...s.stock }, coming: { ...s.coming },
     workers: s.workers.length, blocked: blockedBy(s), cancelled: s.cancelled, done: isDone(s),
-    lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
+    lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
     zone: WORK_ZONE[s.type] ? [...(s.zone || [])] : [],   // เขตทำงาน (idx ช่อง) ของอาคารที่เลือกเขตได้ · ว่าง = ทั่วรัศมี
+    waits: constructionWaits(w).filter((x) => x.site === s.id).map(({ res, n, why, building }) => ({ res, n, why, building })),   // ของที่งานก่อสร้างรอและเหตุ
+    noHands: lacksHands(w, s),   // ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนี้ (ผู้ใหญ่ไม่พอ)
+    tapped: prospectDone(w, s),   // กระท่อมนักหาแร่เคาะครบเขต/รัศมีแล้ว แร่ยังหาไม่ครบ
   };
 }
 
@@ -214,6 +245,6 @@ export function personCard(w, id) {
     id: p.id, age: ageOf(w, p), stage, role: p.role,
     home: house ? { id: house.id, type: house.type, name: BUILDINGS[house.type].name } : null,
     family: w.people.filter((q) => q.family === p.family).length,
-    skill: { ...p.skill }, hp: p.hp, hpMax: LIFE_STAGES[stage].hp, doing: poseOf(p),
+    skill: { ...p.skill }, hp: p.hp, hpMax: LIFE_STAGES[stage].hp, doing: poseOf(w, p, siteFinder(w)),
   };
 }

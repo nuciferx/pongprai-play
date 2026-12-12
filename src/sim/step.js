@@ -7,6 +7,7 @@ import { clearRouteCache, settleWear, updateFog } from './map.js';
 import { cancelSite, dailyProduction, noteShelter, placeSite, planScaffold, stepFires } from './sites.js';
 import { stageGoalRows } from './summary.js';
 import { dailyForest, dailyWildlife, migratePlantZones, setWorkZone, stepWildlife } from './wildlife.js';
+import { migrateFarms, syncFields } from './fields.js';
 import { armWarriors, assignHomes, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepTeaching, stepThreats, treatPatients } from './hazards.js';
 
 /** ผ่านด่าน : เป้าด่านปัจจุบันครบทุกข้อ (ตรวจทุกเช้า) → w.stage ขยับไปด่านถัดไป (อาคารปลดล็อกตาม BUILDINGS[].stage ซึ่งตรงกับ STAGES[].unlocks) และจดลง history · ด่านสุดท้าย (ไม่จำกัด) ไม่มีเป้า */
@@ -21,14 +22,15 @@ function checkStage(w) {
 }
 
 /** งานประจำเช้า : เรียกตอน tick แรกของช่วงตื่น (แต่ละงานรับ w) · ตรวจว่าทุกคนมีเตียงแล้วหรือยัง (noteShelter) · ล้างแคชเส้นทางก่อน แล้วเดินแปลง/คอก (วันที่ผ่านมา) สุ่มน้ำท่วมของวันนี้ ประเมินความเป็นอยู่ของเมื่อวาน ชีวิต (โต แก่ เกิด ย้ายเข้า) จัดบ้าน โจรและใบสั่งหอก แบ่งอาชีพ นักรบหยิบหอก แล้วหมอยารักษา กล้าไม้โตและตอผุ (ต้นไม้ไม่งอกเอง) สัตว์ป่าเล็ก (ปลาโต กวางออกลูก ฝูงใหม่) */
-const MORNING_JOBS = Object.freeze([noteShelter, settleWear, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, dailyThreats, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, checkStage]);
+const MORNING_JOBS = Object.freeze([noteShelter, settleWear, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, dailyThreats, syncFields, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, checkStage]);
 
 /** เดินโลก 1 tick : งานประจำเช้า (ถ้าถึงเวลา) · คนทำงาน · กองไฟเผาฟืน แล้วเลื่อนนาฬิกา */
 export function stepTick(w) {
   migratePlantZones(w);
+  migrateFarms(w);
   if (isDawn(w)) for (const job of MORNING_JOBS) job(w);
   if (w.homesDirty) { w.homesDirty = false; assignHomes(w); }   // ที่พักเพิ่งเสร็จ : จัดเตียงทันที ไม่รอเช้า (ทุกคนที่ได้เตียงเข้านอนในบ้านคืนนี้)
-  if (w.rolesDirty) { delete w.rolesDirty; assignRoles(w); }   // วาง/ยกเลิก/สร้างเสร็จกลางวัน : แบ่งอาชีพใหม่ทันที (คนเดิมคงอาชีพตาม fillRole · งานที่ถืออยู่ เช่นของที่แบก ทำให้จบก่อน)
+  if (w.rolesDirty) { delete w.rolesDirty; syncFields(w); assignRoles(w); }   // วาง/ยกเลิก/สร้างเสร็จกลางวัน : แบ่งอาชีพใหม่ทันที (คนเดิมคงอาชีพตาม fillRole · งานที่ถืออยู่ เช่นของที่แบก ทำให้จบก่อน)
   stepAgents(w);
   updateFog(w);
   stepThreats(w);
@@ -53,10 +55,11 @@ const setPolicy = (w, cmd) => {
 export function command(w, cmd) {
   if (!cmd || typeof cmd.type !== 'string') return { ok: false, reason: 'bad_command' };
   migratePlantZones(w);
+  migrateFarms(w);
   if (cmd.type === 'policy') return setPolicy(w, cmd);
   if (cmd.type === 'place') return markRoles(w, placeSite(w, cmd.building, cmd.tile));
   if (cmd.type === 'cancel') return markRoles(w, cancelSite(w, cmd.site));
   if (cmd.type === 'gift') return giftCommand(w);
-  if (cmd.type === 'work_zone' || cmd.type === 'plant_zone') return setWorkZone(w, cmd);
+  if (cmd.type === 'work_zone' || cmd.type === 'plant_zone') return markRoles(w, setWorkZone(w, cmd));
   return { ok: false, reason: 'not_ready' };
 }

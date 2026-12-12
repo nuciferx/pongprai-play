@@ -1,8 +1,8 @@
 // hud.js — แถบสถานะ (แบบ ข) : ซ้ายบน = นาฬิกา + ปุ่มความเร็ว · ขวาบน = ทรัพยากรที่เคยมี + วันอาหาร + คน/เตียง + ไฟ
 // อ่านจาก snapshot (นาฬิกา อาคาร) และ summary (stock foodDays pop beds fire) เท่านั้น · ผูก event ใน JS ที่นี่ที่เดียว · ข้อความมาจาก strings.js
-import { BUILDINGS, GAME_META, POLICIES, RESOURCES } from '../sim/gameDb.js';
+import { BUILDINGS, GAME_META, LIFE, POLICIES, RESOURCES, UNITS } from '../sim/gameDb.js';
 import { icon } from '../../assets/icons/icons.js';
-import { SEASON_TEXT, UI, SPEED_TEXT, RES_BAR, GOAL_UI, BUILDING_PURPOSE, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI } from './strings.js';
+import { SEASON_TEXT, UI, SPEED_TEXT, RES_BAR, GOAL_UI, BUILDING_PURPOSE, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI } from './strings.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const timeText = (minute) => `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
@@ -62,14 +62,14 @@ function resChip(id, n) {
 
 const fireText = (fire, has) => (!has ? RES_BAR.fireNone : fire.lit ? RES_BAR.fireLit(fire.wood) : RES_BAR.fireOut);
 
-/** แผงขวาบน : วาดใหม่เมื่อเนื้อหาเปลี่ยนจริง · ชนิดที่ไม่เคยมี (stock > 0 สักครั้ง) ไม่แสดง · แถวสถานะมีปุ่มเปิดพงศาวดารต่อท้าย */
-function resourcePanels(onChronicle) {
+/** แผงขวาบน : วาดใหม่เมื่อเนื้อหาเปลี่ยนจริง · ชนิดที่ไม่เคยมี (stock > 0 สักครั้ง) ไม่แสดง · แถวสถานะมีปุ่มความน่าอยู่ (extra) และปุ่มเปิดพงศาวดารต่อท้าย */
+function resourcePanels(onChronicle, extra) {
   const seen = new Set(), resRow = el('div', 'panel res'), statRow = el('div', 'panel chip'), statText = el('span', 'stat-text'), last = { res: '', stat: '' };
   const book = el('button', 'chron-btn', CHRONICLE_UI.open);
   book.type = 'button';
   book.prepend(icon('chronicle'));
   book.addEventListener('click', onChronicle);
-  statRow.append(statText, book);
+  statRow.append(statText, extra, book);
   function update(snap, sum) {
     for (const [id, n] of Object.entries(sum.stock)) if (n > 0) seen.add(id);
     const ids = Object.keys(RESOURCES).filter((id) => seen.has(id)), resSig = ids.map((id) => `${id}:${Math.floor(sum.stock[id])}`).join(',');
@@ -83,6 +83,42 @@ function resourcePanels(onChronicle) {
     statText.replaceChildren(...parts.flatMap((p, i) => (i ? [document.createTextNode(' · '), p] : [p])));
   }
   return { nodes: [resRow, statRow], update };
+}
+
+// ====================== ความน่าอยู่ ======================
+const pctOf = (x) => Math.round(x * 100);
+const APPEAL_PREVIEW = 'appeal';
+
+/** แถวของแผงความน่าอยู่ : ปัจจัยละแถว (ชื่อ + โอกาสที่เพิ่ม) · เงื่อนไขที่ยังไม่ผ่าน · คำแนะนำ */
+function appealRows(a) {
+  const rows = a.factors.map((f) => {
+    const row = el('div', 'goal');
+    row.append(el('span', '', APPEAL_UI.factors[f.key](f.value)), el('span', f.add > 0 ? 'gold' : '', APPEAL_UI.add(f.add)));
+    return row;
+  });
+  const m = LIFE.migration, why = a.blocked === 'beds' ? APPEAL_UI.blocked.beds(a.freeBeds, m.group[0]) : a.blocked === 'food' ? APPEAL_UI.blocked.food(m.minFoodDays) : '';
+  if (why) rows.push(el('div', 'note', why));
+  return [...rows, el('small', 'muted', APPEAL_UI.hint)];
+}
+
+/** ปุ่ม "น่าอยู่ xx%" ในแถวสถานะ + แผงรายละเอียดที่กางใต้แถว (แตะปุ่มเพื่อกาง/พับ) · วาดใหม่เมื่อตัวเลขเปลี่ยน */
+function appealPanel() {
+  const btn = el('button', 'chron-btn'), panel = el('div', 'panel goals'), last = { btn: '', sig: '' };
+  btn.type = 'button';
+  btn.title = APPEAL_UI.openTip;
+  panel.hidden = !new URLSearchParams(location.search).has(APPEAL_PREVIEW);   // ?appeal=1 : กางค้างไว้ (ใช้ถ่ายภาพ)
+  btn.addEventListener('click', () => { panel.hidden = !panel.hidden; last.sig = ''; });
+  function update(a) {
+    const label = APPEAL_UI.open(a.chance);
+    if (label !== last.btn) { btn.textContent = label; last.btn = label; }
+    if (panel.hidden) return;
+    const sig = JSON.stringify([pctOf(a.chance), a.blocked, a.freeBeds, a.factors.map((f) => [pctOf(f.add), typeof f.value === 'number' ? Math.round(f.value * 10) : f.value])]);
+    if (sig === last.sig) return;
+    last.sig = sig;
+    const head = el('div', 'goals-head', APPEAL_UI.head(a.chance));
+    panel.replaceChildren(head, ...appealRows(a));
+  }
+  return { btn, panel, update };
 }
 
 // ====================== มอบของให้คนป่า ======================
@@ -221,11 +257,18 @@ function goalsPanel(onBuild) {
 
 // ====================== แจ้งเตือน ======================
 /** ไอคอนของคำเตือน (คีย์ของ assets/icons/icons.js) */
-const WARN_ICON = { fire_out: 'evening', food_low: 'food', no_bed: 'build', water_short: 'pottery', foe: 'defense' };
+const WARN_ICON = { fire_out: 'evening', food_low: 'food', no_bed: 'build', water_short: 'pottery', foe: 'defense', stalled: 'build', short_hands: 'builder', ore_missed: 'copper_ore' };
+/** ข้อความของคำเตือน : แบบคงที่ หรือฟังก์ชันที่รับชื่อไทยของอาคาร ของ และอาชีพ */
+function warnText(w) {
+  const t = WARN_TEXT[w.kind];
+  if (typeof t === 'string') return t;
+  if (w.roles) return t(w.roles.map((r) => UNITS[r].name));
+  return t(BUILDINGS[w.building].name, RESOURCES[w.res].name, w.why, BUILDINGS[w.from].name);
+}
 
 function alertPill(w, onFocus) {
   const pill = el('span', 'alert');
-  pill.append(icon(WARN_ICON[w.kind]), document.createTextNode(WARN_TEXT[w.kind]));
+  pill.append(icon(WARN_ICON[w.kind]), document.createTextNode(warnText(w)));
   if (w.tile !== undefined) {
     const go = el('button', 'go', WARN_GO);
     go.type = 'button';
@@ -239,7 +282,7 @@ function alertPill(w, onFocus) {
 function alertsPanel(onFocus) {
   const box = el('div', 'alerts'), last = { sig: '' };
   function update(warnings) {
-    const sig = warnings.map((w) => `${w.kind}@${w.tile ?? ''}`).join(',');
+    const sig = warnings.map((w) => `${w.kind}@${w.tile ?? ''}:${warnText(w)}`).join(',');
     if (sig === last.sig) return;
     last.sig = sig;
     box.replaceChildren(...warnings.map((w) => alertPill(w, onFocus)));
@@ -253,9 +296,9 @@ const visibleWarnings = (snap, warnings) => warnings.filter((w) => w.kind !== 'w
 
 /** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onPolicy(id), onChronicle(), onGift(), onBuild(id) }) → { update(snap, summary, speed), closePolicy() → เคยเปิดอยู่ไหม } */
 export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onPolicy, onChronicle, onGift, onBuild }) {
-  const gift = giftPanel(onGift), clock = clockPanel(onSpeed), res = resourcePanels(onChronicle), goals = goalsPanel(onBuild), alerts = alertsPanel(onFocus), policy = policyPanel(onPolicy);
+  const gift = giftPanel(onGift), clock = clockPanel(onSpeed), appeal = appealPanel(), res = resourcePanels(onChronicle, appeal.btn), goals = goalsPanel(onBuild), alerts = alertsPanel(onFocus), policy = policyPanel(onPolicy);
   mountLeft.replaceChildren(clock.panel, goals.panel, alerts.box);
-  mountRight.replaceChildren(...res.nodes, gift.panel);
+  mountRight.replaceChildren(...res.nodes, appeal.panel, gift.panel);
   mountPolicy.replaceChildren(policy.root);
   return {
     closePolicy: policy.close,
@@ -264,6 +307,7 @@ export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus
       goals.update(snap, sum);
       alerts.update(visibleWarnings(snap, sum.warnings));
       res.update(snap, sum);
+      appeal.update(sum.appeal);
       gift.update(snap, sum);
       policy.update(sum.policy);
     },

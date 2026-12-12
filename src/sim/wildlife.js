@@ -8,6 +8,7 @@ import { FISHING, FORESTRY, GAME_META, HUNT, LICK, NATURE, OLD_GROWTH, PROSPECT,
 import { canStep, cliffFace, findRoute, hasSite, hexDist, isRim, isWalkable, neighbor, reachFromStart } from './map.js';
 import { clockOf, rand, randInt } from './state.js';
 import { consumeAt, isDone, ledgerAdd, natureOf, rawWanted, release, reserveRoom, roomFor } from './sites.js';
+import { fieldAt } from './fields.js';
 import { carryLimit } from './agents.js';
 import { inTribeLand } from './hazards.js';
 
@@ -399,13 +400,14 @@ const endJob = (p) => { p.job = null; p.task = null; p.state = 'stand'; };
 const work = (p, task) => { p.state = 'work'; p.task = task; };
 const capOf = (p) => (UNITS[p.role] || UNITS.carrier).carryCap;
 
-/** ที่ทำงานของคนนี้ : ที่เดิม (p.work) ถ้ายังใช้ได้ · ไม่งั้นอาคารของอาชีพนี้ที่คนประจำน้อยสุดและยังไม่เต็ม slots (เสมอกันใกล้สุด) */
+/** ที่ทำงานของคนนี้ : ที่เดิม (p.work) ถ้ายังใช้ได้ · ไม่งั้นอาคารของอาชีพนี้ที่คนประจำน้อยสุดและยังไม่เต็ม slots (เสมอกันใกล้สุด)
+ *  กระท่อมนักหาแร่ที่ไม่มีช่องให้เคาะหรือตีนผาให้ส่องเหลือ = ใช้ไม่ได้ (คนย้ายไปหลังที่ยังมีงาน ไม่ยืนรอที่หลังเดิม) */
 function workplaceOf(w, p) {
-  const mine = siteById(w, p.work);
-  if (live(mine) && BUILDINGS[mine.type].role === p.role) return mine;
+  const mine = siteById(w, p.work), usable = (s) => live(s) && BUILDINGS[s.type].role === p.role && (!BUILDINGS[s.type].prospects || prospectWanted(w, s));
+  if (usable(mine)) return mine;
   const crew = (s) => w.people.filter((q) => q !== p && q.role === p.role && q.work === s.id).length;
   const here = w.map.tiles[p.at];
-  const pick = w.sites.filter((s) => live(s) && BUILDINGS[s.type].role === p.role && crew(s) < BUILDINGS[s.type].slots)
+  const pick = w.sites.filter((s) => usable(s) && crew(s) < BUILDINGS[s.type].slots)
     .sort((a, b) => crew(a) - crew(b) || hexDist(here, w.map.tiles[a.tile]) - hexDist(here, w.map.tiles[b.tile]) || a.id - b.id)[0] || null;
   p.work = pick ? pick.id : null;
   return pick;
@@ -516,11 +518,11 @@ function pickPlant(w, p, nursery) {
 }
 
 /** ช่องที่อาคาร site รับเข้าเขตทำงานได้ (WORK_ZONE) : เห็นแล้ว · ชนิดตามตาราง · ในรัศมี (radius หรือ workRadius) · walk = เดินได้และไม่มีอาคาร */
-function zoneAccepts(w, site, idx) {
+export function zoneAccepts(w, site, idx) {
   const Z = WORK_ZONE[site.type], t = Number.isInteger(idx) ? w.map.tiles[idx] : null;
   if (!Z || !t || w.vis[idx] !== 1 || !Z.tiles.includes(t.type)) return false;
   if (hexDist(t, w.map.tiles[site.tile]) > (Z.radius ?? BUILDINGS[site.type].workRadius)) return false;
-  return !Z.walk || (isWalkable(w, t) && !hasSite(w, t));
+  return !Z.walk || (isWalkable(w, t) && (!hasSite(w, t) || fieldAt(w, site, idx) !== null));
 }
 
 /** อาคารที่มีเขตทำงาน (WORK_ZONE) สร้างเสร็จและยังไม่ยกเลิก ตาม id · ไม่ใช่ = null */
@@ -540,8 +542,9 @@ export function setWorkZone(w, cmd) {
   if (!Array.isArray(cmd.tiles)) return { ok: false, reason: 'bad_command' };
   const site = doneZoneSite(w, cmd.site);
   if (!site) return { ok: false, reason: 'bad_site' };
-  const keep = new Set(cmd.tiles.filter((idx) => zoneAccepts(w, site, idx)));
-  const zone = [...keep].sort((a, b) => a - b), old = site.zone || [];
+  const cap = BUILDINGS[site.type].fields?.max ?? Infinity, near = (idx) => hexDist(w.map.tiles[idx], w.map.tiles[site.tile]);
+  const keep = [...new Set(cmd.tiles.filter((idx) => zoneAccepts(w, site, idx)))].sort((a, b) => near(a) - near(b) || a - b).slice(0, cap);
+  const zone = keep.sort((a, b) => a - b), old = site.zone || [];
   if (zone.length !== old.length || zone.some((v, i) => v !== old[i])) { site.zone = zone; w.rev.nature += 1; }
   return { ok: true, kept: zone.length, skipped: new Set(cmd.tiles).size - zone.length };
 }
@@ -565,8 +568,8 @@ export function migratePlantZones(w) {
 }
 
 /** วางอาคารทับช่อง tile : ช่องหลุดจากเขตของเรือนทุกหลัง */
-export function dropFromZones(w, tile) {
-  for (const s of w.sites) if (s.zone && s.zone.includes(tile)) s.zone = s.zone.filter((i) => i !== tile);
+export function dropFromZones(w, tile, keep = null) {
+  for (const s of w.sites) if (s.id !== keep && s.zone && s.zone.includes(tile)) s.zone = s.zone.filter((i) => i !== tile);
 }
 
 /** เขตทำงานของทุกอาคาร [{ site, tiles }] (เฉพาะช่องที่เห็น · อาคารที่ไม่มีเขตไม่ส่ง) */

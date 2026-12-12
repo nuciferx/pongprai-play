@@ -5,12 +5,12 @@ import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMat
 import { GAME_META, WEAR } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, edgeIndex, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
-import { MODELS_URL, PROPS_URL, RES_URL, campGeometry, createCampfire, createSowField, createWorkGear, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey } from './buildings3d.js';
+import { MODELS_URL, PROPS_URL, RES_URL, campGeometry, createCampfire, createSowField, createWorkGear, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey, tickFields } from './buildings3d.js';
 import { createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
 import { createMist } from './textures3d.js';
 
-/** zoomParam / focusParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น · bridgeSink = ยุบสะพานลงจากฝั่ง */
-const VIEW = Object.freeze({ dragPx: 5, tilt: 40, bridgeSink: 0.12, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus' });
+/** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น · bridgeSink = ยุบสะพานลงจากฝั่ง */
+const VIEW = Object.freeze({ dragPx: 5, tilt: 40, bridgeSink: 0.12, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
 /** โหมดวางอาคาร (R3) : สีเส้นขอบช่อง ok = วางได้ · no = วางไม่ได้ (จาง) · cur = ช่องที่เลือกไว้ · เงาอาคาร ghostOk/ghostNo · inset lift = ย่อและยกเส้น */
 const PLACE = Object.freeze({ zone: '#6FE05A', zoneCan: '#56723F', zoneInset: 0.72, ok: '#B8F0A6', no: '#8A4A40', cur: '#F6D27A', ghostOk: '#A8FFA0', ghostNo: '#FF7A66', ghostOpacity: 0.6, inset: 0.9, lift: 0.07 });
 const DAY_MIN = 24 * 60;
@@ -111,7 +111,7 @@ const slotProbe = (snap, p) => (dx, dz) => {
 /** createWorld3dView(canvas) → { render, resize, focusTile, onTileClick, setPlaceOverlay({ building, mask, sel } | { zone: { mask, draft, site } }) } */
 export function createWorld3dView(canvas) {
   const q = new URLSearchParams(location.search), zoom = Number(q.get(VIEW.zoomParam)) || undefined;
-  const view = createTerrain3d(canvas, { tilt: VIEW.tilt, zoom });
+  const view = createTerrain3d(canvas, { tilt: VIEW.tilt, zoom, crisp: q.get(VIEW.crispParam) === '1' });
   const st = { snap: null, models: null, actors: null, meshes: new Map(), signs: new Map(), piles: new Map(), ores: new Map(), fires: new Map(), camps: new Map(), sows: new Map(), mist: null, mistVis: -1, look: null, clickCb: null, ready: false, last: 0, time: 0 };
   const raycaster = new Raycaster();
 
@@ -121,7 +121,7 @@ export function createWorld3dView(canvas) {
   const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => groundAt(snap, x, z).y };
   loadActorModels().then((m) => {
     const gear = createWorkGear(view.scene, m, view.propMat, { ...actorEnv, fx: createWorkFx(view.scene) });
-    st.actors = createActors(view.scene, m, view.propMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed });
+    st.actors = createActors(view.scene, m, view.propMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed, fieldSpot });
   }).catch((err) => console.warn('actor models', err));
 
   // ---------- อาคาร ----------
@@ -151,7 +151,7 @@ export function createWorld3dView(canvas) {
 
   /** กองของข้างอาคารตาม site.stock : สร้างใหม่เฉพาะเมื่อกุญแจ (ชนิด/ระดับ) เปลี่ยน · ไม่มีของ = ลบ */
   function syncPile(snap, site) {
-    const key = pileKey(site, !!st.models), old = st.piles.get(site.id);
+    const key = site.paddy ? '' : pileKey(site, !!st.models), old = st.piles.get(site.id);   // นาดำวาดข้าวที่ค้างเป็นฟ่อนบนคันนาเอง (textures3d)
     if (old && old.userData.key === key) return;
     dropPile(site.id);
     if (!key) return;
@@ -231,13 +231,19 @@ export function createWorld3dView(canvas) {
     view.scene.add(rec.mats);
   }
 
-  /** กอข้าวของนาที่หว่านแล้ว : สร้างครั้งเดียวต่อ site · ไม่มี sow (ยังว่าง/ไม่ใช่นา) = ลบ */
+  /** กอข้าวของนาที่หว่านแล้ว + น้ำ แปลงกล้า ฟ่อนข้าวของนาดำ : สร้างครั้งเดียวต่อ site · ไม่มี sow และไม่ใช่นาดำที่เสร็จแล้ว (ยังว่าง/ไม่ใช่นา) = ลบ */
   function syncSow(snap, site) {
     let f = st.sows.get(site.id);
-    if (!site.sow) { if (f) { f.dispose(); st.sows.delete(site.id); } return; }
+    if (!site.sow && !site.paddy) { if (f) { f.dispose(); st.sows.delete(site.id); } return; }
     if (!f) { f = createSowField(view.scene); st.sows.set(site.id, f); }
     const p = sitePose(snap, site);
-    f.update(p, site.sow, site.crop, site.id, groundRel(snap, p));
+    f.update(p, site.sow, site.crop, site.id, groundRel(snap, p), site.field, site.paddy);
+  }
+
+  /** ที่ยืนของชาวไร่ที่ทำงานในนา (rig3d env.fieldSpot) : นาบนช่อง tile ที่วาดอยู่ → workSpot(task) · ไม่มี = null */
+  function fieldSpot(snap, tile, task) {
+    const site = snap.sites.find((s) => s.tile === tile && s.type === 'farm'), f = site && st.sows.get(site.id);
+    return f ? f.workSpot(task) : null;
   }
 
   /** ป้ายแร่ : ป้ายประเมินที่ตีนผา (snap.signs) กับป้ายของสายที่เจอแล้วบนเขา (snap.ore · ชนิดเดียว) · สร้างครั้งเดียวต่อกุญแจ ป้ายที่ไม่อยู่แล้ว (สายหมด) ถูกถอน */
@@ -453,6 +459,7 @@ export function createWorld3dView(canvas) {
     for (const f of st.fires.values()) if (f.on) f.fire.update(dt, st.look);
     for (const c of st.camps.values()) c.fire.update(dt, st.look);
     st.time += dt;
+    tickFields(st.time);
     syncMist(snap, dt, minute);
     if (st.actors) st.actors.update(snap, alpha, st.time, st.look);
     view.render(dt);

@@ -6,10 +6,10 @@ import {
   BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, RESOURCES, ROLE_GROUP, START, TORCH, UNITS,
 } from './gameDb.js';
 import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, stepCost, workTile } from './map.js';
-import { CREATURE, clockOf, lifeStageOf, randInt } from './state.js';
+import { CREATURE, ageOf, clockOf, lifeStageOf, randInt } from './state.js';
 import {
   addWorker, available, deliver, foodUrgent, findSink, findSource, forageNeeds, gatherUnits, haulRequests, supplyReader, takeFromNature, isBuilding, isDone, labor, release, removeWorker, reserve, reserveRoom, roomFor,
-  take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, tendStep, ledgerAdd,
+  take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, tendStep, ledgerAdd, urgentRoles,
 } from './sites.js';
 import { inTribeLand } from './hazards.js';
 import { NATURE_KINDS, isNatureRole, natureLegTile, natureToHaul, pickNatureJob, runNatureJob } from './wildlife.js';
@@ -18,6 +18,7 @@ import { NATURE_KINDS, isNatureRole, natureLegTile, natureToHaul, pickNatureJob,
 const WANDER_RADIUS = { adult: 4, child: 2 };
 const WAIT_TICKS = [2, 6];
 const PICK_TRIES = 3;
+/** เส้นทางเดินเล่นยาวได้ไม่เกินกี่เท่าของ (รัศมี + ระยะเส้นตรง) */
 const HASH_MUL = 2654435761;
 /** น้ำหนักตัดสินงาน (ไม่อยู่ใน gameDb) : คะแนนขน = ลำดับเร่งด่วน × PRIORITY_STEP − ก้าวเดินไปรับ × DIST_WEIGHT · ทรัพยากรน้ำหนัก ≥ HEAVY_WEIGHT นับเป็น heavy */
 const PRIORITY_STEP = 10, DIST_WEIGHT = 0.1, HEAVY_WEIGHT = 2;
@@ -86,10 +87,10 @@ function wanderCandidates(w, p, center, radius) {
   return out;
 }
 
-/** เลือกจุดเดินเล่นรอบถ้ำ (สุ่มด้วย rand(w)) · ไปถึงได้เท่านั้น · ไม่มี = null */
+/** เลือกจุดเดินเล่นรอบบ้าน (สุ่มด้วย rand(w)) · ไปถึงได้เท่านั้น · ไม่มี = null */
 function pickWander(w, p, ctx) {
   const radius = WANDER_RADIUS[lifeStageOf(w, p)] || WANDER_RADIUS.child;
-  const cand = wanderCandidates(w, p, ctx.hub, radius);
+  const cand = wanderCandidates(w, p, ctx.hub, radius);   // เล่นรอบกองของ (ใกล้วงกองไฟ = ได้กินมื้อ) · ไม่ใช่รอบบ้าน : บ้านบนผาทางอ้อมไกลทำให้เด็กไม่ผ่านวงกินข้าวเลย
   for (let i = 0; i < PICK_TRIES && cand.length; i++) {
     const pick = cand[randInt(w, 0, cand.length - 1)];
     if (findRoute(w, p.at, pick, p)) return pick;
@@ -109,11 +110,12 @@ function intentOf(w, p, behavior, ctx, mayPick) {
   return workIntent(w, p, ctx, mayPick);
 }
 
-/** ช่วงทำงานต่อเนื่อง (H17) : ผู้ใหญ่หางานทำทุก tick ที่ว่าง (มีงาน = ทำจนหมด · ไม่มี = กลับบ้านไปยืนที่เตียง ไม่มีเตียง = จุดรวม) · เด็กเดินเล่นรอบถ้ำ ผู้สูงอายุนั่งที่จุดรวม */
+/** ช่วงทำงานต่อเนื่อง (H17) : ผู้ใหญ่หางานทำทุก tick ที่ว่าง (มีงาน = ทำจนหมด · ไม่มี = กลับบ้านไปยืนที่เตียง ไม่มีเตียง = จุดรวม) · เด็กโตช่วยงานง่ายในหมู่บ้าน ไม่มีงาน = เดินเล่นรอบถ้ำ · ผู้สูงอายุนั่งที่จุดรวม */
 function workIntent(w, p, ctx, mayPick) {
   if (lifeStageOf(w, p) === 'elder') return { tile: gatherSpot(ctx, p), rest: 'sit' };
-  if (mayPick && lifeStageOf(w, p) === 'adult') {
-    p.job = pickJob(w, p);
+  if (mayPick && (lifeStageOf(w, p) === 'adult' || helperMayPick(w, p))) {
+    p.job = pickJob(w, p, ctx);
+    if (!p.job && lifeStageOf(w, p) === 'child') p.kidRetry = w.tick + KID.retryTicks;   // เด็กหางานไม่เจอ = เล่นไปก่อน ค่อยถามใหม่
     if (p.job) { p.wanderGoal = null; p.wait = 0; return { tile: legTile(w, p), rest: 'stand', job: true }; }
   }
   if (p.role === ROLE_HEALER) return { tile: gatherSpot(ctx, p), rest: 'sit' };
@@ -159,7 +161,7 @@ function advance(w, p, behavior, ctx) {
     p.routeI += 1;
     if (p.routeI >= p.route.length) { p.moveT = 0; p.route = []; return; }
     p.to = p.route[p.routeI];
-    const want = intentOf(w, p, behavior, ctx, false).tile;
+    const want = intentOf(w, p, behavior, ctx, !p.job && behavior === 'WORK').tile;   // เดินกลับบ้านเพราะว่างงาน = รับงานใหม่ได้ทุกช่องที่ก้าวถึง ไม่ต้องเดินถึงบ้านก่อน
     if (want !== p.goal && !startRoute(w, p, want)) { p.to = p.at; p.moveT = 0; p.route = []; return; }
     if (p.to === p.at) { p.moveT = 0; return; }
   }
@@ -250,14 +252,16 @@ function fillRole(adults, taken, role, quota) {
   for (const p of [...keep, ...pool].slice(0, quota)) taken.set(p.id, role);
 }
 
-/** คนประจำอาคาร (staffNeeds : [[role, first, extra]]) : รอบแรกคนแรกของทุกอาคาร แล้วรอบสองเติม slots ที่เหลือ · ผู้ใหญ่ที่เป็นคนประจำได้ไม่เกิน budget · อาหารใกล้หมดเติมเฉพาะ FOOD_TIME_STAFF */
+/** คนประจำอาคาร (staffNeeds : [[role, first, extra]]) : รอบแรกหนึ่งคนต่ออาชีพเร่ง (urgentRoles : ผลิตของที่งานก่อสร้างรอ · นักหาแร่ · กระท่อมคนตัดไม้ 4 หลังจึงไม่กินโควตาจนช่างฟอกหนังไม่ได้สักคน) รอบสองคนแรกของทุกอาคาร แล้วรอบสามเติม slots ที่เหลือ · ผู้ใหญ่ที่เป็นคนประจำได้ไม่เกิน budget · อาหารใกล้หมดเติมเฉพาะ FOOD_TIME_STAFF */
 function fillStaff(w, adults, elders, taken) {
   const needs = staffNeeds(w).filter(([role]) => !foodUrgent(w) || FOOD_TIME_STAFF.includes(role));
   const budget = adults.length - Math.floor(adults.length * STAFF_SPARE_SHARE);
   const used = () => adults.filter((p) => taken.has(p.id)).length;
-  for (const pass of [1, 2]) {
+  const urgent = urgentRoles(w);
+  for (const pass of [0, 1, 2]) {
     for (const [role, first, extra] of needs) {
-      const want = pass === 1 ? first : first + extra, have = [...taken.values()].filter((r) => r === role).length;
+      if (pass === 0 && !urgent.includes(role)) continue;
+      const want = pass === 0 ? 1 : pass === 1 ? first : first + extra, have = [...taken.values()].filter((r) => r === role).length;
       const n = role === ROLE_HEALER ? want - have : Math.min(want - have, budget - used());
       if (n <= 0) continue;
       if (role === ROLE_HEALER) fillHealers(elders, adults, taken, n, budget - used()); else fillRole(adults, taken, role, n);
@@ -334,7 +338,7 @@ function endpointsOf(w, r) {
 function planHaul(w, p, r) {
   const { src, dst } = endpointsOf(w, r);
   if (!src || !dst) return null;
-  const n = Math.min(r.n, carryLimit(r.res, carryCapOf(p)), available(src, r.res), roomFor(dst, r.res));
+  const n = Math.min(r.n, loadOf(w, p, r.res), available(src, r.res), roomFor(dst, r.res));
   const route = n > 0 ? findRoute(w, p.at, workTile(w, src), p) : null;
   return route ? { src, dst, res: r.res, n, steps: route.length, kind: r.kind } : null;
 }
@@ -347,11 +351,11 @@ function claimHaul(w, plan) {
 }
 
 /** งานขนที่คะแนนสูงสุด = ลำดับเร่งด่วน − ก้าวเดินไปรับ × ค่าคงที่ (เสมอกันเอาคำขอที่มาก่อน = ลำดับคงที่) */
-function pickHaul(w, p) {
+function pickHaul(w, p, near = null) {
   let best = null, bestScore = -Infinity;
   for (const r of haulRequests(w)) {
     const plan = planHaul(w, p, r);
-    if (!plan) continue;
+    if (!plan || (near && !(near(plan.src.tile) && near(plan.dst.tile)))) continue;
     const score = (HAUL.priority.length - HAUL.priority.indexOf(r.kind)) * PRIORITY_STEP - plan.steps * DIST_WEIGHT;
     if (score > bestScore) { best = plan; bestScore = score; }
   }
@@ -360,22 +364,31 @@ function pickHaul(w, p) {
 
 // ====================== เก็บของจากธรรมชาติ ======================
 /** ช่องที่เก็บ res ได้และไม่ถูกคนอื่นจองจนหมด (หน่วยที่เหลือ − หน่วยที่คนอื่นกำลังไปเก็บที่ช่องนั้น ≥ n) เรียงตามระยะเส้นตรงจากคน */
-function gatherCandidates(w, p, res, n) {
+function gatherCandidates(w, p, res, n, alone, near) {
   const claimed = new Map(), occ = new Set(w.sites.map((s) => s.tile)), from = w.map.tiles[p.at], supply = supplyReader(w, res);
-  for (const q of w.people) if (q !== p && q.job && q.job.kind === 'gather' && q.job.res === res) claimed.set(q.job.tile, (claimed.get(q.job.tile) || 0) + q.job.n);
+  for (const q of w.people) {
+    if (q === p || !q.job || q.job.kind !== 'gather') continue;
+    if (alone) occ.add(q.job.tile);   // คนละช่อง : ช่องที่มีคนเก็บอยู่แล้ว (ของชนิดใดก็ตาม) ข้าม
+    if (q.job.res === res) claimed.set(q.job.tile, (claimed.get(q.job.tile) || 0) + q.job.n);
+  }
   const ranked = [];
   for (const t of w.map.tiles) {
     if (n > 0 && w.vis[t.idx] !== 1) continue;   // ช่องในหมอกเก็บไม่ได้ (supply = 0) · n ≤ 0 ไม่ข้าม เพื่อให้ผลเท่าเดิม
     if (res === 'wood' && inTribeLand(w, t.idx)) continue;   // ตัดต้นไม้ในถิ่นคนป่าที่ยังไม่เป็นมิตร = ยั่วยุ (คนตัดไม้ก็เลี่ยงเหมือนกัน)
-    if (!occ.has(t.idx) && supply(t) - (claimed.get(t.idx) || 0) >= n) ranked.push({ idx: t.idx, d: hexDist(from, t) });
+    if (!occ.has(t.idx) && (!near || near(t.idx)) && supply(t) - (claimed.get(t.idx) || 0) >= n) ranked.push({ idx: t.idx, d: hexDist(from, t) });
   }
   return ranked.sort((a, b) => a.d - b.d || a.idx - b.idx);
 }
 
-/** ช่องเก็บ res ที่ใกล้ที่สุดตามเส้นทางเดิน (ลองเส้นทางจริงไม่เกิน GATHER_CANDIDATES ช่อง) · ไม่มี = null */
-function nearestGatherTile(w, p, res, n) {
+/** ช่องเก็บ res ที่ใกล้ที่สุด : ช่องที่ยังไม่มีคนเก็บก่อน (คนละช่อง) · ไม่มีเลย = ยอมเก็บช่องเดียวกับคนอื่น · ไม่มี = null */
+function nearestGatherTile(w, p, res, n, near) {
+  return nearestGatherIn(w, p, gatherCandidates(w, p, res, n, true, near)) ?? nearestGatherIn(w, p, gatherCandidates(w, p, res, n, false, near));
+}
+
+/** ตัวที่ใกล้สุดตามเส้นทางเดินใน cands (ลองเส้นทางจริงไม่เกิน GATHER_CANDIDATES ช่อง) · ไม่มี = null */
+function nearestGatherIn(w, p, cands) {
   let best = null, bestLen = Infinity, tried = 0;
-  for (const { idx, d } of gatherCandidates(w, p, res, n)) {
+  for (const { idx, d } of cands) {
     if (d >= bestLen || tried >= GATHER_CANDIDATES) break;
     const route = findRoute(w, p.at, idx, p);
     if (!route) continue;
@@ -386,9 +399,10 @@ function nearestGatherTile(w, p, res, n) {
 }
 
 /** งานเก็บของของ forager : ชนิดตาม forageNeeds (ขาดอะไรก่อน) · ช่องใกล้สุด · จองที่ว่างในคลังใกล้ช่องนั้นไว้ก่อน (คลังเต็ม = ไม่เก็บ) · ไม่มี = null */
-function pickGather(w, p) {
+function pickGather(w, p, near = null) {
   for (const res of forageNeeds(w).order) {
-    const n = Math.min(gatherUnits(w, res), carryLimit(res, carryCapOf(p))), tile = nearestGatherTile(w, p, res, n);
+    if (near && !KID.works.includes(res)) continue;
+    const n = Math.min(gatherUnits(w, res), loadOf(w, p, res)), tile = n > 0 ? nearestGatherTile(w, p, res, n, near) : null;
     const sink = tile === null ? null : findSink(w, res, tile, n);
     if (sink && reserveRoom(sink, res, n)) return { kind: 'gather', res, tile, n, to: sink.id, leg: 0, work: 0 };
   }
@@ -405,9 +419,23 @@ function jobOrder(p) {
   return p.role === null ? [pickGift, pickBuild, pickHaul] : p.role === ROLE_BUILDER ? [pickBuild, pickHaul] : [pickStaff, pickHaul];
 }
 
-/** เลือกงานให้ผู้ใหญ่ที่ว่าง : ช่างก่อสร้างและว่างงาน = ก่อสร้างก่อนแล้วขน · คนขนส่ง = ขนอย่างเดียว · คนเก็บของ = เก็บของ · คนประจำอาคาร = งานของอาคารก่อนแล้วขน */
-function pickJob(w, p) {
-  for (const pick of jobOrder(p)) {
+// ---------- เด็กช่วยงาน (LIFE_STAGES.child) ----------
+const KID = LIFE_STAGES.child;
+/** เด็กที่อายุถึง workFromAge : ช่วยขนของและเก็บของป่าเบา ๆ (KID.works) ในรัศมี KID.workRadius รอบจุดรวม ด้วยแรงของวัยเด็ก */
+const isHelper = (w, p) => lifeStageOf(w, p) === 'child' && ageOf(w, p) >= KID.workFromAge;
+/** เด็กโตถามหางานได้ไหม tick นี้ : หางานไม่เจอแล้วรอ KID.retryTicks ก่อนถามใหม่ (ไม่ค้นทุก tick) */
+const helperMayPick = (w, p) => isHelper(w, p) && w.tick >= (p.kidRetry ?? 0);
+/** หน่วยที่คนนี้แบกได้ต่อเที่ยว : ผู้ใหญ่ = carryLimit · เด็ก = × carryMult ปัดลง (ของหนักแบกไม่ไหว = 0) */
+const loadOf = (w, p, res) => Math.floor(carryLimit(res, carryCapOf(p)) * (lifeStageOf(w, p) === 'child' ? KID.carryMult : 1));
+/** งานของเด็กโต : ขนในหมู่บ้านก่อน แล้วเก็บของป่าใกล้จุดรวม */
+function kidJobs(ctx) {
+  const near = (w) => (idx) => hexDist(w.map.tiles[idx], w.map.tiles[ctx.anchor]) <= KID.workRadius;
+  return [(w, p) => pickHaul(w, p, near(w)), (w, p) => pickGather(w, p, near(w))];
+}
+
+/** เลือกงานให้คนที่ว่าง : ช่างก่อสร้างและว่างงาน = ก่อสร้างก่อนแล้วขน · คนขนส่ง = ขนอย่างเดียว · คนเก็บของ = เก็บของ · คนประจำอาคาร = งานของอาคารก่อนแล้วขน · เด็กโต = kidJobs */
+function pickJob(w, p, ctx) {
+  for (const pick of lifeStageOf(w, p) === 'child' ? kidJobs(ctx) : jobOrder(p)) {
     const job = pick(w, p);
     if (job) return job;
   }

@@ -12,8 +12,8 @@ import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, REASON_TEXT, REASON_UNKNOWN } f
  *  รายการการ์ดอ่านจาก BUILDINGS ของ sim : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
 const TAB_OF = Object.freeze({
   tent: 'shelter', gable_house: 'shelter',
-  farm: 'food', pen: 'food', hunter: 'food', fisher: 'food', salt_lick: 'food',
-  woodcutter: 'raw', nursery: 'raw', clay_pit: 'raw', quarry: 'raw', prospector: 'raw', mine: 'raw',
+  farmstead: 'food', pen: 'food', hunter: 'food', fisher: 'food', salt_lick: 'food',
+  woodcutter: 'raw', nursery: 'raw', clay_pit: 'raw', quarry: 'raw', prospector: 'raw', mine: 'raw', salt_works: 'raw',
   kiln: 'craft', smokehouse: 'craft', tannery: 'craft', charcoal_kiln: 'craft', smelter: 'craft', forge: 'craft',
   storehouse: 'store', bridge: 'store', cliff_scaffold: 'store',
   watchtower: 'defense', outpost: 'defense', stone_wall: 'defense',

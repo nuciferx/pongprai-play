@@ -4,8 +4,10 @@ import {
   AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, Euler,
   Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Line, LineBasicMaterial, MeshStandardMaterial, Object3D, Matrix4, Mesh, NormalBlending, PointLight, Quaternion, ShaderMaterial, SphereGeometry, Vector3,
 } from '../../vendor/three.module.js';
-import { BUILD, BUILDINGS, FARM_SOW, PROSPECT } from '../sim/gameDb.js';
+import { BUILD, BUILDINGS, PROSPECT } from '../sim/gameDb.js';
 import { tileHash } from '../sim/map.js';
+import { createSowField, fieldGeometry, tickFields } from './textures3d.js';
+export { createSowField, tickFields };   // นาวาดใน textures3d.js (world3d import จากที่นี่ที่เดียว)
 import { CHOP_T, FISH_T, HAND, HUNT_T, MODEL_SCALE, PLANT_T, boundsOf, buildRig, buildStaticModel, fishFrame, lerp, nibble, span } from './rig3d.js';
 
 /** ชนิดอาคารใน sim → ชื่อโมเดลใน buildings.json (ที่เดียว) · ชนิดที่ไม่มีที่นี่ใช้ตัวแทนด้วยโค้ด · farm ไม่ใช้โมเดล (วาดเป็นผืนโคลน + กอข้าว) */
@@ -16,7 +18,7 @@ export const MODEL_OF = Object.freeze({
   woodcutter: 'bldg_05_woodcutter_hut', nursery: 'bldg_06_nursery', clay_pit: 'bldg_07_clay_pit', quarry: 'bldg_08_stone_quarry',
   hunter: 'bldg_09_hunter_lodge', fisher: 'bldg_10_fishing_shack', smokehouse: 'bldg_05_smokehouse', forge: 'bldg_02_forge',   // townhall ยังไม่มีโมเดล ใช้ตัวแทน
   charcoal_kiln: 'bldg_11_charcoal_kiln', tannery: 'bldg_12_tannery', prospector: 'bldg_13_prospector_hut',   // ชุดของเจ้าของเกม (2026-12-09)
-  cliff_scaffold: 'bldg_15_cliff_scaffold', salt_lick: 'bldg_16_salt_lick', mine: 'bldg_17_mine',   // ปั้นจาก tools/art/buildingModels.mjs
+  cliff_scaffold: 'bldg_15_cliff_scaffold', salt_lick: 'bldg_16_salt_lick', mine: 'bldg_17_mine', salt_works: 'bldg_20_salt_works', farmstead: 'bldg_21_farmstead',   // ปั้นจาก tools/art/buildingModels.mjs
 });
 export const MODELS_URL = new URL('../../assets/models/buildings.json', import.meta.url);
 export const PROPS_URL = new URL('../../assets/models/props.json', import.meta.url);
@@ -153,7 +155,7 @@ export const campGeometry = (models) => (models && models[CAMP_MODEL] ? modelGeo
 /** geometry ของ site หนึ่งหลัง (null = ไม่ต้องวาดอะไร) · models = ผลโหลด buildings.json + props.json (null ระหว่างยังไม่เสร็จ → ตัวแทน) · rel(x, z) = ความสูงพื้นเทียบจุดวาง (ใช้กับผืนโคลนนา · ไม่ส่ง = พื้นราบ) */
 export function siteGeometry(site, models, rel = null) {
   if (site.stage === STAGE.planned) return merge(stakes());
-  if (site.type === 'farm') return mudGeometry(site, rel);
+  if (site.type === 'farm') { const g = fieldGeometry(site, site.field, rel); return site.damaged ? dull(g) : g; }
   if (site.stage === STAGE.clearing) return merge(bareSoil());
   const model = models && models[modelNameOf(site)];
   if (!model) return placeholderGeometry(site);
@@ -261,101 +263,6 @@ export function oreGeometry(v, models) {
   const model = models && models[ORE_MARK.model[v.res]];
   if (!model || !v.left) return null;
   return modelGeometry(model, { yScale: 1, skip: TIER_SKIP[oreStep(v)] }).scale(ORE_MARK.scale, ORE_MARK.scale, ORE_MARK.scale).rotateY(tileHash(v.tile, 0, 7) * Math.PI * 2);
-}
-
-// ====================== นาข้าว : ผืนโคลนขอบไม่เรียบ + กอข้าวที่หว่าน (H7) ======================
-/** fit = หดระยะ ox oy (หน่วยผัง × unit) · lift = ความสูงกอเหนือพื้น · ripeCrop = ค่า crop ที่หมายถึงสุก · extra = กอบริวารต่อจุดหว่าน [ระยะ, ขนาด] · inner = ขอบเขตที่กอต้องอยู่ในโคลน (ส่วนของขอบ) · spread = ขยายการกระจายกอออกจากกลาง · colorCurve = ยกกำลังของ grow ตอนผสมสี (ครึ่งทางยังเขียว) */
-const SOW_VIEW = Object.freeze({
-  fit: 0.65, lift: 0.02, unit: Math.sqrt(3), ripeCrop: 3, growStep: 50, young: '#A8D46A', gold: '#E6C84E', minScale: 0.12, blade: [0.014, 0.2, 3], blades: 5, tilt: [0.05, 0.38],
-  extra: Object.freeze([[0.09, 0.8], [0.075, 0.68]]), inner: 0.92, spread: 1.25, colorCurve: 2,
-});
-/** ผืนโคลน : rim = จำนวนจุดขอบ · pad = ขยายเกินรัศมีหว่าน · waves = [ความถี่, แอมพลิจูด] ของขอบ · grow = สัดส่วนผืนตามขั้นก่อสร้าง [เริ่ม, ถึง] · ring = วงกลางที่ยกตามพื้น */
-const MUD = Object.freeze({
-  rim: 40, pad: 1.12, lift: 0.02, ring: 0.55, color: '#6E5A3C', wet: '#54432B', rimColor: '#5E4A31', waves: [[3, 0.16], [5, 0.09]], salt: 71,
-  grow: Object.freeze({ clearing: [0.3, 0.5], framing: [0.5, 0.75], finishing: [0.75, 1] }),
-});
-const TWO_PI = Math.PI * 2;
-const mudPhase = (id) => tileHash(Number(id) || 0, 7, MUD.salt) * TWO_PI;
-/** รัศมีขอบนาที่มุม a (หน่วยโลก) : คลื่นต่ำ ๆ สองชั้น เฟสต่างกันตาม id ของ site */
-const mudEdge = (a, phase) => FARM_SOW.radius * SOW_VIEW.unit * SOW_VIEW.fit * MUD.pad * (1 + MUD.waves.reduce((sum, [k, amp], i) => sum + amp * Math.sin(k * a + phase * (i + 1) + i), 0));
-
-/** ผืนโคลนของนา : พัดสามเหลี่ยมสองวงจากกลางไปขอบ · ขยายตามขั้นก่อสร้าง (done = เต็ม) · สีต่อ vertex (กลางเข้ม ขอบหม่น) */
-function mudGeometry(site, rel) {
-  const range = MUD.grow[site.stage], k = range ? range[0] + (range[1] - range[0]) * Math.max(0, Math.min(1, site.progress)) : 1, phase = mudPhase(site.id);
-  const at = (a, f) => { const r = mudEdge(a, phase) * k * f, x = Math.cos(a) * r, z = Math.sin(a) * r; return [x, (rel ? rel(x, z) : 0) + MUD.lift, z]; };
-  const ang = (i) => (i / MUD.rim) * TWO_PI, pos = [], col = [], c = [new Color(MUD.wet), new Color(MUD.color), new Color(MUD.rimColor)];
-  const tri = (p, q, r, cs) => { pos.push(...p, ...q, ...r); cs.forEach((cc) => col.push(cc.r, cc.g, cc.b)); };
-  const mid = [0, (rel ? rel(0, 0) : 0) + MUD.lift, 0];
-  for (let i = 0; i < MUD.rim; i++) {
-    const a = ang(i), b = ang(i + 1);
-    tri(mid, at(b, MUD.ring), at(a, MUD.ring), [c[0], c[1], c[1]]);
-    tri(at(a, MUD.ring), at(b, MUD.ring), at(b, 1), [c[1], c[1], c[2]]);
-    tri(at(a, MUD.ring), at(b, 1), at(a, 1), [c[1], c[2], c[2]]);
-  }
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new Float32BufferAttribute(col, 3));
-  g.computeVertexNormals();
-  return site.damaged ? dull(g) : g;
-}
-
-/** กอข้าว : ใบแหลม 5 ใบเอนออกรอบโคน รวมเป็น geometry เดียว */
-function clumpGeometry() {
-  const pos = [], m = new Matrix4(), q = new Quaternion(), [r, h, seg] = SOW_VIEW.blade;
-  for (let i = 0; i < SOW_VIEW.blades; i++) {
-    const g = new ConeGeometry(r, h, seg).toNonIndexed(), a = (i / SOW_VIEW.blades) * Math.PI * 2;
-    g.translate(0, h / 2, 0);
-    q.setFromAxisAngle(new Vector3(Math.cos(a + Math.PI / 2), 0, Math.sin(a + Math.PI / 2)), i === 0 ? SOW_VIEW.tilt[0] : SOW_VIEW.tilt[1]);
-    g.applyMatrix4(m.makeRotationFromQuaternion(q));
-    pos.push(...g.attributes.position.array);
-  }
-  const geo = new BufferGeometry();
-  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
-let sowShared = null;
-const sowParts = () => (sowShared ??= { geo: clumpGeometry(), mat: new MeshStandardMaterial({ flatShading: true, roughness: 0.85 }), tmp: new Object3D(), young: new Color(SOW_VIEW.young), gold: new Color(SOW_VIEW.gold), col: new Color() });
-
-/** จุดหว่านหนึ่งจุด → กอหลัก + กอบริวาร (ตำแหน่ง/ขนาดสัมพัทธ์) · ดึงเข้าในขอบโคลนไม่ให้กอหลุดผืน */
-function clumpsOf([ox, oy, size], i, phase) {
-  const u = SOW_VIEW.unit * SOW_VIEW.fit, a = Math.atan2(oy, ox), reach = Math.min(Math.hypot(ox, oy) * u * SOW_VIEW.spread, mudEdge(a, phase) * SOW_VIEW.inner), x = Math.cos(a) * reach, z = Math.sin(a) * reach;
-  const out = [{ x, z, s: size, rot: (i * 2.399) % TWO_PI }];
-  SOW_VIEW.extra.forEach(([d, k], j) => { const b = i * 2.399 + (j + 1) * 2.1; out.push({ x: x + Math.cos(b) * d, z: z + Math.sin(b) * d, s: size * k, rot: b * 1.7 }); });
-  return out;
-}
-
-/** นาข้าวของ site หนึ่ง : สร้าง mesh ครั้งเดียว · update(pose, sow, crop, id, rel) ทำงานเฉพาะเมื่อกุญแจเปลี่ยน · คืน { update, dispose } */
-export function createSowField(scene) {
-  const P = sowParts(), per = 1 + SOW_VIEW.extra.length, mesh = new InstancedMesh(P.geo, P.mat, FARM_SOW.spots * per);
-  let key = '';
-  mesh.count = 0;
-  mesh.frustumCulled = false;
-  mesh.castShadow = mesh.receiveShadow = true;
-  scene.add(mesh);
-  return {
-    update(pose, sow, crop, id, rel) {
-      const ripe = crop === SOW_VIEW.ripeCrop, g = ripe ? 1 : sow.grow, k = `${pose.x}|${pose.y}|${pose.z}|${sow.spots.length}|${Math.round(g * SOW_VIEW.growStep)}|${sow.spots[0] && sow.spots[0][0]}`;
-      if (k === key) return;
-      key = k;
-      const phase = mudPhase(id), grow = SOW_VIEW.minScale + (1 - SOW_VIEW.minScale) * g;
-      P.col.copy(P.young).lerp(P.gold, g ** SOW_VIEW.colorCurve);
-      let n = 0;
-      sow.spots.forEach((spot, i) => clumpsOf(spot, i, phase).forEach((c) => {
-        P.tmp.position.set(pose.x + c.x, pose.y + (rel ? rel(c.x, c.z) : 0) + SOW_VIEW.lift, pose.z + c.z);
-        P.tmp.rotation.set(0, c.rot, 0);
-        P.tmp.scale.setScalar(c.s * grow);
-        P.tmp.updateMatrix();
-        mesh.setMatrixAt(n, P.tmp.matrix);
-        mesh.setColorAt(n++, P.col);
-      }));
-      mesh.count = n;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    },
-    dispose() { scene.remove(mesh); mesh.dispose(); },
-  };
 }
 
 // ====================== กองไฟ (อาคารชนิดพิเศษ : มีเปลว ควัน ประกาย และแสง) ======================

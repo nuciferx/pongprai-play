@@ -259,7 +259,7 @@ function previewWorld() {
 function previewNotice() {
   const kind = params.get('preview'), w = S.w;
   const entry = (stage, to, unlocks) => w.history.push({ tick: w.tick, type: 'stage', stage, to, unlocks });
-  if (kind === 'pass') { w.stage = 2; entry(1, 2, ['farm', 'pen', 'storehouse']); }
+  if (kind === 'pass') { w.stage = 2; entry(1, 2, ['farmstead', 'pen', 'storehouse']); }
   if (kind === 'final') { w.stage = 4; entry(3, 4, ['monument']); }
   if (kind === 'shelter') w.history.push({ tick: w.tick, type: 'shelter', building: 'tent', unlocks: ['campfire', 'kiln', 'watchtower'] });
   if (kind === 'extinct') w.people = [];

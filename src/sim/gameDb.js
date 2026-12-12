@@ -50,16 +50,18 @@ export const CAMP = { fromMinute: 1320, maxMinutes: 45, joinRadius: 2, scareRadi
 export const DAY_RULES = { jitterMin: 20, duskMin: 210,   // duskMin = แสงไล่ลงกี่นาทีก่อนเข้าช่วงนอน (แทนช่วงกองไฟเดิม 17:30–21:00)
    winterWorkEndMin: 990, rainShelter: true };
 
+/** วัย : อายุเป็นปีของตัวคน (ไม่ใช่ปีเกม · เด็กโตเร็ว ดู LIFE.growth) · ageRange ปลายบนของวัยหนึ่ง = ต่ำกว่าปลายล่างของวัยถัดไป
+ *  เด็ก : workFromAge = อายุที่เริ่มช่วยงานง่าย (เก็บของชนิดใน works ที่ช่องในรัศมี workRadius ช่องจากจุดรวม · ขนของที่ต้นทางและปลายทางอยู่ในรัศมีนั้น) · carryMult = แบกได้กี่เท่าของผู้ใหญ่ (ปัดลง · ของหนักแบกไม่ไหว) · retryTicks = หางานไม่เจอแล้วเล่นกี่ tick ก่อนถามใหม่ */
 export const LIFE_STAGES = {
   child: {
-    id: 'child', name: 'เด็ก', ageRange: [0, 13],
+    id: 'child', name: 'เด็ก', ageRange: [0, 14],
     laborMult: 0.25, mealsPerDay: 0.5, moveSpeed: 1.05, hp: 12,
-    canWorkRoles: ['forager'], workFromAge: 8, learnsAtCampfire: true,
+    canWorkRoles: ['forager'], workFromAge: 10, works: ['food', 'herb'], workRadius: 6, carryMult: 0.5, retryTicks: 12, learnsAtCampfire: true,
   },
   adult: {
-    id: 'adult', name: 'ผู้ใหญ่', ageRange: [14, 54],
+    id: 'adult', name: 'ผู้ใหญ่', ageRange: [15, 54],
     laborMult: 1.0, mealsPerDay: 1.0, moveSpeed: 1.0, hp: 20,
-    canWorkRoles: ['carrier', 'builder', 'forager', 'potter', 'farmer', 'herder', 'healer', 'scout', 'smith', 'hauler', 'warrior', 'woodcutter', 'forester', 'digger', 'hunter', 'fisher', 'smoker'],
+    canWorkRoles: ['carrier', 'builder', 'forager', 'potter', 'farmer', 'herder', 'healer', 'scout', 'smith', 'hauler', 'warrior', 'woodcutter', 'forester', 'digger', 'hunter', 'fisher', 'smoker', 'salter'],
     learnsAtCampfire: false,
   },
   elder: {
@@ -74,7 +76,7 @@ export const UNITS = {
   builder:     { id: 'builder',     name: 'ช่างก่อสร้าง',             faction: 'player', stage: 1, assignedBy: 'planned_building', carryCap: 1, speedMult: 1.0 },
   forager:     { id: 'forager',     name: 'คนเก็บของป่า–ตัดไม้',       faction: 'player', stage: 1, assignedBy: 'camp_pile',             carryCap: 1, speedMult: 1.0 },
   potter:      { id: 'potter',      name: 'ช่างปั้นดินเผา',            faction: 'player', stage: 1, assignedBy: 'kiln',             carryCap: 1, speedMult: 0.95 },
-  farmer:      { id: 'farmer',      name: 'ชาวไร่',                  faction: 'player', stage: 2, assignedBy: 'farm',             carryCap: 2, speedMult: 0.95 },
+  farmer:      { id: 'farmer',      name: 'ชาวไร่',                  faction: 'player', stage: 2, assignedBy: 'farmstead',           carryCap: 2, speedMult: 0.95 },
   herder:      { id: 'herder',      name: 'คนเลี้ยงสัตว์',             faction: 'player', stage: 2, assignedBy: 'pen',              carryCap: 2, speedMult: 1.0 },
   healer:      { id: 'healer',      name: 'คนเฝ้ากองไฟ–หมอยา',        faction: 'player', stage: 1, assignedBy: 'campfire',         carryCap: 1, speedMult: 0.9 },
   scout:       { id: 'scout',       name: 'นักสำรวจหน้าด่าน',          faction: 'player', stage: 3, assignedBy: 'outpost',          carryCap: 1, speedMult: 1.35, visionRadius: 5 },
@@ -90,6 +92,7 @@ export const UNITS = {
   prospector:  { id: 'prospector',  name: 'นักหาแร่',                 faction: 'player', stage: 3, assignedBy: 'prospector',       carryCap: 1, speedMult: 1.1 },
   miner:       { id: 'miner',       name: 'คนขุดแร่',                 faction: 'player', stage: 3, assignedBy: 'mine',             carryCap: 1, speedMult: 0.95 },
   smoker:      { id: 'smoker',      name: 'คนรมควัน',                 faction: 'player', stage: 2, assignedBy: 'smokehouse',       carryCap: 1, speedMult: 0.95 },
+  salter:      { id: 'salter',      name: 'คนต้มเกลือ',                faction: 'player', stage: 2, assignedBy: 'salt_works',       carryCap: 1, speedMult: 1.0 },
   warrior:     { id: 'warrior',     name: 'นักรบ / ยาม',             faction: 'player', stage: 1, assignedBy: 'watchtower',       carryCap: 1, speedMult: 1.15, hp: 30, atkBase: 6, atkBronze: 14, guardRadius: 3, nightShift: true },
   livestock:   { id: 'livestock',   name: 'หมู / แพะ',               faction: 'animal', stage: 2, assignedBy: 'pen',              produces: { food: 2, hide: 1 } },
   pack_animal: { id: 'pack_animal', name: 'สัตว์ลากเกวียน',           faction: 'animal', stage: 3, assignedBy: 'pen',              carryBonus: 3, speedMult: 1.35 },
@@ -105,6 +108,7 @@ export const UNITS = {
 /** ห่วงโซ่การผลิต (GAME_BIBLE 13 "ห่วงโซ่การผลิตและลำดับปลดล็อก") : workRadius = รัศมีที่คนประจำออกไปทำงาน (ช่อง) · yields = ของที่คนประจำแบกกลับมาวางที่อาคารเอง (ตัด ล่า ตก)
  *  outputCap = ผลผลิตค้างที่อาคารได้สูงสุด (ไม่มี = BUILD.outputCap) คนขนของย้ายไปคลังกลาง · gathers = ผลผลิตเป็นของจากธรรมชาติ (ลง ledger.gathered แทน made) · staffOnOrder = มีคนประจำเฉพาะตอนมีใบสั่งประดิษฐ์
  *  keepTrees = มีคนประจำเฉพาะตอนต้นไม้ (รวมกล้า) ในรัศมีงานน้อยกว่านี้ (เรือนเพาะกล้า : ป่ายังหนา ผู้ใหญ่ไปทำงานอื่น)
+ *  boost = ของเสริมที่ไม่บังคับ { inputs, outputs } : ตอนจบรอบ ถ้าในกองมี boost.inputs ครบ ใช้ไปแล้วได้ boost.outputs เพิ่ม · ไม่มีก็ผลิตตามปกติ (โรงรมควัน : เกลือ 1 = อาหารเพิ่ม 2) · คนขนเติมให้เหมือน inputs
  *  lick = โป่งเกลือ : ล่อกวางฝูงใหม่ 1 ฝูง (ห่างเตียงและกองไฟ ≥ LICK.minVillageDist) · ไม่มีคนประจำ คนขนเกลือมาเติมตาม inputs
  *  faces = อาคารหันหน้าเข้าผนังต่างระดับ : { types } ช่องที่วางต้องเดินได้และมีช่องติดกันทิศ d ที่ h สูงกว่าและชนิดอยู่ใน types (site.face = d) · needsVein = เหมือง ต้องมีสายแร่ที่เคาะเจอแล้วในช่องผนังนั้น · shaft = เหมืองปล่อง ช่องที่มีสายแร่ที่เจอแล้วและไม่ใช่ขอบลาดวางทับสายได้ (site.face = null)
  *  mines = เหมืองแร่ : ผลผลิตเป็นแร่ของสายที่หันเข้า (หรือสายใต้ตัวเมื่อเป็นเหมืองปล่อง) รอบละ 1 หน่วย หักจาก left ของสาย
@@ -126,11 +130,13 @@ export const BUILDINGS = {
   kiln:        { id: 'kiln',        name: 'เตาเผาดินเผา',                stage: 1, cost: { clay: 4, wood: 2 },                  workTime: 6, biomes: ['riverbank', 'plain'],                   role: 'potter', slots: 1, inputs: { clay: 1, wood: 1 }, outputs: { pottery: 1 }, cycleMin: 204, keep: { pottery: 16 } },
   storehouse:  { id: 'storehouse',  name: 'คลังกลาง',                    stage: 1, cost: { wood: 5, clay: 2 },                  workTime: 7, biomes: ['plain', 'riverbank', 'cliff_cave'],     role: 'hauler', slots: 1, storageCap: 80, relayNode: true },
   watchtower:  { id: 'watchtower',  name: 'ป้อมยาม',                     stage: 1, cost: { wood: 4, stone: 2 },                 workTime: 7, biomes: ['plain', 'riverbank', 'cliff_cave'],     role: 'warrior', slots: 2, guardRadius: 3, visionRadius: 2 },
-  farm:        { id: 'farm',        name: 'แปลงเพาะปลูก',                stage: 2, cost: { wood: 3 },                           workTime: 6, biomes: ['plain', 'riverbank'],                   role: 'farmer', slots: 1 },
+  farmstead:   { id: 'farmstead',   name: 'บ้านเพาะปลูก',                stage: 2, cost: { wood: 6, clay: 2 },                  workTime: 7, biomes: ['plain', 'riverbank'],                   workRadius: 2, fields: { max: 4, start: 4 } },
+  farm:        { id: 'farm',        name: 'นา',                          stage: 2, cost: {},                                    workTime: 3, biomes: ['plain', 'riverbank'],                   role: 'farmer', slots: 1, auto: true },
   pen:         { id: 'pen',         name: 'คอกสัตว์รั้วไม้',               stage: 2, cost: { wood: 5 },                           workTime: 6, biomes: ['plain'],                                role: 'herder', slots: 1, unlocksPackAnimal: true },
   quarry:      { id: 'quarry',      name: 'ลานหิน',                      stage: 2, cost: { wood: 4 },                           workTime: 6, biomes: ['plain', 'foothill', 'forest', 'riverbank', 'cliff_cave'], faces: { types: ['cave', 'peak'] },                           role: 'digger', slots: 2, inputs: {}, outputs: { stone: 1 }, cycleMin: 150, outputCap: 10, gathers: true },
   tannery:     { id: 'tannery',     name: 'ลานฟอกหนัง',                  stage: 2, cost: { wood: 4, clay: 2 },                  workTime: 6, biomes: ['riverbank', 'plain'],                   role: 'tanner', slots: 1, inputs: { hide: 2, wood: 1 }, outputs: { leather: 1 }, cycleMin: 180, outputCap: 10, keep: { leather: 10 } },
-  smokehouse:  { id: 'smokehouse',  name: 'โรงรมควัน',                   stage: 2, cost: { wood: 5, clay: 3 },                  workTime: 7, biomes: ['plain', 'riverbank'],                   role: 'smoker', slots: 1, inputs: { food: 4, wood: 1 }, outputs: { food: 5 }, cycleMin: 240, outputCap: 15 },
+  smokehouse:  { id: 'smokehouse',  name: 'โรงรมควัน',                   stage: 2, cost: { wood: 5, clay: 3 },                  workTime: 7, biomes: ['plain', 'riverbank'],                   role: 'smoker', slots: 1, inputs: { food: 4, wood: 1 }, outputs: { food: 5 }, boost: { inputs: { salt: 1 }, outputs: { food: 2 } }, cycleMin: 240, outputCap: 15 },
+  salt_works:  { id: 'salt_works',  name: 'บ่อต้มเกลือ',                  stage: 2, cost: { wood: 4, clay: 3 },                  workTime: 6, biomes: ['salt_flat'],                            role: 'salter', slots: 2, inputs: { wood: 1 }, outputs: { salt: 2 }, cycleMin: 180, outputCap: 12, keep: { salt: 12 } },
   charcoal_kiln: { id: 'charcoal_kiln', name: 'เตาเผาถ่าน',                stage: 3, cost: { wood: 4, clay: 3 },                  workTime: 6, biomes: ['plain', 'forest'],                      role: 'charburner', slots: 1, inputs: { wood: 4 }, outputs: { charcoal: 2 }, cycleMin: 240, outputCap: 12, keep: { charcoal: 12 } },
   mine:        { id: 'mine',        name: 'เหมืองแร่',                    stage: 3, cost: { wood: 6, stone: 2 },                  workTime: 8, biomes: ['plain', 'foothill', 'forest', 'riverbank', 'cliff_cave'], faces: { types: ['cave'], needsVein: true, shaft: true },
                                 role: 'miner', slots: 2, inputs: {}, outputs: { copper_ore: 0, tin_ore: 0 }, cycleMin: MINE.hoursPerUnit * 60, outputCap: 10, gathers: true, mines: true },
@@ -148,7 +154,7 @@ export const BUILDINGS = {
 
 /** ชื่อ biome ในตาราง BUILDINGS → ชนิดช่อง (tile.type) ที่วางได้ */
 export const BIOME_TILES = {
-  plain: ['plain'], foothill: ['upland', 'marsh', 'salt_flat'], riverbank: ['lowland'], cliff_cave: ['cave'], forest: ['forest'], river: ['stream'],
+  plain: ['plain'], foothill: ['upland', 'marsh', 'salt_flat'], riverbank: ['lowland'], cliff_cave: ['cave'], forest: ['forest'], river: ['stream'], salt_flat: ['salt_flat'],
 };
 
 export const SEASONS = [
@@ -167,12 +173,12 @@ export const POLICIES = {
 };
 /** อาชีพ → กลุ่มน้ำหนักของนโยบาย (อาชีพที่ไม่อยู่ในตาราง = ไม่ถูกนโยบายถ่วง) */
 export const ROLE_GROUP = {
-  builder: 'build', forager: 'food', farmer: 'food', herder: 'food', potter: 'craft', smith: 'craft', charburner: 'craft', tanner: 'craft', prospector: 'craft', miner: 'craft', warrior: 'defense', scout: 'defense',
+  builder: 'build', forager: 'food', farmer: 'food', herder: 'food', potter: 'craft', smith: 'craft', charburner: 'craft', salter: 'craft', tanner: 'craft', prospector: 'craft', miner: 'craft', warrior: 'defense', scout: 'defense',
 };
 
 export const STAGES = [
-  { id: 1, name: 'กรอบที่ 1: เอาชนะสิ่งแวดล้อม', goals: { minYear: 2, buildings: { campfire: 1, tent: 1, woodcutter: 1, hunter: 1, clay_pit: 1, kiln: 1, gable_house: 1 } }, unlocks: ['farm', 'pen', 'quarry', 'smokehouse', 'tannery'] },
-  { id: 2, name: 'กรอบที่ 2: สร้างอาณานิคม',    goals: { minPop: 15, buildings: { farm: 1, pen: 1, storehouse: 1, quarry: 1, smokehouse: 1 }, minRes: { pottery: 6 } }, unlocks: ['outpost', 'bridge', 'smelter', 'forge', 'stone_wall', 'townhall', 'charcoal_kiln', 'prospector', 'mine', 'salt_lick'] },
+  { id: 1, name: 'กรอบที่ 1: เอาชนะสิ่งแวดล้อม', goals: { minYear: 2, buildings: { campfire: 1, tent: 1, woodcutter: 1, hunter: 1, clay_pit: 1, kiln: 1, gable_house: 1 } }, unlocks: ['farmstead', 'pen', 'quarry', 'smokehouse', 'tannery', 'salt_works'] },
+  { id: 2, name: 'กรอบที่ 2: สร้างอาณานิคม',    goals: { minPop: 15, buildings: { farmstead: 1, pen: 1, storehouse: 1, quarry: 1, smokehouse: 1 }, minRes: { pottery: 6 } }, unlocks: ['outpost', 'bridge', 'smelter', 'forge', 'stone_wall', 'townhall', 'charcoal_kiln', 'prospector', 'mine', 'salt_lick'] },
   { id: 3, name: 'กรอบที่ 3: ขยายอาณาจักร',     goals: { minRevealedRatio: 0.65, hasCrossing: true, buildings: { smelter: 1, outpost: 1, townhall: 1 }, minPop: 25 }, unlocks: ['monument'] },
   { id: 4, name: 'กรอบที่ 4: เล่นไม่รู้จักจบ (Endless Sandbox)', endless: true, scaling: { raidStrengthPerYear: 0.15, hazardIntensityPerYear: 0.08 } },
 ];
@@ -260,6 +266,7 @@ export const FORESTRY = {
 };
 /** เขตทำงานที่ผู้เล่นเลือกเองได้ (คำสั่ง work_zone · หน้าจอแก้เขตเดียวกันทุกอาคาร) : เขตว่าง = ทำงานทั่วรัศมีงานเหมือนเดิม · มีเขต = ทำเฉพาะในเขต
  *  radius = รัศมีที่เลือกได้ (ไม่ระบุ = workRadius ของอาคาร) · tiles = ชนิดช่องที่รับ · walk = ช่องต้องเดินได้และไม่มีอาคาร
+ *  fields = เขตนา : ทุกช่องในเขตกลายเป็นนา (farm · auto) ของบ้านนั้น ช่องที่เป็นนาของบ้านเองยังเลือกได้ · เขตว่าง = ไม่มีนา · จำนวนช่องไม่เกิน BUILDINGS.farmstead.fields.max
  *  ผลต่องาน : เรือนเพาะกล้าปลูก · คนตัดไม้ล้มต้น · นายพรานตามฝูงที่มีตัวอยู่ในเขต · คนตกปลาตกจุดปลาในเขต · นักหาแร่เคาะและส่องจากตีนผาที่ติดเขต */
 export const WORK_ZONE = {
   nursery:    { radius: FORESTRY.zoneRadius, tiles: FORESTRY.zoneTiles, walk: true },
@@ -267,6 +274,7 @@ export const WORK_ZONE = {
   hunter:     { tiles: ['plain', 'forest', 'lowland', 'upland', 'marsh', 'salt_flat'], walk: true },
   fisher:     { tiles: ['stream'], walk: false },
   prospector: { tiles: ['cave'], walk: true },
+  farmstead:  { tiles: ['plain', 'lowland'], walk: true, fields: true },
 };
 /** ป่าดึกดำบรรพ์ : ช่องป่าลึกเริ่มด้วยต้นใหญ่ · ตัวคูณตามชั้น 0..3 (ชั้น = min(3, ลึก − 1) · ต้นที่ปลูกทีหลังเป็นชั้น 0) · wood คูณ NATURE.woodPerTree (ปัดเลข) · hours คูณทุกขั้นของ FORESTRY.fell */
 export const OLD_GROWTH = { wood: [1, 1.5, 2, 3], hours: [1, 1.6, 2.2, 3] };
@@ -295,6 +303,18 @@ export const FIRE = { capacity: 8, burnPerDay: { spring: 2, summer: 1, rain: 2, 
 /** แปลงปลูก : โตวันละ farmMult ของฤดู (ไม่มีคนดูแล = ครึ่งเดียว) สุกเมื่อสะสมถึง growDays */
 export const FARM = { growDays: 4, sowHours: 8, tendHoursPerDay: 2, harvestHours: 10, yield: 36 };
 /** นาข้าวแบบหว่าน (H7) : จุดต้นข้าวต่อแปลง · รัศมีกระจาย (หน่วย = ระยะกึ่งกลางช่องถึงช่องข้าง ๆ = 1) · ขอบผันผวน (เศษของรัศมี) · ขนาดต้น [ต่ำสุด, สูงสุด] · ความหนาแน่นกระจุกที่กลางแปลง (ยกกำลังของรัศมีสุ่ม 1 = เรียบ) */
+/** แบบของนาตามชนิดช่อง (ภาพ) : ริมน้ำเป็นนาดำ (paddy) · ที่อื่นเป็นนาข้าวสาลี (wheat) */
+export const FIELD_OF_TILE = Object.freeze({ lowland: 'paddy' });
+export const FIELD_DEFAULT = 'wheat';
+/** นาดำ (paddy) : แทนการหว่าน (FARM.sowHours) ด้วยสี่ขั้นที่ชาวไร่ลงมือตามลำดับ steps แล้วดูแล โต เกี่ยว ได้ผลเท่านาทั่วไป (FARM.growDays · FARM.harvestHours · FARM.yield)
+ *  hours = ชั่วโมงแรงงานของแต่ละขั้น : seedbed ตกกล้าในแปลงกล้ามุมนา · puddle ไขน้ำทำเทือก · pull ถอนกล้า · plant ปักดำทีละกอไล่แถว (รวม 10 ชม. · ลงแรงทั้งรอบมากกว่านาหว่านราว 7%)
+ *  seedlingHours = กล้าในแปลงกล้าโตกี่ชั่วโมงเกมหลังตกกล้าเสร็จจึงถอนได้ (เวลาเดินเองระหว่างที่ชาวไร่ทำเทือก)
+ *  ตอนเกี่ยว ข้าวเข้า stock ของนาทีละส่วนตามแถวที่เกี่ยว · sheafFood = อาหารต่อฟ่อน (ภาพฟ่อนบนคันนา = อาหารที่ยังอยู่ในนา ก่อนคนขนไป) */
+export const PADDY = Object.freeze({
+  steps: Object.freeze(['seedbed', 'puddle', 'pull', 'plant']),
+  hours: Object.freeze({ seedbed: 1.5, puddle: 3, pull: 1.5, plant: 4 }),
+  seedlingHours: 4, sheafFood: 3,
+});
 export const FARM_SOW = { spots: 28, radius: 0.46, edgeWobble: 0.3, size: [0.75, 1.25], centerBias: 0.7 };
 export const PEN = { startHerd: 2, maxHerd: 6, breedPerSeason: 1, foodPerAnimalDay: 0.5, tendHoursPerDay: 3, slaughter: { food: 6, hide: 1 } };
 
@@ -310,10 +330,21 @@ export const NEEDS = {
   healHpPerDay: 2, herbHealHp: 8, thirstHpPerDay: 2,
 };
 
-/** ชีวิต : 1 ปี = seasonsPerYear × daysPerSeason วัน · โอกาสคิดต่อฤดู */
+/** ชีวิต : 1 ปีเกม = seasonsPerYear × daysPerSeason วัน · โอกาสคิดต่อฤดู
+ *  birthChance 0.12 (เดิม 0.18) : เด็กโตเป็นผู้ใหญ่ใน 3 ปีเกมแทน 14 ปี ผู้ใหญ่กินเต็มมื้อและมีลูกต่อได้เร็ว · ลดลงให้ประชากรปลายเกมใกล้เดิม
+ *  migration.max 0.45 : เพดานความน่าอยู่ (สูงกว่านี้คนย้ายเข้าเร็วกว่าอาหารโตทัน)
+ *  growth : เด็กโตปีเกมละ perYear ขวบจนถึง untilAge แล้วจากนั้นแก่ปีเกมละ 1 ปี (เกิดใหม่ถึง 15 ขวบใน 3 ปีเกม)
+ *  homes : ครอบครัวย้ายเข้าบ้านที่มีเตียงว่างพอทั้งครอบครัวเองเมื่อระยะเดินจริงเฉลี่ยจากบ้านถึงที่ทำงานของสมาชิก (ไม่มีที่ทำงาน = จุดรวม) สั้นลงอย่างน้อย moveCloser ก้าว และอยู่บ้านเดิมมาแล้ว stayDays วัน
+ *  migration : โอกาสคนย้ายเข้าต่อฤดู = chance + ความน่าอยู่ (appeal) ไม่เกิน max · ต้องมีเตียงว่างพอกลุ่มเล็กสุดและอาหารพอ minFoodDays วัน
+ *    appeal : foodPerDay ต่อวันอาหารที่เกิน minFoodDays (สูงสุด foodCap) · perOpenJob ต่อที่ว่างคนประจำอาคารที่ยังขาดคน (สูงสุด jobsCap) · friendlyTribe เมื่อคนป่าเป็นมิตร · townhall เมื่อมีทาวน์ฮอลล์ · perStage ต่อด่านที่ผ่านแล้ว */
 export const LIFE = {
-  birthChance: 0.18, childDeathChance: 0.01, elderDeathBase: 0.03, elderDeathPerYear: 0.006,
-  migration: { chance: 0.5, group: [2, 4], minFoodDays: 4, needFreeBeds: true },
+  birthChance: 0.12, childDeathChance: 0.01, elderDeathBase: 0.03, elderDeathPerYear: 0.006,
+  growth: { perYear: 5, untilAge: 15 },
+  homes: { moveCloser: 4, stayDays: 6 },
+  migration: {
+    chance: 0.25, max: 0.45, group: [2, 4], minFoodDays: 4, needFreeBeds: true,
+    appeal: { foodPerDay: 0.03, foodCap: 0.3, perOpenJob: 0.05, jobsCap: 0.25, friendlyTribe: 0.15, townhall: 0.15, perStage: 0.05 },
+  },
   skill: { start: 0.2, taught: 0.4, gainPerWorkDay: 0.02, speedAtFull: 1.5 },
 };
 

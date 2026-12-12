@@ -206,15 +206,22 @@ function materialRows(card) {
   return out;
 }
 
-/** รายการของในอาคารที่เสร็จแล้ว : ผลผลิตค้าง (outputs) · วัตถุดิบ (inputs หรือฟืนกองไฟ) · ของในคลัง (อาคารที่มี storageCap) */
+/** รายการของในอาคารที่เสร็จแล้ว : ผลผลิตค้าง (outputs) · วัตถุดิบ (inputs ของเสริม boost หรือฟืนกองไฟ) · ของในคลัง (อาคารที่มี storageCap) */
 function stockRows(card) {
   const def = BUILDINGS[card.type], out = [], keys = Object.keys(card.stock).filter((r) => card.stock[r] > 0);
   const pick = (label, test) => { const ks = keys.filter(test); if (ks.length) out.push(kv(label, ks.map((r) => resText(r, card.stock[r])).join(' · '))); };
-  const outs = Object.keys(def.outputs || {}), ins = Object.keys(def.inputs || {});
+  const outs = Object.keys(def.outputs || {}), ins = [...Object.keys(def.inputs || {}), ...Object.keys(def.boost ? def.boost.inputs : {})];
   if (outs.length) pick(SITE_UI.outputs, (r) => outs.includes(r));
   if (def.storageCap) pick(SITE_UI.stored, () => true);
   else pick(SITE_UI.inputs, (r) => ins.includes(r) || card.type === 'campfire');
   return out;
+}
+
+/** ระยะพืชของนา : นาดำที่ยังไม่ปักดำบอกขั้น (ถอนกล้าที่ยังไม่เริ่มและกล้ายังไม่โต = รอกล้าโต) · อื่น ๆ ตาม crop */
+function cropText(card) {
+  const p = card.paddy;
+  if (!p || !p.step) return SITE_UI.crops[card.crop || 0];
+  return p.step === 'pull' && !p.done && p.seedling < 1 ? SITE_UI.paddyWait : SITE_UI.paddySteps[p.step];
 }
 
 /** แถวเฉพาะอาคารผลิตที่เสร็จแล้ว : คนประจำ · รอบผลิต · ระยะพืช · สัตว์ · ไฟ */
@@ -222,7 +229,8 @@ function productionRows(card) {
   const def = BUILDINGS[card.type], rows = [];
   if (def.slots) rows.push(kv(SITE_UI.crew, SITE_UI.crewN(card.workers, def.slots)));
   if (def.cycleMin || card.type === 'farm') rows.push(kv(SITE_UI.cycle, `${Math.round(card.cycle * PCT)}%`));
-  if (card.type === 'farm') rows.push(kv(SITE_UI.crop, SITE_UI.crops[card.crop || 0]));
+  if (card.type === 'farm') rows.push(kv(SITE_UI.crop, cropText(card)));
+  if (card.paddy && card.paddy.sheaves) rows.push(kv(SITE_UI.sheaves, SITE_UI.sheavesN(card.paddy.sheaves)));
   if (card.type === 'pen') rows.push(kv(SITE_UI.herd, SITE_UI.herdN(card.herd)));
   if (card.type === 'campfire') rows.push(kv(SITE_UI.fire, card.lit ? SITE_UI.fireLit : SITE_UI.fireOut));
   return [...rows, ...stockRows(card)];
@@ -247,9 +255,10 @@ function sitePaint(card, hide, cancel, editZone) {
   body.append(head, stageBar(card), kv(SITE_UI.stage, SITE_UI.stages[card.stage]));
   if (!card.done) body.append(kv(SITE_UI.progress, `${Math.round(card.progress * PCT)}%`), ...materialRows(card), kv(SITE_UI.workers, SITE_UI.workersN(card.workers)));
   else body.append(...productionRows(card));
-  if (WORK_ZONE[card.type] && card.done) body.append(kv(zoneLabel(card.type), SITE_UI.zoneN(card.zone.length)), zoneButton(card, editZone));
-  const note = card.blocked ? SITE_UI.blocked[card.blocked] : !card.done && !card.workers ? SITE_UI.noWorker : '';
+  if (WORK_ZONE[card.type] && card.done) body.append(kv(zoneLabel(card.type), !card.zone.length && WORK_ZONE[card.type].fields ? SITE_UI.zoneNone : SITE_UI.zoneN(card.zone.length)), zoneButton(card, editZone));
+  const note = card.noHands ? SITE_UI.noHands : card.tapped ? SITE_UI.tapped : card.blocked ? SITE_UI.blocked[card.blocked] : !card.done && !card.workers ? SITE_UI.noWorker : '';
   if (note) body.append(el('div', 'note', note));
+  for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(RESOURCES[x.res].name, x.n, x.why, x.building && BUILDINGS[x.building].name)));
   if (!card.done && !card.cancelled) {
     const b = el('button', 'btn danger', SITE_UI.cancel);
     b.type = 'button';

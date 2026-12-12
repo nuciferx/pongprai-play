@@ -1,0 +1,14 @@
+newmtl woodDark
+Kd 0.3686 0.2314 0.1176
+
+newmtl wood
+Kd 0.5020 0.3216 0.1647
+
+newmtl bind
+Kd 0.7216 0.6039 0.3686
+
+newmtl iron
+Kd 0.6392 0.6706 0.7020
+
+newmtl ironDark
+Kd 0.4314 0.4588 0.4863
