@@ -98,23 +98,31 @@ const bareSoil = () => [cyl(0.8, 0.04, COLOR.soil, [0, 0, 0], 6), ...stakes().sl
 // ====================== โมเดลของเจ้าของเกม ======================
 const mixHex = (c, hex, t) => { const k = new Color(hex); c.r += (k.r - c.r) * t; c.g += (k.g - c.g) * t; c.b += (k.b - c.b) * t; };
 
-/** โมเดล → geometry : yScale ยืดความสูง (ระหว่างก่อสร้าง) · timber = ผสมสีไม้ดิบ · damaged = หม่น */
-function modelGeometry(model, { yScale, timber, damaged, skip }) {
+/** โมเดล → geometry : yScale ยืดความสูง (ระหว่างก่อสร้าง) · timber = ผสมสีไม้ดิบ · damaged = หม่น
+ *  place(name) = รายการตัวแปลงจุด (x, y, z หน่วยโลกหลังย่อ) → [x, y, z] ของชิ้นนั้น : แต่ละตัว = หนึ่งสำเนา · [] = ไม่วาด · ไม่ส่ง place = วางตามโมเดล */
+export function modelGeometry(model, { yScale = 1, timber, damaged, skip, place }) {
   const pos = [], col = [], c = new Color();
   for (const [name, part] of Object.entries(model.parts)) {
     if (skip && skip.test(name)) continue;
-    for (let i = 0; i < part.pos.length; i += 3) pos.push(part.pos[i] * MODEL_SCALE, part.pos[i + 1] * MODEL_SCALE * yScale, part.pos[i + 2] * MODEL_SCALE);
-    for (let i = 0; i < part.col.length; i += 3) {
-      c.setRGB(part.col[i], part.col[i + 1], part.col[i + 2]);
-      if (timber) mixHex(c, BUILD_LOOK.timber, BUILD_LOOK.timberMix);
-      col.push(c.r, c.g, c.b);
-    }
+    for (const fit of place ? place(name) : [null]) addPart(part, fit, yScale, timber, pos, col, c);
   }
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
   return damaged ? dull(g) : g;
+}
+
+function addPart(part, fit, yScale, timber, pos, col, c) {
+  for (let i = 0; i < part.pos.length; i += 3) {
+    const x = part.pos[i] * MODEL_SCALE, y = part.pos[i + 1] * MODEL_SCALE * yScale, z = part.pos[i + 2] * MODEL_SCALE;
+    if (fit) pos.push(...fit(x, y, z)); else pos.push(x, y, z);
+  }
+  for (let i = 0; i < part.col.length; i += 3) {
+    c.setRGB(part.col[i], part.col[i + 1], part.col[i + 2]);
+    if (timber) mixHex(c, BUILD_LOOK.timber, BUILD_LOOK.timberMix);
+    col.push(c.r, c.g, c.b);
+  }
 }
 
 /** สีหม่น (อาคารเสียหาย) : ลดความสว่างและเทาลง */

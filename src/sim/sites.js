@@ -18,7 +18,7 @@ const PATH_CANDIDATES = 3;
 
 // ====================== เหตุผลที่ปฏิเสธ ======================
 export const PLACE_REASON = Object.freeze({
-  unknownBuilding: 'unknown_building', outOfMap: 'out_of_map', locked: 'locked', fog: 'fog', occupied: 'occupied', wrongTerrain: 'wrong_terrain', shelterFirst: 'shelter_first', noCliff: 'no_cliff', autoOnly: 'auto_only', tooCloseVillage: 'too_close_village', onSlope: 'on_slope', noRise: 'no_rise', noVein: 'no_vein',
+  unknownBuilding: 'unknown_building', outOfMap: 'out_of_map', locked: 'locked', fog: 'fog', occupied: 'occupied', wrongTerrain: 'wrong_terrain', shelterFirst: 'shelter_first', noCliff: 'no_cliff', autoOnly: 'auto_only', tooCloseVillage: 'too_close_village', onSlope: 'on_slope', noRise: 'no_rise', noVein: 'no_vein', unreachable: 'unreachable',
 });
 export const CANCEL_REASON = Object.freeze({ noSite: 'no_site', alreadyDone: 'already_done' });
 
@@ -60,7 +60,7 @@ export function noteShelter(w) {
   w.history.push({ tick: w.tick, type: 'shelter', building: bed ? bed.type : OPENING.alwaysOpen[1], unlocks });
 }
 
-/** วางได้ไหม : { ok, reason? } · ลำดับตรวจ : ชนิดอาคาร → ในแผนที่ → ปลดล็อก (ด่าน) → หมอก → ช่องมี site → ที่พักก่อน (shelter_first) → ชนิดช่อง
+/** วางได้ไหม : { ok, reason? } · ลำดับตรวจ : ชนิดอาคาร → ในแผนที่ → ปลดล็อก (ด่าน) → หมอก → ช่องมี site → ที่พักก่อน (shelter_first) → ชนิดช่อง → เดินถึงจากค่าย
  *  occ (ไม่บังคับ) = ผลของ occupiedTiles(w) ใช้ตอนตรวจทั้งแผนที่ซ้ำ ๆ */
 export function canPlace(w, building, tile, occ = occupiedTiles(w), auto = false) {
   const def = Object.hasOwn(BUILDINGS, building) ? BUILDINGS[building] : null;
@@ -73,6 +73,7 @@ export function canPlace(w, building, tile, occ = occupiedTiles(w), auto = false
   if (siteSpan(w.map, { type: building, tile }).some((i) => occ.has(i))) return { ok: false, reason: PLACE_REASON.occupied };
   if (lockedByShelter(w, building)) return { ok: false, reason: PLACE_REASON.shelterFirst };
   if (!def.biomes.some((b) => (BIOME_TILES[b] || []).includes(t.type))) return { ok: false, reason: PLACE_REASON.wrongTerrain };
+  if (!def.enablesCrossing && !reachFromStart(w)[tile]) return { ok: false, reason: PLACE_REASON.unreachable };   // อีกฝั่งแม่น้ำ/บนผา : ช่างเดินไปไม่ถึง สร้างไม่ได้ (สะพานวางบนน้ำ = ยกเว้น)
   if (def.faces) {   // หันหน้าเข้าผนังต่างระดับ (ลานหิน เหมือง)
     const f = isWalkable(w, t) ? faceFor(w, def, t) : { reason: PLACE_REASON.noRise };
     if (f.reason) return { ok: false, reason: f.reason };

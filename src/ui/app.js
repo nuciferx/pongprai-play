@@ -1,6 +1,6 @@
 // app.js — เชื่อม sim + render + ui : fixed timestep ตาม GAME_META · ปุ่มความเร็ว · หยุดเมื่อแท็บถูกซ่อน
 // state ของแอปอยู่ใน S ก้อนเดียว · UI อ่านโลกผ่าน buildRenderSnapshot เท่านั้น และเปลี่ยนโลกผ่าน stepTick / command (I5)
-import { DAILY_PHASES, GAME_META } from '../sim/gameDb.js';
+import { BUILD, DAILY_PHASES, GAME_META } from '../sim/gameDb.js';
 import { createWorld, deserialize, serialize } from '../sim/state.js';
 import { command, stepTick } from '../sim/step.js';
 import { buildRenderSnapshot, buildWorldSummary } from '../sim/summary.js';
@@ -16,6 +16,7 @@ const MOUNT = { map: 'map', hud: 'hud-top-left', hudRight: 'hud-top-right', poli
 const BUTTON_PRIMARY = 0;
 /** ?view=3d = วาดด้วยมุมมอง 3D (ค่าเริ่มต้น 2D) */
 const VIEW_PARAM = { key: 'view', threeD: '3d' };
+const PREVIEW_DONE = 'done';   // ?done=1 : ที่วางจาก ?place เสร็จทันที (หน้าตรวจภาพ)
 const SEED_MAX = 1e6, SEED_LIMIT = 0xFFFFFFFF;
 /** คีย์เซฟใน localStorage (ที่เดียว) · ตัวเซฟคือ serialize(w) ทั้งก้อน มี version ของเกมอยู่ในตัว */
 const SAVE_KEY = 'pongprai.save';
@@ -241,7 +242,7 @@ function previewFromUrl() {
   S.menu.preview(id, pick);
 }
 
-/** ของหน้าตรวจภาพเท่านั้น : ?stage=N (ตั้งด่านก่อนวาง) · ?shelterdone=1 (ข้ามด่านที่พักก่อน) · ?placetick=N · ?place=ชนิด@x,y;... · ?tick=N (เดินถึง tick นั้น) */
+/** ของหน้าตรวจภาพเท่านั้น : ?stage=N (ตั้งด่านก่อนวาง) · ?shelterdone=1 (ข้ามด่านที่พักก่อน) · ?placetick=N · ?place=ชนิด@x,y;... · ?done=1 (ที่วางจาก ?place เสร็จทันที) · ?tick=N (เดินถึง tick นั้น) */
 function previewWorld() {
   if (params.has('stage')) S.w.stage = Number(params.get('stage'));
   if (params.has('shelterdone')) S.w.shelterDone = true;
@@ -251,6 +252,7 @@ function previewWorld() {
     const [building, xy] = part.split('@'), [x, y] = xy.split(',').map(Number);
     const r = command(S.w, { type: 'place', building, tile: y * S.w.map.w + x });
     if (!r.ok) console.warn('place', part, r.reason);
+    else if (params.has(PREVIEW_DONE)) Object.assign(S.w.sites.find((site) => site.id === r.siteId), { stage: BUILD.stages[BUILD.stages.length - 1], progress: 1 });
   }
   advanceTo(Number(params.get('tick')) || 0);
 }

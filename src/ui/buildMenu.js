@@ -2,11 +2,11 @@
 // อ่านโลกผ่าน buildWorldSummary / placementMask · เปลี่ยนโลกผ่าน deps.run(command) เท่านั้น · ไฮไลต์ช่อง วงรัศมี และเงาอาคารวาดโดย render ผ่าน deps.setOverlay (2D หรือ 3D)
 // เลือกช่อง : แตะช่องเขียวครั้งแรก = เลือก (ทอง + วงรัศมี) · แตะช่องเดิมซ้ำ = วาง · Esc หรือคลิกขวา = ยกเลิก
 import { BUILDINGS, RESOURCES, START, WORK_ZONE } from '../sim/gameDb.js';
-import { buildWorldSummary, placementMask, siteCard, zoneMask } from '../sim/summary.js';
+import { buildWorldSummary, placementBlock, placementMask, siteCard, zoneMask } from '../sim/summary.js';
 import { neighbor } from '../sim/map.js';
 import { buildingIconUrl, icon } from '../../assets/icons/icons.js';
 import { el, zoneLabel } from './modal.js';
-import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, REASON_TEXT, REASON_UNKNOWN } from './strings.js';
+import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, PLACE_BLOCK, REASON_TEXT, REASON_UNKNOWN } from './strings.js';
 
 /** หมวดของอาคารแต่ละชนิดในลิ้นชัก (คัมภีร์หัวข้อ 13 รอบ 3) · ที่เดียวของโปรเจกต์ · ไม่อยู่ในตาราง = หมวดส่วนกลาง
  *  รายการการ์ดอ่านจาก BUILDINGS ของ sim : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
@@ -44,7 +44,7 @@ function costRow(cost) {
 
 /** createBuildMenu(root, { getWorld(), run(cmd) → result, setOverlay(o), onZoneDone(siteId) }) → { tick(w), handleTile(tile), cancelPlacing(), toggle(), escape() → bool, isPlacing(), preview(id, tileIdx), focus(id), editZone(siteId) } */
 export function createBuildMenu(root, deps) {
-  const S = { open: false, edit: null, tab: TAB_START, sel: null, tile: -1, mask: null, msg: '', stage: -1, shelterFirst: null };
+  const S = { open: false, edit: null, tab: TAB_START, sel: null, tile: -1, mask: null, block: '', msg: '', stage: -1, shelterFirst: null };
   const launcher = el('button', 'build-open panel', BUILD_UI.openKey), drawer = el('div', 'drawer panel'), hint = el('div', 'place-hint panel');
   const zoneOk = el('button', 'btn', BUILD_UI.zoneOk), zoneCancel = el('button', 'btn', BUILD_UI.zoneCancel);
   launcher.type = zoneOk.type = zoneCancel.type = 'button';
@@ -53,7 +53,7 @@ export function createBuildMenu(root, deps) {
   const nameOf = () => BUILDINGS[S.sel].name;
 
   function showHint() {
-    const text = S.msg || (S.sel ? BUILD_UI.pickTile(nameOf()) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
+    const text = S.msg || (S.sel ? S.block || BUILD_UI.pickTile(nameOf()) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
     hint.textContent = text;
     if (S.edit) hint.append(zoneOk, zoneCancel);
     hint.hidden = !text;
@@ -63,8 +63,17 @@ export function createBuildMenu(root, deps) {
     if (S.edit) return zoneOverlay();
     if (!S.sel) return deps.setOverlay();
     S.mask = placementMask(deps.getWorld(), S.sel);
+    S.block = S.mask.some(Boolean) ? '' : blockText(deps.getWorld(), S.sel);
     if (S.tile >= 0 && !S.mask[S.tile]) S.tile = -1;
     deps.setOverlay({ building: S.sel, mask: S.mask, sel: S.tile, radii: radiiOf(S.sel) });
+  }
+
+  /** ไม่มีช่องไหนวางได้เลย : ข้อความบอกเหตุและทางแก้ (ว่าง = ไม่รู้เหตุ ใช้คำแนะนำปกติ) */
+  function blockText(w, id) {
+    const key = placementBlock(w, id), f = key && PLACE_BLOCK[key];
+    if (!f) return '';
+    const unlocked = buildWorldSummary(w).unlocked;
+    return f(BUILDINGS[id].name, { stage: w.stage, bridgeStage: BUILDINGS.bridge.stage, prospector: unlocked.includes('prospector') });
   }
 
   function card(b, unlocked, shelterFirst) {

@@ -5,13 +5,13 @@ import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMat
 import { GAME_META, WEAR } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, edgeIndex, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
-import { MODELS_URL, PROPS_URL, RES_URL, campGeometry, createCampfire, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey, tickFields } from './buildings3d.js';
-import { createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
+import { MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createCampfire, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey, tickFields } from './buildings3d.js';
+import { MODEL_SCALE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
 import { createMist } from './textures3d.js';
 import { createWeather3d } from './weather3d.js';
 
-/** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น · bridgeSink = ยุบสะพานลงจากฝั่ง */
-const VIEW = Object.freeze({ dragPx: 5, tilt: 40, bridgeSink: 0.12, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
+/** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น */
+const VIEW = Object.freeze({ dragPx: 5, tilt: 40, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
 /** โหมดวางอาคาร (R3) : สีเส้นขอบช่อง ok = วางได้ · no = วางไม่ได้ (จาง) · cur = ช่องที่เลือกไว้ · เงาอาคาร ghostOk/ghostNo · inset lift = ย่อและยกเส้น */
 const PLACE = Object.freeze({ zone: '#6FE05A', zoneCan: '#56723F', zoneInset: 0.72, ok: '#B8F0A6', no: '#8A4A40', cur: '#F6D27A', ghostOk: '#A8FFA0', ghostNo: '#FF7A66', ghostOpacity: 0.6, inset: 0.9, lift: 0.07 });
 const DAY_MIN = 24 * 60;
@@ -28,13 +28,73 @@ const PRIMARY = 0;
 
 const tileCenter = (t) => [t.px * S3, t.py * S3];
 
-/** ลำธารที่วางสะพาน : หันแกน z ไปหาฝั่งแรกที่ติดกัน · y = พื้นฝั่งนั้นลดลงเล็กน้อย */
-function bridgePose(snap, tile) {
-  for (let e = 0; e < 6; e++) {
-    const n = neighbor(snap.map, tile, e);
-    if (!n || n.type === 'stream') continue;
-    const [cx, cz] = tileCenter(tile), [bx, bz] = tileCenter(n);
-    return { yaw: Math.atan2(bx - cx, bz - cz), y: groundAt(snap, bx, bz).y - VIEW.bridgeSink };
+/** สะพาน : ทอดจากตลิ่งถึงตลิ่งตามแถวของช่องน้ำ (siteSpan ของ sim = ช่องน้ำทั้งแถว) · ต่อชิ้นโมเดลของเจ้าของเกมซ้ำ (พื้นกลาง ตอม่อ ราว เสากลาง) ให้ยาวพอ
+ *  step = ระยะเดินหาตลิ่ง · land = ตลิ่งต้องสูงกว่าผิวน้ำเท่านี้ · reach = ระยะหาตลิ่งสูงสุดจากช่องน้ำริม · bite = พื้นสะพานยื่นเข้าตลิ่ง · lift = พื้นสูงกว่าตลิ่ง
+ *  bed = ตอม่อจมใต้ผิวน้ำ · inset = ราวและเสาปลายหดจากปลายพื้น · walk = ครึ่งกว้างที่คนเดินบนพื้นสะพาน · ชิ้นโมเดล : deck พื้น · pile ตอม่อ (ใช้คู่ฝั่ง −z เป็นแบบ) · rail ราว · post เสากลาง */
+const BRIDGE = Object.freeze({
+  step: 0.05, land: 0.3, reach: 3, bite: 0.28, lift: 0.03, bed: 0.4, inset: 0.06, walk: 0.34,
+  deck: 'deck_mid', pile: /^piling_.*_-/, pileSkip: /^piling_/, rail: /^rail_/, post: /^post_mid_/,
+});
+
+/** ปลายสะพานของแถว : เดินจากช่องน้ำริม x0 ไปทาง dir จนเจอตลิ่ง (ไม่ใช่ลำธาร และสูงกว่าผิวน้ำ land) แล้วยื่นเข้าไปอีก bite · ไม่เจอ = ปลาย reach */
+function bridgeEnd(snap, x0, z, dir, water) {
+  for (let d = 0; d <= BRIDGE.reach; d += BRIDGE.step) {
+    const g = groundAt(snap, x0 + dir * d, z);
+    if (g.tile.type === TILE_TYPE.stream || g.y < water + BRIDGE.land) continue;
+    const x = x0 + dir * (d + BRIDGE.bite);
+    return { x, y: Math.max(g.y, groundAt(snap, x, z).y) };
+  }
+  return { x: x0 + dir * BRIDGE.reach, y: water + BRIDGE.land };
+}
+
+/** ช่วงสะพาน (หน่วยโลก) : a = ปลายฝั่งบ้าน (x น้อย) · b = ปลายอีกฝั่ง · z = แนวแถว · water = ผิวน้ำ */
+function bridgeSpan(snap, tile) {
+  const row = snap.map.tiles.filter((u) => u.y === tile.y && u.type === TILE_TYPE.stream).map((u) => tileCenter(u)[0]);
+  const z = tileCenter(tile)[1], lo = Math.min(...row), hi = Math.max(...row), water = groundAt(snap, lo, z).y;
+  return { a: bridgeEnd(snap, lo, z, -1, water), b: bridgeEnd(snap, hi, z, 1, water), z, water };
+}
+
+/** กล่องของชิ้นโมเดล (หน่วยโลกหลังย่อ) */
+function partBox(part) {
+  const b = { lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity] };
+  for (let i = 0; i < part.pos.length; i++) { const k = i % 3, v = part.pos[i] * MODEL_SCALE; b.lo[k] = Math.min(b.lo[k], v); b.hi[k] = Math.max(b.hi[k], v); }
+  return b;
+}
+
+/** geometry สะพาน (พิกัดเทียบ pose : แกน z ตามแนวข้าม · y = 0 ที่ pose.y) : ขั้นโครง = ตอม่อ · ขั้นมุง = ตอม่อ + พื้นไล่จากฝั่งบ้านตาม progress · เสร็จ = ครบพร้อมราว */
+function bridgeGeometry(model, site, span, poseY) {
+  const P = model.parts, L = span.b.x - span.a.x, deck = partBox(P[BRIDGE.deck]), seg = deck.hi[2] - deck.lo[2];
+  const n = Math.max(1, Math.round(L / seg)), k = L / (n * seg), top = (z) => span.a.y + ((span.b.y - span.a.y) * (z + L / 2)) / L + BRIDGE.lift - poseY;
+  const onDeck = (zc, kz = 1) => (x, y, z) => [x, y - deck.hi[1] + top(zc + z * kz), zc + z * kz];
+  const mid = (i) => -L / 2 + ((i + 0.5) * L) / n, shown = site.stage === 'framing' ? 0 : site.stage === 'finishing' ? Math.ceil(n * site.progress) : n;
+  const joints = (n > 1 ? Array.from({ length: n - 1 }, (_, j) => -L / 2 + ((j + 1) * L) / n) : [0]).filter((z) => span.water + BRIDGE.land > groundAt(span.snap, span.mx + z, span.z).y);
+  const pile = (name) => { const b = partBox(P[name]), cz = (b.lo[2] + b.hi[2]) / 2, bot = span.water - BRIDGE.bed - poseY;
+    return joints.map((zj) => (x, y, z) => [x, bot + ((y - b.lo[1]) / (b.hi[1] - b.lo[1])) * (top(zj) + b.hi[1] - deck.hi[1] - bot), zj + z - cz]); };
+  const done = site.stage === 'done', half = L / 2 - BRIDGE.inset;
+  const railFit = (name) => { const b = partBox(P[name]), r = half / b.hi[2]; return [(x, y, z) => [x, y - deck.hi[1] + top(z * r), z * r]]; };
+  const posts = [...Array.from({ length: n }, (_, i) => mid(i)), -half, half].map((zc) => onDeck(zc));
+  const place = (name) => {
+    if (name === BRIDGE.deck) return Array.from({ length: shown }, (_, i) => onDeck(mid(i), k));
+    if (BRIDGE.pile.test(name)) return pile(name);
+    if (BRIDGE.rail.test(name)) return done ? railFit(name) : [];
+    if (BRIDGE.post.test(name)) return done ? posts : [];
+    return [];
+  };
+  return modelGeometry(model, { timber: site.stage === 'framing', damaged: site.damaged, place });
+}
+
+/** ท่าวางสะพาน : กลางช่วงตลิ่งถึงตลิ่ง หันแกน z ไป +x · ยังไม่เริ่มโครง (ปักหมุด/ถาง) = ที่ปลายฝั่งบ้าน */
+function bridgePose(snap, tile, stage) {
+  const sp = bridgeSpan(snap, tile), early = stage === 'planned' || stage === 'clearing';
+  if (early) return { x: sp.a.x, z: sp.z, y: sp.a.y, yaw: Math.PI / 2, stretch: 1, span: null };
+  return { x: (sp.a.x + sp.b.x) / 2, z: sp.z, y: (sp.a.y + sp.b.y) / 2, yaw: Math.PI / 2, stretch: 1, span: { ...sp, snap, mx: (sp.a.x + sp.b.x) / 2 } };
+}
+
+/** ความสูงพื้นสะพานที่จุด (x, z) ถ้าอยู่บนพื้นสะพานที่เสร็จแล้ว (null = ไม่อยู่) · decks = รายการช่วงจาก bridgeSpan */
+function deckHeight(decks, x, z) {
+  for (const d of decks.values()) {
+    if (Math.abs(z - d.z) > BRIDGE.walk || x < d.a.x || x > d.b.x) continue;
+    return d.a.y + ((d.b.y - d.a.y) * (x - d.a.x)) / (d.b.x - d.a.x) + BRIDGE.lift;
   }
   return null;
 }
@@ -96,10 +156,11 @@ function signGeometry(resList) {
 }
 
 function sitePose(snap, site) {
-  const tile = snap.map.tiles[site.tile], [x, z] = tileCenter(tile), bridge = site.type === 'bridge' ? bridgePose(snap, tile) : null;
+  const tile = snap.map.tiles[site.tile], [x, z] = tileCenter(tile);
+  if (site.type === 'bridge') return bridgePose(snap, tile, site.stage);
   const fit = site.face != null && WALL_FIT[site.type], wall = fit ? wallPose(snap, tile, site.face, fit) : null;
   if (wall) return wall;
-  return { x, z, y: bridge ? bridge.y : groundAt(snap, x, z).y, yaw: bridge ? bridge.yaw : 0, stretch: 1 };
+  return { x, z, y: groundAt(snap, x, z).y, yaw: 0, stretch: 1 };
 }
 
 /** ความสูงพื้นเทียบจุดวางของ site (ให้ผืนโคลนและกอข้าวแนบพื้น) */
@@ -115,7 +176,7 @@ const slotProbe = (snap, p) => (dx, dz) => {
 export function createWorld3dView(canvas) {
   const q = new URLSearchParams(location.search), zoom = Number(q.get(VIEW.zoomParam)) || undefined;
   const view = createTerrain3d(canvas, { tilt: VIEW.tilt, zoom, crisp: q.get(VIEW.crispParam) === '1' });
-  const st = { snap: null, models: null, actors: null, meshes: new Map(), signs: new Map(), piles: new Map(), ores: new Map(), fires: new Map(), camps: new Map(), sows: new Map(), mist: null, mistVis: -1, look: null, clickCb: null, ready: false, last: 0, time: 0 };
+  const st = { snap: null, models: null, actors: null, meshes: new Map(), signs: new Map(), piles: new Map(), ores: new Map(), fires: new Map(), camps: new Map(), sows: new Map(), decks: new Map(), mist: null, mistVis: -1, look: null, clickCb: null, ready: false, last: 0, time: 0 };
   const raycaster = new Raycaster();
   const actorMat = view.propMat.clone();   // คน สัตว์ ของในมือ : วัสดุแยกจากอาคาร (สำเนาก่อนแปะ shader ฤดู · หิมะไม่เกาะตัวคน)
   const weather = createWeather3d(view, q);   // ฤดูและอากาศ (ฝน หิมะ แล้ง น้ำท่วม) · ?wx= ?wxday= บังคับภาพตอนถ่าย
@@ -123,7 +184,7 @@ export function createWorld3dView(canvas) {
   /** โมเดลอาคาร + กองของ + โมเดลกองทรัพยากร (คีย์ไม่ซ้ำกัน) รวมเป็นก้อนเดียว */
   Promise.all([MODELS_URL, PROPS_URL, RES_URL].map((u) => fetch(u).then((r) => r.json()))).then(([b, p, r]) => { st.models = { ...r, ...p, ...b }; }).catch((err) => console.warn('models', err));
   /** คนและสัตว์ : สร้างตัววาดเมื่อโหลดโมเดลเสร็จ (ก่อนนั้นยังไม่วาดคน) */
-  const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => groundAt(snap, x, z).y };
+  const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => deckHeight(st.decks, x, z) ?? groundAt(snap, x, z).y };
   loadActorModels().then((m) => {
     const gear = createWorkGear(view.scene, m, actorMat, { ...actorEnv, fx: createWorkFx(view.scene) });
     st.actors = createActors(view.scene, m, actorMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed, fieldSpot });
@@ -133,13 +194,16 @@ export function createWorld3dView(canvas) {
   function dropMesh(id) {
     const m = st.meshes.get(id);
     if (m) { view.scene.remove(m); m.geometry.dispose(); st.meshes.delete(id); }
+    st.decks.delete(id);
   }
 
   function putMesh(snap, site) {
     const key = siteKey(site, !!st.models), old = st.meshes.get(site.id);
     if (old && old.userData.key === key) return;
     dropMesh(site.id);
-    const p = sitePose(snap, site), mesh = new Mesh(siteGeometry(site, st.models, groundRel(snap, p), slotProbe(snap, p)), view.propMat);
+    const p = sitePose(snap, site), model = p.span && st.models && st.models[MODEL_OF.bridge];
+    const mesh = new Mesh(model ? bridgeGeometry(model, site, p.span, p.y) : siteGeometry(site, st.models, groundRel(snap, p), slotProbe(snap, p)), view.propMat);
+    if (p.span && site.stage === 'done' && !site.damaged) st.decks.set(site.id, p.span);   // คนเดินบนพื้นสะพาน (actorEnv.ground)
     mesh.position.set(p.x, p.y, p.z);
     mesh.rotation.y = p.yaw;
     mesh.scale.y = p.stretch;

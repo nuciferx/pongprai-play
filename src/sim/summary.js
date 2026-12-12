@@ -1,12 +1,13 @@
 // summary.js — ทางอ่านโลกทางเดียวของ render / ui / บอท : buildRenderSnapshot · buildWorldSummary
 // Pure JS · import ได้เฉพาะใน src/sim · ไม่เปลี่ยนโลก · รูปของผลลัพธ์ตาม docs/settlers/DESIGN.md หัวข้อ 10
-import { BUILDINGS, FARM, FARM_SOW, LIFE_STAGES, RESOURCES, SEASONS, STAGES, START, UNITS, WORK_ZONE } from './gameDb.js';
+import { BIOME_TILES, BUILDINGS, FARM, FARM_SOW, LIFE_STAGES, RESOURCES, SEASONS, STAGES, START, UNITS, WORK_ZONE } from './gameDb.js';
 import { ageOf, clockOf, lifeStageOf } from './state.js';
 import { foesOf } from './agents.js';
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList, zoneMask } from './wildlife.js';
 import { waterShort, weatherToday } from './hazards.js';
 import { farmTask, fieldKind, gardenAction, gardenKeepers, gardenView, hasGarden, paddyView } from './fields.js';
 import { appealOf } from './life.js';
+import { reachFromStart } from './map.js';
 import { blockedBy, canPlace, constructionWaits, CROP, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress } from './sites.js';
 
 const publicClock = (w) => {
@@ -209,6 +210,22 @@ export function placementMask(w, building) {
   const mask = new Uint8Array(w.map.tiles.length), occ = occupiedTiles(w);
   for (const t of w.map.tiles) if (canPlace(w, building, t.idx, occ).ok) mask[t.idx] = 1;
   return mask;
+}
+
+/** เหตุผลระดับแผนที่ที่วางอาคารนี้ไม่ได้สักช่อง (ใช้บอกผู้เล่นทันทีที่เลือกอาคาร) · มีช่องวางได้ = null
+ *  locked / shelter_first = เหตุของ sim ตรง ๆ · no_vein_found = เหมืองที่ยังไม่มีสายแร่ที่เจอและเหลือแร่ · none_on_map = ไม่มีพื้นชนิดนี้เลย
+ *  across_river / out_of_reach = พื้นชนิดนี้ทุกช่องอยู่นอกทางเดินจากค่าย (อีกฝั่งแม่น้ำ / บนผา) · fog_all = ช่องที่เดินถึงยังเป็นหมอกหมด · no_spot = เห็นแล้วแต่ไม่มีช่องว่างที่ใช้ได้ */
+export function placementBlock(w, building) {
+  const def = BUILDINGS[building];
+  if (!def || placementMask(w, building).some(Boolean)) return null;
+  if (def.stage > w.stage) return 'locked';
+  if (lockedByShelter(w, building)) return 'shelter_first';
+  if (def.faces && def.faces.needsVein && !(w.ore || []).some((v) => v.found && v.left > 0)) return 'no_vein_found';
+  const types = new Set(def.biomes.flatMap((b) => BIOME_TILES[b] || [])), spots = w.map.tiles.filter((t) => types.has(t.type));
+  if (!spots.length) return 'none_on_map';
+  const reach = reachFromStart(w), near = spots.filter((t) => reach[t.idx]);
+  if (!near.length) return spots.some((t) => t.side === 'far') ? 'across_river' : 'out_of_reach';
+  return near.every((t) => w.vis[t.idx] !== 1) ? 'fog_all' : 'no_spot';
 }
 
 /** ความคืบหน้าของงานผลิตที่เสร็จแล้ว 0..1 : เตา = รอบผลิต · แปลง = ที่โตสะสมถึง growDays · อื่น ๆ = 0 */
