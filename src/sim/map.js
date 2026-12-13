@@ -3,7 +3,7 @@
 // Pure JS : 0 DOM · ไม่ import อะไรนอก src/sim · ช่องที่ได้ไม่มีพิกัดจอ (sx, sy, bottom) — ชั้นวาดเติมเอง · ความสึกของทางเก็บรายขอบใน w.wear
 // ช่องเรียงแบบแถวเหลื่อม (odd-r) : ช่อง (x,y) ในแถวคี่เลื่อนขวาครึ่งช่อง
 // พิกัดต่อเนื่อง plan (px,py) : 1 หน่วย = ระยะระหว่างจุดกลางช่องที่ติดกัน
-import { BUILD, BUILDINGS, GAME_META, MOVE, PROSPECT, SEASONS, UNITS, VISION, WEAR } from './gameDb.js';
+import { BUILD, BUILDINGS, GAME_META, HUB, MOVE, PROSPECT, SEASONS, START, UNITS, VISION, WEAR } from './gameDb.js';
 
 /** แผนที่ : แม่น้ำไหลตามแกน y กว้าง 2 ช่อง · ค่ายอยู่ริมน้ำฝั่งบ้าน · แถบริมน้ำ (riverbank) เฉพาะช่วงใกล้ค่าย */
 export const MAP = Object.freeze({
@@ -613,7 +613,7 @@ export function updateFog(w) {
   }
   for (const s of w.sites) {
     if (s.seen || s.stage !== STAGE_DONE || s.cancelled) continue;
-    revealAround(w, s.tile, BUILDINGS[s.type].visionRadius ?? VISION.building);
+    revealAround(w, s.tile, (s.type === START.hub ? HUB.levels[(s.level || 1) - 1].vision : null) ?? BUILDINGS[s.type].visionRadius ?? VISION.building);   // แคมป์ทาวน์ฮอลล์มองไกล (K8)
     s.seen = true;
   }
 }

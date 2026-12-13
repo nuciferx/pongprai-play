@@ -8,7 +8,7 @@ import {
 import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, stepCost, workTile } from './map.js';
 import { CREATURE, ageOf, clockOf, isDark, lifeStageOf, randInt } from './state.js';
 import {
-  addWorker, available, deliver, foodUrgent, findSink, findSource, forageNeeds, gatherUnits, haulRequests, supplyReader, takeFromNature, isBuilding, isDone, labor, release, removeWorker, reserve, reserveRoom, roomFor,
+  addWorker, available, deliver, foodUrgent, findSink, findSource, forageNeeds, gatherUnits, haulRequests, supplyReader, takeFromNature, isBuilding, isDone, isFireSite, labor, release, removeWorker, reserve, reserveRoom, roomFor,
   take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, tendStep, ledgerAdd, urgentRoles,
 } from './sites.js';
 import { inTribeLand } from './hazards.js';
@@ -68,7 +68,7 @@ function ringAround(w, anchor) {
 
 /** บริบทของ tick : นาที · จุดรวม (กองไฟที่เสร็จแล้ว ไม่มี = กองของติดตัว) · ช่องรอบจุดรวม */
 function dayContext(w) {
-  const fire = w.sites.find((s) => s.type === 'campfire' && s.stage === 'done');
+  const fire = w.sites.find((s) => isFireSite(s) && s.stage === 'done' && !s.cancelled);
   const anchor = fire ? fire.tile : hubTile(w);
   const foes = foesOf(w).filter(menacing), hub = hubTile(w), refuge = foes.length ? refugeTiles(w) : { tiles: [], shelters: new Set() };
   return { minute: clockOf(w).minute, anchor, ring: ringAround(w, anchor), hub, foes, refuges: refuge.tiles, shelters: refuge.shelters };
@@ -258,16 +258,18 @@ function fillRole(adults, taken, role, quota) {
 function fillStaff(w, adults, elders, taken) {
   const urgent = urgentRoles(w);   // อาชีพที่งานก่อสร้างรอของอยู่ : คนแรกยังทำแม้อาหารใกล้หมด (ไม่งั้นบ้านค้างรอดินตลอด)
   const tight = foodUrgent(w), foodTime = (role) => !tight || FOOD_TIME_STAFF.includes(role);
-  const needs = staffNeeds(w).filter(([role]) => foodTime(role) || urgent.includes(role));
-  const budget = adults.length - Math.floor(adults.length * STAFF_SPARE_SHARE);
+  const wt = POLICIES[w.policy].weights, weightOf = ([role]) => wt[ROLE_GROUP[role]] ?? 1;
+  const needs = staffNeeds(w).filter(([role]) => foodTime(role) || urgent.includes(role)).sort((a, b) => weightOf(b) - weightOf(a));   // นโยบาย : อาชีพกลุ่มที่เน้นเติมก่อน
+  const budget = adults.length - Math.floor(adults.length * STAFF_SPARE_SHARE), focusBudget = Math.max(budget, adults.length - FLOOR_LEAVES);
+  const roomOf = (role) => (weightOf([role]) > 1 ? focusBudget : budget) - used();   // กลุ่มที่นโยบายเน้นใช้คนได้เกินส่วนประจำ เหลือคนว่างไว้ FLOOR_LEAVES
   const used = () => adults.filter((p) => taken.has(p.id)).length;
   for (const pass of [0, 1, 2]) {
     for (const [role, first, extra] of needs) {
       if ((pass === 0 && !urgent.includes(role)) || (pass > 0 && !foodTime(role))) continue;
       const want = pass === 0 ? 1 : pass === 1 ? first : first + extra, have = [...taken.values()].filter((r) => r === role).length;
-      const n = role === ROLE_HEALER ? want - have : Math.min(want - have, budget - used());
+      const n = role === ROLE_HEALER ? want - have : Math.min(want - have, roomOf(role));
       if (n <= 0) continue;
-      if (role === ROLE_HEALER) fillHealers(elders, adults, taken, n, budget - used()); else fillRole(adults, taken, role, n);
+      if (role === ROLE_HEALER) fillHealers(elders, adults, taken, n, roomOf(role)); else fillRole(adults, taken, role, n);
     }
   }
 }
@@ -664,7 +666,7 @@ export const foesOf = (w) => w.animals.filter((a) => a.type !== CREATURE.tribe |
 /** ที่หลบภัย : ป้อมยาม ป้อมหน้าด่าน และกองไฟที่ติดอยู่ (idx ช่อง) · shelters = ที่หลบที่เป็นอาคาร (เข้าไปข้างในได้ · กองไฟไม่ใช่) */
 function refugeTiles(w) {
   const live = (s) => isDone(s) && !s.cancelled, shelters = new Set([...w.sites.filter((s) => live(s) && ['watchtower', 'outpost'].includes(s.type)).map((s) => s.tile)]);
-  const fires = w.sites.filter((s) => live(s) && s.type === 'campfire' && s.lit).map((s) => s.tile);
+  const fires = w.sites.filter((s) => live(s) && isFireSite(s) && s.lit).map((s) => s.tile);
   return { tiles: [...new Set([...shelters, ...fires])], shelters };
 }
 
@@ -837,7 +839,7 @@ const campsOf = (w) => (w.camps ||= []);
 const campTileOf = (w, p) => (campsOf(w).find((c) => c.id === p.camp) || { tile: null }).tile;
 
 /** ช่องนี้อยู่ในรัศมีกลัวไฟของกองไฟที่ติดอยู่ไหม */
-const nearLitFire = (w, at) => w.sites.some((s) => s.type === 'campfire' && s.stage === 'done' && s.lit && hexDist(w.map.tiles[s.tile], w.map.tiles[at]) <= BUILDINGS.campfire.scareWildlifeRadius);
+const nearLitFire = (w, at) => w.sites.some((s) => isFireSite(s) && s.stage === 'done' && s.lit && hexDist(w.map.tiles[s.tile], w.map.tiles[at]) <= BUILDINGS[s.type].scareWildlifeRadius);
 
 /** ถือคบเพลิงที่จุดแล้วไหม : ช่วงมืด · ตื่นและกำลังเดิน · อยู่นอกรัศมีกองไฟที่ติดอยู่ · ไม่ใช้ทรัพยากร */
 const holdsTorch = (w, p, minute) => isDark(minute) && p.state === 'walk' && !nearLitFire(w, p.at);

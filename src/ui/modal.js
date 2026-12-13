@@ -252,7 +252,7 @@ function stockRows(card) {
   const outs = Object.keys(def.outputs || {}), ins = [...Object.keys(def.inputs || {}), ...Object.keys(def.boost ? def.boost.inputs : {})];
   if (outs.length) pick(SITE_UI.outputs, (r) => outs.includes(r));
   if (def.storageCap) pick(SITE_UI.stored, () => true);
-  else pick(SITE_UI.inputs, (r) => ins.includes(r) || card.type === 'campfire');
+  else pick(SITE_UI.inputs, (r) => ins.includes(r) || card.type === 'campfire');   // แคมป์กลางแสดงของในคลังแล้ว (บรรทัดบน)
   return out;
 }
 
@@ -271,7 +271,7 @@ function productionRows(card) {
   if (card.type === 'farm') rows.push(kv(SITE_UI.crop, cropText(card)));
   if (card.paddy && card.paddy.sheaves) rows.push(kv(SITE_UI.sheaves, SITE_UI.sheavesN(card.paddy.sheaves)));
   if (card.type === 'pen') rows.push(kv(SITE_UI.herd, SITE_UI.herdN(card.herd)));
-  if (card.type === 'campfire') rows.push(kv(SITE_UI.fire, card.lit ? SITE_UI.fireLit : card.fuel ? SITE_UI.fireRest : SITE_UI.fireOut));
+  if (card.type === 'campfire' || card.camp) rows.push(kv(SITE_UI.fire, card.lit ? SITE_UI.fireLit : card.fuel ? SITE_UI.fireRest : SITE_UI.fireOut));
   return [...rows, ...(card.garden ? gardenRows(card.garden) : []), ...stockRows(card)];
 }
 
@@ -308,6 +308,7 @@ function sitePaint(card, hide, acts, editZone) {
   if (note) body.append(el('div', 'note', note));
   for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(RESOURCES[x.res].name, x.n, x.why, x.building && BUILDINGS[x.building].name)));
   if (card.house) body.append(...houseRows(card, acts));
+  if (card.camp) body.append(...campRows(card.camp, acts));
   if (!card.done && !card.cancelled) body.append(actButton(SITE_UI.cancel, '', () => acts.cancel(card.id), 'danger'));
   return body;
 }
@@ -331,6 +332,18 @@ function houseRows(card, acts) {
   row.append(actButton(SITE_UI.demolish, SITE_UI.demolishTip, () => acts.demolish(card.id), 'danger'));
   return [...rows, row];
 }
+
+/** การ์ดแคมป์กลาง : ระดับ ของในคลัง ขั้นถัดไป และปุ่มขยายเอง */
+function campRows(c, acts) {
+  const rows = [kv(SITE_UI.campLevel, SITE_UI.campLevelN(c.level, c.name)), kv(SITE_UI.campStore, `${c.held}/${c.cap}`)];
+  if (!c.next) return [...rows, el('div', 'note', SITE_UI.campMax)];
+  rows.push(kv(SITE_UI.campNext(c.next.name, c.next.cap), c.locked ? SITE_UI.campLocked(c.next.stage) : costText(c.next.cost)));
+  if (c.upgrading !== null) return [...rows, el('div', 'note', SITE_UI.campUpgrading)];
+  rows.push(el('div', 'note', SITE_UI.campAuto));
+  if (!c.locked) { const row = el('div', 'row acts'); row.append(actButton(SITE_UI.campUp, SITE_UI.campUpTip, acts.campUp)); rows.push(row); }
+  return rows;
+}
+const costText = (cost) => Object.entries(cost).map(([res, n]) => resText(res, n)).join(' · ');
 
 // ====================== การ์ดคน ======================
 const dots = (v) => '●'.repeat(Math.round(v * SKILL_DOTS)) + '○'.repeat(SKILL_DOTS - Math.round(v * SKILL_DOTS));
@@ -387,6 +400,7 @@ export function createSiteSheet(root, deps) {
     cancel: (id) => { deps.run({ type: 'cancel', site: id }); hide(); },
     demolish: (id) => { deps.run({ type: 'demolish', site: id }); hide(); },
     move: (id) => { hide(); deps.moveHome(id); },
+    campUp: () => { deps.run({ type: 'camp_up' }); },
   };
 
   function present(sigSource, node) {
@@ -407,7 +421,7 @@ export function createSiteSheet(root, deps) {
     }
     const card = summary.siteCard(deps.getWorld(), S.id);
     if (!card) return hide();
-    return present({ ...card, zone: card.zone.length, house: card.house, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, hide, acts, deps.editZone));
+    return present({ ...card, zone: card.zone.length, house: card.house, camp: card.camp, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, hide, acts, deps.editZone));
   }
 
   const open = (kind) => (id) => { S.kind = kind; S.id = id; S.sig = ''; update(); };

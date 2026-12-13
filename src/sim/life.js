@@ -1,9 +1,9 @@
 // life.js — ชีวิตของชาวบ้าน : จัดบ้าน (เตียงและครอบครัว) · โต แก่ เกิด ตาย ย้ายเข้า · ผู้สูงอายุสอนเด็ก (ใบ E2 · DESIGN 9 "ชีวิต")
 // ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ LIFE LIFE_STAGES ใน gameDb.js
-import { BIOME_TILES, BUILDINGS, GAME_META, HOMES, LIFE, LIFE_STAGES, NEEDS, SEASONS } from './gameDb.js';
+import { BIOME_TILES, BUILDINGS, GAME_META, HOMES, HUB, LIFE, LIFE_STAGES, NEEDS, SEASONS } from './gameDb.js';
 import { edgeIndex, findRoute, hasSite, hexDist, isWalkable } from './map.js';
-import { ageOf, clockOf, lifeStageOf, makePerson, rand, randInt } from './state.js';
-import { canPlace, consumeAt, consumeStored, isDone, occupiedTiles, placeSite, retireIfEmpty, siteBeds, staffNeeds, startUpgrade, storedOf } from './sites.js';
+import { ageOf, clockOf, lifeStageOf, makePerson, makeSite, rand, randInt } from './state.js';
+import { campInfo, canPlace, consumeAt, consumeStored, isDone, occupiedTiles, placeSite, retireIfEmpty, siteBeds, staffNeeds, startUpgrade, storedOf } from './sites.js';
 import { DEATH_CAUSE, die, gatherSite } from './hazards.js';
 
 const FOOD = 'food', POSE_SIT = 'sit', POSE_WALK = 'walk', TRIBE_FRIENDLY = 'friendly', TOWNHALL = 'townhall';
@@ -400,7 +400,7 @@ function openJobsOf(w) {
  *  chance = โอกาสต่อฤดู (LIFE.migration.chance + ผลรวม add ไม่เกิน max) · blocked = เงื่อนไขที่ยังไม่ผ่าน (มี = ไม่มีใครย้ายเข้าแม้ chance สูง) */
 export function appealOf(w) {
   const m = LIFE.migration, A = m.appeal, foodDays = foodDaysOf(w), jobs = openJobsOf(w), free = totalFree(freeBeds(w));
-  const friendly = w.tribe.relation === TRIBE_FRIENDLY, hall = w.sites.some((s) => s.type === TOWNHALL && live(s)), passed = Math.max(0, w.stage - 1);
+  const friendly = w.tribe.relation === TRIBE_FRIENDLY, hall = campInfo(w).level >= HUB.levels.length || w.sites.some((s) => s.type === TOWNHALL && live(s)), passed = Math.max(0, w.stage - 1);
   const factors = [
     { key: 'base', value: null, add: m.chance },
     { key: 'food', value: foodDays, add: Math.min(A.foodCap, Math.max(0, foodDays - m.minFoodDays) * A.foodPerDay) },
@@ -451,3 +451,26 @@ export function stepTeaching(w) {
   }
 }
 
+// ====================== แคมป์กลางขยายเอง (HUB) ======================
+/** งานเช้า : ของในคลังทั้งหมดถึง HUB.upgradeAt ของที่เก็บ · ระดับถัดไปปลดตามด่านแล้ว · ยังไม่มีงานขยายค้าง
+ *  → วาง site ขยายที่ช่องแคมป์ (ชาวบ้านสร้างเอง ระหว่างสร้างแคมป์ยังเก็บของ หุงหา เป็นจุดรวมได้ตามปกติ) */
+export function planCamp(w) {
+  const c = campInfo(w);
+  if (HUB.autoUpgrade && c.fill >= HUB.upgradeAt) startCamp(w, c);
+}
+
+/** เหตุที่ขยายแคมป์ไม่ได้ (คำสั่ง camp_up) */
+const CAMP_REASON = Object.freeze({ max: 'camp_max', locked: 'camp_locked', busy: 'camp_busy' });
+/** วาง site ขยายแคมป์ระดับถัดไปที่ช่องแคมป์ · คืน { ok, siteId } หรือ { ok:false, reason } */
+function startCamp(w, c = campInfo(w)) {
+  if (!c.hub || !c.next) return { ok: false, reason: CAMP_REASON.max };
+  if (c.upgrading) return { ok: false, reason: CAMP_REASON.busy };
+  if (w.stage < BUILDINGS[c.next.up].stage) return { ok: false, reason: CAMP_REASON.locked };
+  const site = makeSite(w, c.next.up, c.hub.tile, 'planned');
+  w.sites.push(site);
+  w.history.push({ tick: w.tick, type: 'camp_plan', level: c.level + 1, site: site.id });
+  return { ok: true, siteId: site.id };
+}
+
+/** คำสั่งผู้เล่น camp_up : สั่งขยายแคมป์ก่อนคลังเต็ม */
+export const upgradeCamp = (w) => startCamp(w);

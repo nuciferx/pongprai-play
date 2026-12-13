@@ -1,7 +1,7 @@
 // hud.js — แถบสถานะ : บนจอมีเฉพาะค่าที่ต้องเห็นตลอด · ค่าอื่นอยู่ในเมนูหมู่บ้าน (ปุ่ม "เมนู")
 // ซ้ายบน = นาฬิกา + ปุ่มความเร็ว · เป้าถัดไปหนึ่งบรรทัด · คำเตือน | ขวาบน = อาหาร คน เตียง กองไฟ ไม้ ดิน หิน + ปุ่มเมนู (แท็บ ทรัพยากร เป้าหมาย ผู้คน · พงศาวดาร)
 // อ่านจาก snapshot (นาฬิกา อาคาร) และ summary เท่านั้น · ผูก event ใน JS ที่นี่ที่เดียว · ข้อความมาจาก strings.js
-import { BUILDINGS, GAME_META, HOMES, LIFE, POLICIES, RESOURCES, UNITS } from '../sim/gameDb.js';
+import { BUILDINGS, GAME_META, HOMES, HUB, LIFE, POLICIES, RESOURCES, START, UNITS } from '../sim/gameDb.js';
 import { icon } from '../../assets/icons/icons.js';
 import { SEASON_TEXT, UI, SPEED_TEXT, RES_BAR, GOAL_UI, BUILDING_PURPOSE, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, POP_UI } from './strings.js';
 
@@ -14,7 +14,7 @@ const FOOD_WARN_DAYS = 2;
 const BAR_RES = Object.freeze(['wood', 'clay', 'stone']);
 const TAB = Object.freeze({ res: 'res', goals: 'goals', people: 'people' });
 /** อาคารแรกของเกม : กองไฟ แล้วกระโจม */
-const FIRST_FIRE = 'campfire', FIRST_BED = 'tent';
+const FIRST_FIRE = START.hub, FIRST_BED = 'tent';   // กองไฟของหมู่บ้าน = แคมป์กลาง (K8)
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -155,6 +155,7 @@ const doneCount = (stage) => stage.goals.filter((g) => g.done).length;
 function goalLabel(g) {
   if (g.key === 'minYear') return { text: GOAL_UI.year(g.need) };
   if (g.key === 'minPop') return { text: GOAL_UI.pop };
+  if (g.key === 'campLevel') return { text: GOAL_UI.camp(g.need, HUB.levels[g.need - 1].name) };
   if (g.key === 'minRevealedRatio') return { text: GOAL_UI.revealed };
   if (g.key === 'hasCrossing') return { text: GOAL_UI.crossing };
   if (g.key.startsWith(KEY_BUILDING)) return { text: GOAL_UI.building(BUILDINGS[g.key.slice(KEY_BUILDING.length)].name) };
@@ -177,7 +178,7 @@ function goalRow(g, isNext, onBuild, brief = false) {
   if (isNext) name.append(document.createTextNode(GOAL_UI.next));
   if (ico) name.append(icon(ico));
   name.append(document.createTextNode(text));
-  const value = g.need > 1 || g.key === 'minYear' ? GOAL_UI.count(Math.floor(g.have), g.need) : isRatio(g) ? GOAL_UI.percent(g.have, g.need) : '';
+  const value = g.key === 'campLevel' ? GOAL_UI.count(g.have, g.need) : g.need > 1 || g.key === 'minYear' ? GOAL_UI.count(Math.floor(g.have), g.need) : isRatio(g) ? GOAL_UI.percent(g.have, g.need) : '';
   row.append(name, el('span', '', g.done ? GOAL_UI.done : value));
   if (purpose && !g.done && !brief) row.append(el('small', 'goal-why', GOAL_UI.why(purpose)));
   if (built && !id && !g.done && !brief) row.append(el('small', 'goal-why', GOAL_UI.selfBuilt));   // บ้าน : ชาวบ้านสร้างเอง ไม่มีปุ่มสร้าง
@@ -356,11 +357,13 @@ function policyPanel(onPolicy) {
 
 // ====================== แจ้งเตือน ======================
 /** ไอคอนของคำเตือน (คีย์ของ assets/icons/icons.js) */
-const WARN_ICON = { fire_out: 'evening', food_low: 'food', no_bed: 'build', water_short: 'pottery', foe: 'defense', stalled: 'build', short_hands: 'builder', ore_missed: 'copper_ore' };
+const WARN_ICON = { fire_out: 'evening', food_low: 'food', no_bed: 'build', water_short: 'pottery', foe: 'defense', stalled: 'build', short_hands: 'builder', ore_missed: 'copper_ore', store_full: 'build', policy_idle: 'food' };
 /** ข้อความของคำเตือน : แบบคงที่ หรือฟังก์ชันที่รับชื่อไทยของอาคาร ของ และอาชีพ */
 function warnText(w) {
   const t = WARN_TEXT[w.kind];
   if (typeof t === 'string') return t;
+  if (w.kind === 'store_full') return t(w.state, w.stage);
+  if (w.kind === 'policy_idle') return t(POLICIES[w.policy].name, w.why);
   if (w.roles) return t(w.roles.map((r) => UNITS[r].name));
   return t(BUILDINGS[w.building].name, RESOURCES[w.res].name, w.why, BUILDINGS[w.from].name);
 }

@@ -2,7 +2,7 @@
 // Pure JS : 0 DOM · ตัวเลขและชื่อทั้งหมดมาจาก gameDb.js (โครงข้อมูลอธิบายใน docs/settlers/DESIGN.md หัวข้อ 3 และ 6)
 import {
   GAME_META, DAILY_PHASES, DAY_RULES, LIFE_STAGES, LIFE, START, NATURE, RESOURCES, BUILDINGS, POLICIES, STAGES, SEASONS, UNITS, BIOME_TILES,
-  OLD_GROWTH, TORCH,
+  HUB, OLD_GROWTH, TORCH,
 } from './gameDb.js';
 import { FOG_FRINGE, buildMap, forestDepths, findRoute, hexDist, isWalkable, pickOreVeins, tileHash } from './map.js';
 import { initWildlife } from './wildlife.js';
@@ -245,7 +245,22 @@ export function deserialize(data) {
   const w = { ...src, map: buildMap(src.seed) };
   for (const [k, Type] of Object.entries(TYPED)) w[k] = Type.from(src[k] || new Array(src.trees.length).fill(0));   // บันทึกเก่าไม่มี oldTier/oldTrees = ทุกต้นชั้น 0
   migrateAges(w);
+  migrateCamp(w);
   return w;
+}
+
+/** เซฟก่อน K8 : กองไฟแยกและทาวน์ฮอลล์เลิกเป็นอาคาร · รื้อ (cancelled : ของที่เหลือถูกขนเข้าคลังที่ใกล้สุดตามปกติ)
+ *  ทาวน์ฮอลล์ที่เสร็จแล้ว = แคมป์กลางระดับสุดท้าย · เซฟที่ไม่มีระดับ = ระดับ 1 (storageCapOf อ่าน site.level || 1) */
+const RETIRED_FIRE = 'campfire', RETIRED_HALL = 'townhall';
+function migrateCamp(w) {
+  const hub = w.sites.find((s) => s.type === START.hub);
+  for (const s of w.sites) {
+    if ((s.type !== RETIRED_FIRE && s.type !== RETIRED_HALL) || s.cancelled) continue;
+    if (s.type === RETIRED_HALL && s.stage === 'done' && hub) { hub.level = HUB.levels.length; hub.seen = false; }
+    s.cancelled = true;
+    s.workers = [];
+    s.lit = false;
+  }
 }
 
 /** FNV-1a 32 บิต ของ JSON ของ serialize(w) · คืนเลขฐานสิบหก 8 หลัก */

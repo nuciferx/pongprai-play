@@ -8,7 +8,7 @@ import { cancelSite, dailyProduction, noteShelter, placeSite, planScaffold, step
 import { stageGoalRows } from './summary.js';
 import { dailyForest, dailyWildlife, migratePlantZones, setWorkZone, stepWildlife } from './wildlife.js';
 import { migrateFarms, syncFields } from './fields.js';
-import { armWarriors, assignHomes, demolishHome, moveHome, planHomes, setExpand, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepTeaching, stepThreats, treatPatients } from './hazards.js';
+import { armWarriors, assignHomes, demolishHome, moveHome, planCamp, planHomes, setExpand, upgradeCamp, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepTeaching, stepThreats, treatPatients } from './hazards.js';
 
 /** ผ่านด่าน : เป้าด่านปัจจุบันครบทุกข้อ (ตรวจทุกเช้า) → w.stage ขยับไปด่านถัดไป (อาคารปลดล็อกตาม BUILDINGS[].stage ซึ่งตรงกับ STAGES[].unlocks) และจดลง history · ด่านสุดท้าย (ไม่จำกัด) ไม่มีเป้า */
 function checkStage(w) {
@@ -22,7 +22,7 @@ function checkStage(w) {
 }
 
 /** งานประจำเช้า : เรียกตอน tick แรกของช่วงตื่น (แต่ละงานรับ w) · ตรวจว่าทุกคนมีเตียงแล้วหรือยัง (noteShelter) · ล้างแคชเส้นทางก่อน แล้วเดินแปลง/คอก (วันที่ผ่านมา) สุ่มน้ำท่วมของวันนี้ ประเมินความเป็นอยู่ของเมื่อวาน ชีวิต (โต แก่ เกิด ย้ายเข้า) จัดบ้าน โจรและใบสั่งหอก แบ่งอาชีพ นักรบหยิบหอก แล้วหมอยารักษา กล้าไม้โตและตอผุ (ต้นไม้ไม่งอกเอง) สัตว์ป่าเล็ก (ปลาโต กวางออกลูก ฝูงใหม่) */
-const MORNING_JOBS = Object.freeze([noteShelter, settleWear, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, planHomes, dailyThreats, syncFields, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, checkStage]);
+const MORNING_JOBS = Object.freeze([noteShelter, settleWear, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, planHomes, planCamp, dailyThreats, syncFields, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, checkStage]);
 
 /** เดินโลก 1 tick : งานประจำเช้า (ถ้าถึงเวลา) · คนทำงาน · กองไฟเผาฟืน แล้วเลื่อนนาฬิกา */
 export function stepTick(w) {
@@ -66,6 +66,7 @@ export function command(w, cmd) {
   if (cmd.type === 'expand') return setExpand(w, cmd.on !== false);
   if (cmd.type === 'demolish') return markRoles(w, demolishHome(w, cmd.site));
   if (cmd.type === 'move_home') return markRoles(w, moveHome(w, cmd.site, cmd.tile));
+  if (cmd.type === 'camp_up') return markRoles(w, upgradeCamp(w));
   if (cmd.type === 'work_zone' || cmd.type === 'plant_zone') return markRoles(w, setWorkZone(w, cmd));
   return { ok: false, reason: 'not_ready' };
 }

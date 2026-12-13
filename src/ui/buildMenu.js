@@ -31,7 +31,7 @@ const TOUCH = window.matchMedia('(pointer: coarse)').matches;
 
 const tabOf = (id) => TAB_OF[id] || TAB_DEFAULT;
 const radiiOf = (id) => [...new Set(RADIUS_FIELDS.map((f) => BUILDINGS[id][f]).filter(Boolean))];
-const buildable = () => Object.values(BUILDINGS).filter((b) => b.id !== START.hub);
+const buildable = () => Object.values(BUILDINGS).filter((b) => b.id !== START.hub && !b.campLevel && !b.retired);   // งานขยายแคมป์ : สั่งจากการ์ดแคมป์
 
 function costRow(cost) {
   const row = el('div', 'cost');

@@ -118,11 +118,14 @@ export const UNITS = {
 /** เหมืองแร่ : hoursPerUnit = ชั่วโมงแรงงานของคนขุดต่อแร่ 1 หน่วย (ได้จาก left ของสายแร่ที่หันเข้า) · แร่มาจากเหมืองเท่านั้น (คนเก็บของป่าไม่ขุดสายแร่) */
 export const MINE = { hoursPerUnit: 2 };
 export const BUILDINGS = {
-  camp_pile:   { id: 'camp_pile',   name: 'กองของติดตัว',                 stage: 1, cost: {},                                    workTime: 0,   biomes: ['plain'],                                storageCap: 60, floodProof: true },
-  campfire:    { id: 'campfire',    name: 'กองไฟชุมชน',                  stage: 1, cost: { wood: 2 },                           workTime: 5, biomes: ['plain', 'riverbank', 'cliff_cave'],     role: 'healer', slots: 1, warmRadius: 2, scareWildlifeRadius: 3, gatheringPoint: true },
+  camp_pile:   { id: 'camp_pile',   name: 'แคมป์กลาง',                    stage: 1, cost: {},                                    workTime: 0,   biomes: ['plain'],                                storageCap: 60, floodProof: true, role: 'healer', slots: 1, warmRadius: 2, scareWildlifeRadius: 3, gatheringPoint: true },   // คลังกลาง + กองไฟของหมู่บ้าน (HUB · K8),
+  campfire:    { id: 'campfire',    name: 'กองไฟชุมชน',                  stage: 1, cost: { wood: 2 },                           workTime: 5, biomes: ['plain', 'riverbank', 'cliff_cave'],     role: 'healer', slots: 1, warmRadius: 2, scareWildlifeRadius: 3, gatheringPoint: true, auto: true, retired: true },   // เลิกใช้ (K8) : งานกองไฟย้ายไปแคมป์กลาง · เก็บไว้ให้เซฟเก่าอ่านได้
   tent:        { id: 'tent',        name: 'กระโจมฟาง',                   stage: 1, cost: { wood: 3 },                           workTime: 6, biomes: ['plain', 'riverbank', 'cliff_cave'],     beds: 3, floodProof: false },
   gable_house: { id: 'gable_house', name: 'บ้านไม้หลังคาฟางทรงจั่ว',       stage: 1, cost: { wood: 6, clay: 3 },                  workTime: 9, biomes: ['plain', 'cliff_cave'],                  beds: 7, floodProof: false },
   family_house: { id: 'family_house', name: 'เรือนสองชั้น',               stage: 3, cost: { wood: 8, stone: 4, clay: 4 },        workTime: 12, biomes: ['plain', 'cliff_cave'],                  beds: 10, floodProof: false },
+  camp_up2:    { id: 'camp_up2',    name: 'ขยายแคมป์ : ลานแคมป์',          stage: 1, cost: { wood: 6, clay: 2 },                  workTime: 6,  biomes: ['plain'], auto: true, campLevel: 2 },
+  camp_up3:    { id: 'camp_up3',    name: 'ขยายแคมป์ : ลานกลาง',           stage: 2, cost: { wood: 8, stone: 4, clay: 4 },        workTime: 9,  biomes: ['plain'], auto: true, campLevel: 3 },
+  camp_up4:    { id: 'camp_up4',    name: 'ขยายแคมป์ : ทาวน์ฮอลล์',          stage: 3, cost: { wood: 10, stone: 8, clay: 6 },       workTime: 12, biomes: ['plain'], auto: true, campLevel: 4 },
   woodcutter:  { id: 'woodcutter',  name: 'กระท่อมคนตัดไม้',              stage: 1, cost: { wood: 4 },                           workTime: 6, biomes: ['plain', 'forest'],                      role: 'woodcutter', slots: 2, workRadius: 6, yields: ['wood'], outputCap: 12 },
   nursery:     { id: 'nursery',     name: 'เรือนเพาะกล้า',                stage: 1, cost: { wood: 3 },                           workTime: 5, biomes: ['plain', 'forest'],                      role: 'forester', slots: 2, workRadius: 5, keepTrees: 30 },
   hunter:      { id: 'hunter',      name: 'กระท่อมนายพราน',              stage: 1, cost: { wood: 4 },                           workTime: 6, biomes: ['plain', 'forest'],                      role: 'hunter', slots: 2, workRadius: 16, yields: ['food', 'hide'], outputCap: 16 },
@@ -149,7 +152,7 @@ export const BUILDINGS = {
   salt_lick:   { id: 'salt_lick',   name: 'โป่งเกลือ',                    stage: 3, cost: { wood: 2, salt: 2 },                  workTime: 5, biomes: ['plain', 'forest'],                      inputs: { salt: 1 }, lick: true, floodProof: true },
   forge:       { id: 'forge',       name: 'โรงตีอาวุธ',                  stage: 3, cost: { stone: 4, clay: 4, wood: 4, leather: 2 }, workTime: 9, biomes: ['plain', 'cliff_cave'],                  role: 'smith', slots: 1, staffOnOrder: true },
   stone_wall:  { id: 'stone_wall',  name: 'กำแพงหิน',                    stage: 3, cost: { stone: 4 },                          workTime: 5, biomes: ['plain', 'riverbank', 'cliff_cave'],     blocksHostiles: true, hp: 120 },
-  townhall:    { id: 'townhall',    name: 'ทาวน์ฮอลล์',                  stage: 3, cost: { wood: 10, stone: 8, clay: 6 },       workTime: 12, biomes: ['plain'],                                storageCap: 200, visionRadius: 4, floodProof: true },
+  townhall:    { id: 'townhall',    name: 'ทาวน์ฮอลล์',                  stage: 3, cost: { wood: 10, stone: 8, clay: 6 },       workTime: 12, biomes: ['plain'],                                storageCap: 200, visionRadius: 4, floodProof: true, auto: true, retired: true },   // เลิกใช้ (K8) : เป็นแคมป์ระดับ 4
   monument:    { id: 'monument',    name: 'อนุสรณ์สถานเผ่า (เมกะโปรเจกต์)', stage: 4, cost: { stone: 30, wood: 20, bronze: 10, pottery: 10 }, workTime: 33, biomes: ['plain', 'cliff_cave'], repeatable: true },
 };
 
@@ -174,13 +177,13 @@ export const POLICIES = {
 };
 /** อาชีพ → กลุ่มน้ำหนักของนโยบาย (อาชีพที่ไม่อยู่ในตาราง = ไม่ถูกนโยบายถ่วง) */
 export const ROLE_GROUP = {
-  builder: 'build', forager: 'food', farmer: 'food', herder: 'food', potter: 'craft', smith: 'craft', charburner: 'craft', salter: 'craft', tanner: 'craft', prospector: 'craft', miner: 'craft', warrior: 'defense', scout: 'defense',
+  builder: 'build', woodcutter: 'build', forester: 'build', forager: 'food', farmer: 'food', herder: 'food', hunter: 'food', fisher: 'food', smoker: 'food', digger: 'craft', potter: 'craft', smith: 'craft', charburner: 'craft', salter: 'craft', tanner: 'craft', prospector: 'craft', miner: 'craft', warrior: 'defense', scout: 'defense',
 };
 
 export const STAGES = [
-  { id: 1, name: 'กรอบที่ 1: เอาชนะสิ่งแวดล้อม', goals: { minYear: 2, buildings: { campfire: 1, tent: 1, woodcutter: 1, hunter: 1, clay_pit: 1, kiln: 1, gable_house: 1 } }, unlocks: ['farmstead', 'pen', 'quarry', 'smokehouse', 'tannery', 'salt_works'] },
-  { id: 2, name: 'กรอบที่ 2: สร้างอาณานิคม',    goals: { minPop: 15, buildings: { farmstead: 1, pen: 1, storehouse: 1, quarry: 1, smokehouse: 1 }, minRes: { pottery: 6 } }, unlocks: ['family_house', 'outpost', 'bridge', 'smelter', 'forge', 'stone_wall', 'townhall', 'charcoal_kiln', 'prospector', 'mine', 'salt_lick'] },
-  { id: 3, name: 'กรอบที่ 3: ขยายอาณาจักร',     goals: { minRevealedRatio: 0.65, hasCrossing: true, buildings: { smelter: 1, outpost: 1, townhall: 1 }, minPop: 25 }, unlocks: ['monument'] },
+  { id: 1, name: 'กรอบที่ 1: เอาชนะสิ่งแวดล้อม', goals: { minYear: 2, campLevel: 2, buildings: { tent: 1, woodcutter: 1, hunter: 1, clay_pit: 1, kiln: 1, gable_house: 1 } }, unlocks: ['farmstead', 'pen', 'quarry', 'smokehouse', 'tannery', 'salt_works', 'camp_up3'] },
+  { id: 2, name: 'กรอบที่ 2: สร้างอาณานิคม',    goals: { minPop: 15, buildings: { farmstead: 1, pen: 1, storehouse: 1, quarry: 1, smokehouse: 1 }, minRes: { pottery: 6 } }, unlocks: ['family_house', 'outpost', 'bridge', 'smelter', 'forge', 'stone_wall', 'camp_up4', 'charcoal_kiln', 'prospector', 'mine', 'salt_lick'] },
+  { id: 3, name: 'กรอบที่ 3: ขยายอาณาจักร',     goals: { minRevealedRatio: 0.65, hasCrossing: true, campLevel: 4, buildings: { smelter: 1, outpost: 1 }, minPop: 25 }, unlocks: ['monument'] },
   { id: 4, name: 'กรอบที่ 4: เล่นไม่รู้จักจบ (Endless Sandbox)', endless: true, scaling: { raidStrengthPerYear: 0.15, hazardIntensityPerYear: 0.08 } },
 ];
 
@@ -190,13 +193,27 @@ export const STAGES = [
  *  selfBuild = ชาวบ้านสร้างบ้านเอง (ปิด = ไม่มีใครสร้างบ้านให้ ใช้กับฉากเทสแบบเดิม) · playerPlaces = ผู้เล่นวางบ้านเองได้ (false = การ์ดที่พักในลิ้นชักกดไม่ได้ · คำสั่ง place ตอบ self_built) · maxSelfBuild = บ้านที่สร้าง/ยกระดับพร้อมกันได้ (ครอบครัวที่ไม่มีเตียงเลยไม่ติดเพดาน)
  *  searchRadius = รัศมีหาที่จากแคมป์หรือหอยาม · spacing = ระยะจากแคมป์หรือบ้านอื่นที่ได้คะแนนบวก [ต่ำ สูง] · score = น้ำหนักคะแนนช่อง (มาก = ดี) · tribeGap = ห่างค่ายคนป่าอย่างน้อย
  *  banKeep = จำนวนช่องบ้านที่ผู้เล่นรื้อที่จำไว้ (ไม่สร้างซ้ำที่เดิม) · housedByDay = เกณฑ์เทส : ไม่สั่งอะไรเลย ทุกคนมีเตียงภายในกี่วัน */
+/** แคมป์กลาง (กองของติดตัว) 4 ระดับ · HOUSING ข้อ 2 (ส่วนที่เก็บของ · รวมกองไฟและทาวน์ฮอลล์เข้าแคมป์ = K8 ส่วนที่เหลือ)
+ *  levels[i] = ระดับ i+1 : cap = ที่เก็บของ · up = ชนิด site ขยาย (BUILDINGS · ชาวบ้านสร้างที่ช่องเดิม ระหว่างสร้างยังเก็บของได้)
+ *  autoUpgrade = ชาวบ้านขยายเองเมื่อของในคลังทั้งหมดถึง upgradeAt ของที่เก็บ · warnAt = เตือนคลังใกล้เต็ม
+ *  foodKeep = ที่ในคลังแต่ละหลังที่กันไว้ให้อาหาร (ของอื่นวางทับไม่ได้ · ไม่เกินหนึ่งในสามของที่เก็บ) */
+export const HUB = {
+  levels: [
+    { name: 'แคมป์ไฟ', cap: 60 },
+    { name: 'ลานแคมป์', cap: 120, up: 'camp_up2' },
+    { name: 'ลานกลาง', cap: 200, up: 'camp_up3' },
+    { name: 'ทาวน์ฮอลล์', cap: 300, up: 'camp_up4', vision: 4 },
+  ],
+  autoUpgrade: true, upgradeAt: 0.75, warnAt: 0.9, foodKeep: 20,
+};
+
 export const HOMES = {
   selfBuild: true, playerPlaces: false, ladder: ['tent', 'gable_house', 'family_house'], maxSelfBuild: 2, searchRadius: 6, spacing: [1, 3], tribeGap: 5, banKeep: 12,
   score: { workDist: 1, spacing: 3, far: 1, worn: 3, workDoor: 2 }, housedByDay: 3,
 };
 
 /** เปิดเกม (H15) : วางได้ตั้งแต่ต้นเฉพาะ alwaysOpen · อาคารอื่นปลดเมื่อทุกคนมีเตียง (ความจุเตียงของอาคารที่เสร็จ ≥ จำนวนคน) แล้วจดลง history 'shelter' ครั้งเดียว */
-export const OPENING = { shelterFirst: false, openStage: 1, alwaysOpen: ['campfire', 'tent'] };
+export const OPENING = { shelterFirst: false, openStage: 1, alwaysOpen: ['tent'] };
 
 /** จุดเริ่มเกม : กองของติดตัว (hub) วางบนช่องที่ราบ · ของติดตัวอยู่ใน stock ของกอง */
 export const START = {
@@ -310,7 +327,7 @@ export const STOCKPILE = { wood: 24, clay: 12, stone: 12 };
 
 /** กองไฟ : ติดเฉพาะช่วงมืด (ช่วงเดียวกับ TORCH) · กลางวันพักไฟ ไม่ไหม้ ไม่กินฟืน ท่อนที่ไหม้ค้างเก็บไว้ต่อคืนถัดไป
  *  burnPerDay = ท่อนที่ไหม้ต่อ 24 ชม. ของเวลาที่ไฟติด (คืนหนึ่งมืด 10 ชม. จึงใช้ราว 0.42 เท่าของค่านี้) */
-export const FIRE = { capacity: 8, burnPerDay: { spring: 2, summer: 1, rain: 2, winter: 4 } };
+export const FIRE = { keep: 3, capacity: 8, burnPerDay: { spring: 2, summer: 1, rain: 2, winter: 4 } };
 
 /** แปลงปลูก : โตวันละ farmMult ของฤดู (ไม่มีคนดูแล = ครึ่งเดียว) สุกเมื่อสะสมถึง growDays */
 export const FARM = { growDays: 4, sowHours: 8, tendHoursPerDay: 2, harvestHours: 10, yield: 36 };

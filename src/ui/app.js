@@ -268,7 +268,7 @@ function previewNotice() {
   if (kind === 'shelter') w.history.push({ tick: w.tick, type: 'shelter', building: 'tent', unlocks: ['campfire', 'kiln', 'watchtower'] });
   if (kind === 'extinct') w.people = [];
   if (kind === 'dark') {
-    for (const s of w.sites) if (s.type === 'campfire') { s.stock.wood = 0; s.prod.burn = 0; s.lit = false; }
+    for (const s of w.sites) if (s.type === 'campfire' || s.type === 'camp_pile') { s.stock.wood = 0; s.prod.burn = 0; s.lit = false; }
     w.sites[0].stock.food = 4;
   }
 }

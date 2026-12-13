@@ -5,10 +5,10 @@ import { BIOME_TILES, BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASE
 import { addStep, canStep, clearRouteCache, findRouteAvoiding, hasSite, hexDist, isWalkable, neighbor, revealAround, stepCost } from './map.js';
 import { CREATURE, THREAT_STREAM, clockOf, lifeStageOf, makeCreature, rand, randInt } from './state.js';
 import { behaviorOf, foesOf, removePerson } from './agents.js';
-import { available, bump, consumeAt, consumeStored, deliver, findSink, isDone, ledgerAdd, natureOf, retireIfEmpty, roomFor, storedOf } from './sites.js';
+import { available, bump, consumeAt, consumeStored, deliver, findSink, isDone, isFireSite, ledgerAdd, natureOf, retireIfEmpty, roomFor, storedOf } from './sites.js';
 
 import { bedSites, perDay, pickEdge, spawnMigrants } from './life.js';
-export { assignHomes, birthsToday, dailyLife, demolishHome, migrationToday, moveHome, planHomes, setExpand, stepTeaching } from './life.js';   // ผู้ใช้เดิม import จาก hazards.js ได้ต่อ
+export { assignHomes, birthsToday, dailyLife, demolishHome, migrationToday, moveHome, planCamp, planHomes, upgradeCamp, setExpand, stepTeaching } from './life.js';   // ผู้ใช้เดิม import จาก hazards.js ได้ต่อ
 
 const EPS = 1e-9;
 const FOOD = 'food', HERB = 'herb', HIDE = 'hide', POTTERY = 'pottery', WINTER = 'winter', BRONZE_SPEAR = 'spear_brz';
@@ -22,10 +22,12 @@ export const DEATH_CAUSE = Object.freeze({ hunger: 'hunger', cold: 'cold', thirs
 
 const siteById = (w, id) => w.sites.find((s) => s.id === id) || null;
 const doneSites = (w, type) => w.sites.filter((s) => s.type === type && isDone(s) && !s.cancelled);
+/** กองไฟของหมู่บ้าน = แคมป์กลาง (K8 · กองไฟแยกเลิกใช้) */
+const fireSites = (w) => w.sites.filter((s) => isFireSite(s) && isDone(s) && !s.cancelled);
 const maxHpOf = (w, p) => LIFE_STAGES[lifeStageOf(w, p)].hp;
 const hubOf = (w) => w.sites.find((s) => s.type === START.hub);
 /** จุดรวมของหมู่บ้าน : กองไฟที่เสร็จแล้ว (ตัวแรก) ไม่มี = ถ้ำ */
-export const gatherSite = (w) => doneSites(w, 'campfire')[0] || hubOf(w);
+export const gatherSite = (w) => fireSites(w)[0] || hubOf(w);
 
 // ====================== มื้อเย็น ======================
 /** หน่วยอาหารที่คนทั้งหมู่บ้านต้องกินต่อวัน (ปัดขึ้น) · ใช้ตั้งเป้าอาหารที่กองไฟ */
@@ -69,7 +71,7 @@ function isHomeNow(w, p, spot) {
 /** ทุก tick : คนที่ถึงบ้านแล้ว (รวมแคมป์ค้างคืน) และยังไม่ได้กินวันนี้ กินที่นั่น (ไม่ใช่ช่วงตื่นเช้า · ได้ไม่ครบ = ลองใหม่ tick ถัดไป)
  *  บ้านไม่มีคลังของตัวเอง = ใช้กองไฟที่เสร็จ แล้วกองของติดตัวหรือคลังที่ใกล้ที่สุด (consumeStored เลือกที่ใกล้ตำแหน่งคนกิน) */
 export function stepMeals(w) {
-  const c = clockOf(w), day = c.minute < WAKE_MIN ? c.dayIndex - 1 : c.dayIndex, spot = gatherSite(w), fire = doneSites(w, 'campfire')[0] || null;   // หลังเที่ยงคืนยังนับเป็นวันเดิมจนถึงเช้า (ไม่กินซ้ำ · ผลวัน D ประเมินเช้า D+1)
+  const c = clockOf(w), day = c.minute < WAKE_MIN ? c.dayIndex - 1 : c.dayIndex, spot = gatherSite(w), fire = fireSites(w)[0] || null;   // หลังเที่ยงคืนยังนับเป็นวันเดิมจนถึงเช้า (ไม่กินซ้ำ · ผลวัน D ประเมินเช้า D+1)
   if (!spot) return;
   for (const p of w.people) {
     if (p.fedDay === day || behaviorOf(w, p) === BEHAVIOR_HOME) continue;
@@ -169,7 +171,7 @@ export function treatPatients(w) {
 /** งานประจำเช้า : เป้าอาหารที่กองไฟ · วางผ้าห่ม · (ตั้งแต่เช้าวันที่ 2) ประเมินเมื่อวานของทุกคน · คนที่ hp หมดตาย (หมอยารักษาต่อหลังแบ่งอาชีพ : treatPatients)
  *  วันแรกของเกมยังไม่มีเมื่อวานให้ประเมิน */
 export function dailyNeeds(w) {
-  const meals = mealsNeeded(w), eatAt = doneSites(w, 'campfire')[0];   // มื้อเย็นกินที่กองไฟแรก (stepMeals) : กองอื่นไม่ต้องกักอาหาร (K2 · ของเกินถูกขนกลับคลัง)
+  const meals = mealsNeeded(w), eatAt = doneSites(w, 'campfire')[0];   // กองไฟแยกของเซฟเก่า (แคมป์กลางกินจากคลังของตัวเอง)   // มื้อเย็นกินที่กองไฟแรก (stepMeals) : กองอื่นไม่ต้องกักอาหาร (K2 · ของเกินถูกขนกลับคลัง)
   for (const s of doneSites(w, 'campfire')) s.prod.meal = s === eatAt ? meals : 0;
   layBlankets(w);
   if (w.tick < GAME_META.ticksPerDay) return;
@@ -287,7 +289,7 @@ function threatCtx(w) {
   const clock = clockOf(w), at = UNITS.wildlife.activeAt;
   const walls = new Set(w.sites.filter((s) => BUILDINGS[s.type].blocksHostiles && isDone(s) && !s.cancelled).map((s) => s.tile));
   const scared = new Set();
-  for (const s of w.sites) if (s.type === 'campfire' && isDone(s) && s.lit) addDisc(w, scared, s.tile, BUILDINGS.campfire.scareWildlifeRadius);
+  for (const s of fireSites(w)) if (s.lit) addDisc(w, scared, s.tile, BUILDINGS[s.type].scareWildlifeRadius);
   for (const c of w.camps || []) addDisc(w, scared, c.tile, CAMP.scareRadius);   // แคมป์มีกองไฟอัตโนมัติ
   for (const p of w.people) if (p.torch) addDisc(w, scared, p.at, TORCH.scareRadius);   // คนถือคบเพลิง
   const wildActive = (at.includes('night') && clock.phase === NIGHT_PHASE.id) || (at.includes('winter') && clock.season === 'winter');

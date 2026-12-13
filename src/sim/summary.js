@@ -1,6 +1,6 @@
 // summary.js — ทางอ่านโลกทางเดียวของ render / ui / บอท : buildRenderSnapshot · buildWorldSummary
 // Pure JS · import ได้เฉพาะใน src/sim · ไม่เปลี่ยนโลก · รูปของผลลัพธ์ตาม docs/settlers/DESIGN.md หัวข้อ 10
-import { BIOME_TILES, BUILDINGS, FARM, FARM_SOW, HOMES, LIFE_STAGES, RESOURCES, SEASONS, STAGES, START, UNITS, WORK_ZONE } from './gameDb.js';
+import { BIOME_TILES, BUILDINGS, FARM, FARM_SOW, HOMES, HUB, LIFE_STAGES, POLICIES, RESOURCES, ROLE_GROUP, SEASONS, STAGES, START, UNITS, WORK_ZONE } from './gameDb.js';
 import { ageOf, clockOf, isDark, lifeStageOf } from './state.js';
 import { foesOf } from './agents.js';
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList, zoneMask } from './wildlife.js';
@@ -8,7 +8,7 @@ import { waterShort, weatherToday } from './hazards.js';
 import { farmTask, fieldKind, gardenAction, gardenKeepers, gardenView, hasGarden, paddyView } from './fields.js';
 import { appealOf } from './life.js';
 import { reachFromStart } from './map.js';
-import { blockedBy, canPlace, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress, siteBeds } from './sites.js';
+import { blockedBy, campInfo, canPlace, isFireSite, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, roomFor, storageCapOf, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress, siteBeds } from './sites.js';
 
 const publicClock = (w) => {
   const { year, season, day, minute, phase, light } = clockOf(w);
@@ -52,7 +52,7 @@ export function buildRenderSnapshot(w) {
     })),
     animals: w.animals.filter((a) => w.vis[a.at] === 1 || w.vis[a.to] === 1).map((a) => ({ id: a.id, type: a.type, look: a.look, at: a.at, to: a.to, t: a.moveT, pose: a.state, carry: !!a.carry })),
     sites: w.sites.filter((s) => !s.cancelled).map((s) => ({
-      id: s.id, type: s.type, tile: s.tile, face: s.face ?? null, stage: s.stage, progress: progressOf(s),
+      id: s.id, type: s.type, tile: s.tile, face: s.face ?? null, level: s.type === START.hub ? s.level || 1 : 0, stage: s.stage, progress: progressOf(s),
       need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked, garden: gardenView(s),
     })),
     wildlife: wildlifeSnapshot(w),
@@ -97,7 +97,7 @@ function bedsOf(w) {
 }
 
 function fireOf(w) {
-  const fires = w.sites.filter((s) => isDone(s) && s.type === 'campfire');
+  const fires = w.sites.filter((s) => isDone(s) && !s.cancelled && isFireSite(s));
   return { lit: fires.some((s) => s.lit), fuel: fires.some(fireHasFuel), wood: fires.reduce((sum, s) => sum + (s.stock.wood || 0), 0) };   // fuel = มีฟืนให้ติดคืนนี้ (กลางวันพักไฟ lit = false)
 }
 
@@ -113,6 +113,7 @@ function goalRows(w, stats) {
   const rows = [];
   if (g.minYear) rows.push({ key: 'minYear', have: stats.year, need: g.minYear });
   if (g.minPop) rows.push({ key: 'minPop', have: stats.pop, need: g.minPop });
+  if (g.campLevel) rows.push({ key: 'campLevel', have: campInfo(w).level, need: g.campLevel });
   for (const [id, n] of Object.entries(g.buildings || {})) {
     rows.push({ key: `building:${id}`, have: w.sites.filter((s) => s.type === id && isDone(s)).length, need: n });
   }
@@ -130,7 +131,7 @@ export function stageGoalRows(w) {
 /** อาคารที่วางได้ตามด่านปัจจุบัน (ไม่นับถ้ำเริ่มต้นที่ผู้เล่นสร้างเองไม่ได้ · ก่อนที่พักหลังแรกเสร็จ เหลือเฉพาะที่พักด่านแรก) */
 /** บ้านเป็นงานของชาวบ้าน (HOMES.playerPlaces ปิด) : ผู้เล่นวางอาคารที่มีเตียงไม่ได้ */
 const selfBuiltType = (id) => !HOMES.playerPlaces && !!BUILDINGS[id]?.beds;
-const unlockedOf = (w) => Object.values(BUILDINGS).filter((b) => b.id !== START.hub && b.stage <= w.stage && !b.auto && !lockedByShelter(w, b.id) && !selfBuiltType(b.id)).map((b) => b.id);
+const unlockedOf = (w) => Object.values(BUILDINGS).filter((b) => b.id !== START.hub && b.stage <= w.stage && !b.auto && !b.retired && !lockedByShelter(w, b.id) && !selfBuiltType(b.id)).map((b) => b.id);
 
 /** ศัตรูที่อยู่ในโลกตอนนี้ [{ type, n }] (คนป่านับเมื่อเป็นศัตรู) เรียงตามชื่อชนิด */
 function threatsOf(w) {
@@ -152,7 +153,7 @@ function historyOf(w) {
 
 // ====================== คำเตือน ======================
 /** ชนิดคำเตือน (strings.js ใช้เป็นคีย์ข้อความ) */
-export const WARNING = Object.freeze({ fireOut: 'fire_out', foodLow: 'food_low', noBed: 'no_bed', waterShort: 'water_short', foe: 'foe', stalled: 'stalled', shortHands: 'short_hands', oreMissed: 'ore_missed' });
+export const WARNING = Object.freeze({ fireOut: 'fire_out', foodLow: 'food_low', noBed: 'no_bed', waterShort: 'water_short', foe: 'foe', stalled: 'stalled', shortHands: 'short_hands', oreMissed: 'ore_missed', storeFull: 'store_full', policyIdle: 'policy_idle' });
 /** อาหารเหลือน้อยกว่านี้ (วัน) = เตือน */
 const FOOD_WARN_DAYS = 2;
 const COLD = 'cold', DROUGHT = 'drought';
@@ -162,7 +163,7 @@ const seasonAhead = (w, n) => SEASONS[(clockOf(w).seasonIndex + n) % SEASONS.len
  *  ไฟดับ : มีกองไฟที่เสร็จแล้วแต่ไม่มีฟืนสักกอง (กลางวันพักไฟไม่นับ) · อาหาร < 2 วัน · คนไม่มีเตียงเมื่อฤดูถัดไปคือฤดูหนาว · โอ่งไม่พอเมื่อฤดูนี้หรือถัดไปคือฤดูแล้ง · ศัตรูอยู่ในช่องที่มองเห็น
  *  stalled : งานก่อสร้างรอของที่ไม่มีใครทำ { building, res, why, from } (ทีละแถวต่อ site) · short_hands : อาคารที่ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนั้น { roles } (ผู้ใหญ่ไม่พอ) */
 function warningsOf(w, foodDays) {
-  const out = [], fires = w.sites.filter((s) => isDone(s) && !s.cancelled && s.type === 'campfire');
+  const out = [], fires = w.sites.filter((s) => isDone(s) && !s.cancelled && isFireSite(s));
   if (fires.length && !fires.some(fireHasFuel)) out.push({ kind: WARNING.fireOut, tile: fires[0].tile });
   if (w.people.length && foodDays < FOOD_WARN_DAYS) out.push({ kind: WARNING.foodLow });
   if (seasonAhead(w, 1).hazard === COLD && w.people.some((p) => p.home === null)) out.push({ kind: WARNING.noBed });
@@ -170,7 +171,22 @@ function warningsOf(w, foodDays) {
   if (dry && waterShort(w, dry)) out.push({ kind: WARNING.waterShort });
   const foe = foesOf(w).find((a) => w.vis[a.at] === 1);
   if (foe) out.push({ kind: WARNING.foe, tile: foe.at });
-  return [...out, ...stallWarnings(w), ...handsWarning(w), ...oreWarning(w)];
+  return [...out, ...storeWarning(w), ...policyWarning(w), ...stallWarnings(w), ...handsWarning(w), ...oreWarning(w)];
+}
+/** คลังใกล้เต็ม (HUB.warnAt) : state = upgrading (ชาวบ้านกำลังขยายแคมป์) · locked (ระดับถัดไปรอด่าน stage) · waiting (รอเช้าวันใหม่) · max (เต็มขั้น สร้างคลังเพิ่ม) */
+function storeWarning(w) {
+  const c = campInfo(w);
+  if (!c.hub || c.fill < HUB.warnAt) return [];
+  const need = c.next ? BUILDINGS[c.next.up].stage : null;
+  const state = c.upgrading ? 'upgrading' : !c.next ? 'max' : w.stage < need ? 'locked' : 'waiting';
+  return [{ kind: WARNING.storeFull, tile: c.hub.tile, state, stage: need, level: c.level }];
+}
+/** นโยบายที่เน้นกลุ่มงานหนึ่ง แต่ไม่มีใครได้ทำงานกลุ่มนั้นเลย : why = no_room (อาหาร : คลังไม่มีที่วางอาหาร) · no_work (ไม่มีอาคารหรืองานของกลุ่มนี้) */
+function policyWarning(w) {
+  const wt = POLICIES[w.policy].weights, group = Object.keys(wt).sort((a, b) => wt[b] - wt[a])[0];
+  if (wt[group] <= 1 || w.people.some((p) => p.role && ROLE_GROUP[p.role] === group)) return [];
+  const noRoom = group === 'food' && w.sites.filter((s) => isDone(s) && !s.cancelled && BUILDINGS[s.type].storageCap).every((s) => roomFor(s, 'food') < 1);
+  return [{ kind: WARNING.policyIdle, policy: w.policy, why: noRoom ? 'no_room' : 'no_work' }];
 }
 /** ทุกกระท่อมนักหาแร่เคาะครบเขตแล้วแต่ยังไม่เจอแร่ครบ : ชี้ไปกระท่อมแรก */
 function oreWarning(w) {
@@ -190,12 +206,19 @@ function handsWarning(w) {
   return list.length ? [{ kind: WARNING.shortHands, tile: siteOf(w, list[0].site).tile, roles: list.map((x) => x.role) }] : [];
 }
 
+/** แคมป์กลาง : ระดับ ชื่อ ที่เก็บ ระดับถัดไป (ชื่อ ราคา ด่านที่ปลด) งานขยายที่ค้าง */
+function campView(w) {
+  const c = campInfo(w), up = c.next && BUILDINGS[c.next.up];
+  return { level: c.level, name: HUB.levels[c.level - 1].name, cap: c.hub ? storageCapOf(c.hub) : 0, held: c.held, fill: c.fill, upgrading: c.upgrading ? c.upgrading.id : null, locked: !!up && w.stage < up.stage,
+    next: up ? { level: c.level + 1, name: c.next.name, cost: { ...up.cost }, stage: up.stage, cap: c.next.cap } : null };
+}
+
 export function buildWorldSummary(w) {
   const clock = publicClock(w), stock = stockOf(w), pop = popOf(w), need = foodPerDay(w);
   const stageDef = STAGES.find((s) => s.id === w.stage) || STAGES[STAGES.length - 1];
   return {
     clock, policy: w.policy, pop, stock,
-    stockCap: storages(w).reduce((sum, s) => sum + BUILDINGS[s.type].storageCap, 0),
+    stockCap: storages(w).reduce((sum, s) => sum + storageCapOf(s), 0), camp: campView(w),
     foodDays: need > 0 ? stock.food / need : 0, beds: bedsOf(w), fire: fireOf(w),
     stage: { id: stageDef.id, name: stageDef.name, goals: goalRows(w, { year: clock.year, pop: pop.total, stock }) },
     unlocked: unlockedOf(w), selfBuilt: !HOMES.playerPlaces, expandStop: !!w.expandStop, shelterFirst: !shelterReady(w), warnings: warningsOf(w, need > 0 ? stock.food / need : 0), threats: threatsOf(w), tribe: tribeOf(w), history: historyOf(w),
@@ -244,12 +267,13 @@ function cycleOf(s) {
 export function siteCard(w, id) {
   const s = w.sites.find((x) => x.id === id);
   if (!s) return null;
-  const def = BUILDINGS[s.type];
+  const def = BUILDINGS[s.type], hub = s.type === START.hub;
   return {
-    id: s.id, type: s.type, name: def.name, tile: s.tile, stage: s.stage, progress: stageProgress(s),
+    camp: hub ? campView(w) : null,   // แคมป์กลาง : ระดับ ที่เก็บ ระดับถัดไป (การ์ดแสดงและปุ่มขยาย)
+    id: s.id, type: s.type, name: hub ? HUB.levels[(s.level || 1) - 1].name : def.name, tile: s.tile, stage: s.stage, progress: stageProgress(s),
     cost: { ...def.cost }, need: stageNeed(s), stock: { ...s.stock }, coming: { ...s.coming },
     workers: s.workers.length, blocked: blockedBy(s), cancelled: s.cancelled, done: isDone(s),
-    lit: isDone(s) && s.lit, fuel: s.type === 'campfire' && fireHasFuel(s), crop: isDone(s) ? s.crop : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
+    lit: isDone(s) && s.lit, fuel: isFireSite(s) && fireHasFuel(s), crop: isDone(s) ? s.crop : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
     zone: WORK_ZONE[s.type] ? [...(s.zone || [])] : [],   // เขตทำงาน (idx ช่อง) ของอาคารที่เลือกเขตได้ · ว่าง = ทั่วรัศมี
     waits: constructionWaits(w).filter((x) => x.site === s.id).map(({ res, n, why, building }) => ({ res, n, why, building })),   // ของที่งานก่อสร้างรอและเหตุ
     noHands: lacksHands(w, s),   // ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนี้ (ผู้ใหญ่ไม่พอ)
