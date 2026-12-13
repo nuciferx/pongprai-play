@@ -256,13 +256,14 @@ function fillRole(adults, taken, role, quota) {
 
 /** คนประจำอาคาร (staffNeeds : [[role, first, extra]]) : รอบแรกหนึ่งคนต่ออาชีพเร่ง (urgentRoles : ผลิตของที่งานก่อสร้างรอ · นักหาแร่ · กระท่อมคนตัดไม้ 4 หลังจึงไม่กินโควตาจนช่างฟอกหนังไม่ได้สักคน) รอบสองคนแรกของทุกอาคาร แล้วรอบสามเติม slots ที่เหลือ · ผู้ใหญ่ที่เป็นคนประจำได้ไม่เกิน budget · อาหารใกล้หมดเติมเฉพาะ FOOD_TIME_STAFF */
 function fillStaff(w, adults, elders, taken) {
-  const needs = staffNeeds(w).filter(([role]) => !foodUrgent(w) || FOOD_TIME_STAFF.includes(role));
+  const urgent = urgentRoles(w);   // อาชีพที่งานก่อสร้างรอของอยู่ : คนแรกยังทำแม้อาหารใกล้หมด (ไม่งั้นบ้านค้างรอดินตลอด)
+  const tight = foodUrgent(w), foodTime = (role) => !tight || FOOD_TIME_STAFF.includes(role);
+  const needs = staffNeeds(w).filter(([role]) => foodTime(role) || urgent.includes(role));
   const budget = adults.length - Math.floor(adults.length * STAFF_SPARE_SHARE);
   const used = () => adults.filter((p) => taken.has(p.id)).length;
-  const urgent = urgentRoles(w);
   for (const pass of [0, 1, 2]) {
     for (const [role, first, extra] of needs) {
-      if (pass === 0 && !urgent.includes(role)) continue;
+      if ((pass === 0 && !urgent.includes(role)) || (pass > 0 && !foodTime(role))) continue;
       const want = pass === 0 ? 1 : pass === 1 ? first : first + extra, have = [...taken.values()].filter((r) => r === role).length;
       const n = role === ROLE_HEALER ? want - have : Math.min(want - have, budget - used());
       if (n <= 0) continue;
@@ -312,8 +313,8 @@ function nearestRequest(w, p, reqs, spare) {
 /** งานช่างที่ใกล้ที่สุดตามเส้นทาง (site ที่ยังมีที่ว่างช่างและไปถึงได้) · ไม่มี = null */
 function pickBuild(w, p) {
   const reqs = workRequests(w).filter((r) => r.role === ROLE_BUILDER), spare = (r, site) => r.free - claimsOn(w, site, p);
-  const isSelf = (r) => !!siteOf(w, r.site).selfBuilt;   // บ้านที่ชาวบ้านสร้างเอง : ทำเมื่อไม่มีอาคารที่ผู้เล่นสั่งให้ทำ (HOUSING ข้อ 6)
-  const best = nearestRequest(w, p, reqs.filter((r) => !isSelf(r)), spare) || nearestRequest(w, p, reqs.filter(isSelf), spare);
+  const isSelf = (r) => !!siteOf(w, r.site).selfBuilt;   // ที่พักที่ชาวบ้านสร้างเอง : ทำให้เสร็จก่อนอาคารอื่น   // บ้านที่ชาวบ้านสร้างเอง : ทำเมื่อไม่มีอาคารที่ผู้เล่นสั่งให้ทำ (HOUSING ข้อ 6)
+  const best = nearestRequest(w, p, reqs.filter(isSelf), spare) || nearestRequest(w, p, reqs.filter((r) => !isSelf(r)), spare);
   return best ? { kind: 'build', site: best.site } : null;
 }
 

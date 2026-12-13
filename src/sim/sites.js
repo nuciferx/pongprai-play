@@ -442,7 +442,7 @@ const productionShortage = (w, res) => w.sites.reduce((n, s) => n + (isWorking(s
 const priorityOf = (kind) => HAUL.priority.indexOf(kind);
 /** บ้านที่ชาวบ้านสร้างเอง (site.selfBuilt) อยู่ท้ายคำขอ : อาคารที่ผู้เล่นสั่งได้ช่างและของก่อนเสมอ (HOUSING ข้อ 6) · 1 = ท้าย 0 = ปกติ */
 const selfBuiltIds = (w) => new Set(w.sites.filter((s) => s.selfBuilt).map((s) => s.id));
-const selfLast = (self, id) => (self.has(id) ? 1 : 0);
+const homeFirst = (self, id) => (self.has(id) ? 0 : 1);   // ที่พักก่อนอย่างอื่น (เจ้าของเกม 2026-12-13)
 
 function buildRequests(s) {
   const out = [];
@@ -480,7 +480,7 @@ export function haulRequests(w) {
   const reqs = [];
   for (const s of w.sites) reqs.push(...buildRequests(s), ...inputRequests(w, s), ...storeRequests(s));
   const key = (r) => (r.to ?? r.from), self = selfBuiltIds(w);
-  return reqs.sort((a, b) => priorityOf(a.kind) - priorityOf(b.kind) || selfLast(self, key(a)) - selfLast(self, key(b)) || key(a) - key(b) || a.res.localeCompare(b.res));
+  return reqs.sort((a, b) => priorityOf(a.kind) - priorityOf(b.kind) || homeFirst(self, key(a)) - homeFirst(self, key(b)) || key(a) - key(b) || a.res.localeCompare(b.res));
 }
 
 /** คำขอแรงงาน : [{ kind, site, role, free }] · clear = site ที่ยังไม่เริ่ม/กำลังถางที่ · build = ขั้น framing/finishing ที่วัสดุครบ (ไม่ครบ = ไม่ขอช่าง)
@@ -496,7 +496,7 @@ export function workRequests(w) {
   }
   reqs.push(...staffRequests(w));
   const self = selfBuiltIds(w);
-  return reqs.sort((a, b) => selfLast(self, a.site) - selfLast(self, b.site) || a.site - b.site);
+  return reqs.sort((a, b) => homeFirst(self, a.site) - homeFirst(self, b.site) || a.site - b.site);
 }
 
 /** ใกล้ที่สุดตามเส้นทางเดินจริงจาก nearTile ในหมู่ cands : เรียงด้วยระยะเส้นตรง (hexDist) ก่อน แล้วหาเส้นทางเฉพาะตัวที่ไปถึงได้ไม่เกิน PATH_CANDIDATES ตัว
