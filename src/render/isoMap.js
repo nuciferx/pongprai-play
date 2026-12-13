@@ -35,7 +35,7 @@ export const SCATTER = Object.freeze({ treeSpread: 0.32, treeScaleMin: 0.9, tree
 /** สไปรต์ของอาคารตามชนิดใน gameDb (DESIGN 11) : key = ไฟล์ใน assets/sprites · scale = ขนาดเทียบสไปรต์ 64 */
 export const SITE_SPRITE = Object.freeze({
   campfire: { key: 'campfire', scale: 0.95 }, kiln: { key: 'kiln', scale: 0.9 },
-  tent: { key: 'house0', scale: 0.85 }, gable_house: { key: 'house3', scale: 0.85 },
+  tent: { key: 'house0', scale: 0.85 }, gable_house: { key: 'house3', scale: 0.85 }, family_house: { key: 'house3', scale: 0.95 },
   storehouse: { key: 'granary', scale: 0.9 }, pen: { key: 'pen', scale: 0.9 },
 });
 export const SITE_SPRITE_DEFAULT = Object.freeze({ key: 'invention', scale: 0.85 });

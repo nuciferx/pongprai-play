@@ -8,7 +8,7 @@ import { behaviorOf, foesOf, removePerson } from './agents.js';
 import { available, bump, consumeAt, consumeStored, deliver, findSink, isDone, ledgerAdd, natureOf, retireIfEmpty, roomFor, storedOf } from './sites.js';
 
 import { bedSites, perDay, pickEdge, spawnMigrants } from './life.js';
-export { assignHomes, birthsToday, dailyLife, migrationToday, stepTeaching } from './life.js';   // ผู้ใช้เดิม import จาก hazards.js ได้ต่อ
+export { assignHomes, birthsToday, dailyLife, demolishHome, migrationToday, moveHome, planHomes, setExpand, stepTeaching } from './life.js';   // ผู้ใช้เดิม import จาก hazards.js ได้ต่อ
 
 const EPS = 1e-9;
 const FOOD = 'food', HERB = 'herb', HIDE = 'hide', POTTERY = 'pottery', WINTER = 'winter', BRONZE_SPEAR = 'spear_brz';
@@ -169,8 +169,8 @@ export function treatPatients(w) {
 /** งานประจำเช้า : เป้าอาหารที่กองไฟ · วางผ้าห่ม · (ตั้งแต่เช้าวันที่ 2) ประเมินเมื่อวานของทุกคน · คนที่ hp หมดตาย (หมอยารักษาต่อหลังแบ่งอาชีพ : treatPatients)
  *  วันแรกของเกมยังไม่มีเมื่อวานให้ประเมิน */
 export function dailyNeeds(w) {
-  const meals = mealsNeeded(w);
-  for (const s of doneSites(w, 'campfire')) s.prod.meal = meals;
+  const meals = mealsNeeded(w), eatAt = doneSites(w, 'campfire')[0];   // มื้อเย็นกินที่กองไฟแรก (stepMeals) : กองอื่นไม่ต้องกักอาหาร (K2 · ของเกินถูกขนกลับคลัง)
+  for (const s of doneSites(w, 'campfire')) s.prod.meal = s === eatAt ? meals : 0;
   layBlankets(w);
   if (w.tick < GAME_META.ticksPerDay) return;
   const yesterday = clockOf(w).dayIndex - 1, past = seasonOf(w.tick - GAME_META.ticksPerDay);

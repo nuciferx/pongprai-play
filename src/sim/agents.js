@@ -311,8 +311,9 @@ function nearestRequest(w, p, reqs, spare) {
 
 /** งานช่างที่ใกล้ที่สุดตามเส้นทาง (site ที่ยังมีที่ว่างช่างและไปถึงได้) · ไม่มี = null */
 function pickBuild(w, p) {
-  const reqs = workRequests(w).filter((r) => r.role === ROLE_BUILDER);
-  const best = nearestRequest(w, p, reqs, (r, site) => r.free - claimsOn(w, site, p));
+  const reqs = workRequests(w).filter((r) => r.role === ROLE_BUILDER), spare = (r, site) => r.free - claimsOn(w, site, p);
+  const isSelf = (r) => !!siteOf(w, r.site).selfBuilt;   // บ้านที่ชาวบ้านสร้างเอง : ทำเมื่อไม่มีอาคารที่ผู้เล่นสั่งให้ทำ (HOUSING ข้อ 6)
+  const best = nearestRequest(w, p, reqs.filter((r) => !isSelf(r)), spare) || nearestRequest(w, p, reqs.filter(isSelf), spare);
   return best ? { kind: 'build', site: best.site } : null;
 }
 

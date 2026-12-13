@@ -43,7 +43,33 @@ export const occupiedTiles = (w) => new Set([...w.sites.flatMap((s) => siteSpan(
 
 // ====================== เปิดเกม : กองไฟกับกระโจมก่อน อาคารอื่นปลดเมื่อทุกคนมีเตียง (H1 · H15) ======================
 /** เตียงทั้งหมดของอาคารที่เสร็จแล้ว (ไม่นับที่ถูกยกเลิก) */
-const bedCapacity = (w) => w.sites.reduce((n, s) => n + (isDone(s) && !s.cancelled ? BUILDINGS[s.type].beds || 0 : 0), 0);
+const bedCapacity = (w) => w.sites.reduce((n, s) => n + siteBeds(s), 0);
+
+/** เตียงของ site : เสร็จแล้ว = beds ของชนิด · กำลังยกระดับ (upgradeFrom) = beds ของระดับเดิม (ครอบครัวนอนที่เดิมระหว่างสร้าง) · อื่น ๆ = 0 */
+export const siteBeds = (s) => (s.cancelled ? 0 : isDone(s) ? BUILDINGS[s.type].beds || 0 : s.upgradeFrom ? BUILDINGS[s.upgradeFrom].beds || 0 : 0);
+
+/** ยกระดับบ้านที่ช่องเดิม (K5) : ชนิดใหม่เริ่มที่ขั้น framing (ไม่ต้องถางที่) · ครอบครัวนอนที่เดิมระหว่างสร้าง (siteBeds) · ของในบ้านคงอยู่ */
+export function startUpgrade(w, site, to) {
+  site.upgradeFrom = site.type;
+  site.type = to;
+  site.stage = STAGE_FRAMING;
+  site.progress = 0;
+  site.need = { ...BUILDINGS[to].cost };
+  site.workers = [];
+  w.rolesDirty = true;
+}
+
+/** ยกเลิกการยกระดับ : กลับเป็นบ้านระดับเดิมที่เสร็จแล้ว · วัสดุที่ขนมาแล้วกลายเป็นของเกินให้ขนกลับคลัง */
+function revertUpgrade(w, site) {
+  site.type = site.upgradeFrom;
+  delete site.upgradeFrom;
+  site.stage = STAGE_DONE;
+  site.progress = 0;
+  site.need = {};
+  site.workers = [];
+  w.rolesDirty = true;
+  return { ok: true, siteId: site.id };
+}
 
 /** ทุกคนมีเตียงหรือยัง (เตียงพอกับจำนวนคน) · บันทึกเก่าที่ผ่านด่านแรกไปแล้ว ไม่ล็อกย้อน */
 export const shelterReady = (w) => !OPENING.shelterFirst || w.shelterDone === true || w.stage > OPENING.openStage || bedCapacity(w) >= w.people.length;
@@ -129,6 +155,7 @@ export function cancelSite(w, siteId) {
   const site = siteById(w, siteId);
   if (!site || site.cancelled) return { ok: false, reason: CANCEL_REASON.noSite };
   if (isDone(site)) return { ok: false, reason: CANCEL_REASON.alreadyDone };
+  if (site.upgradeFrom) return revertUpgrade(w, site);
   site.cancelled = true;
   site.workers = [];
   retireIfEmpty(w, site);
@@ -228,6 +255,7 @@ function consume(w, site) {
 function onBuilt(w, site) {
   site.need = {};
   site.workers = [];
+  delete site.upgradeFrom;
   w.rolesDirty = true;   // อาคารใหม่อาจต้องมีคนประจำ และช่างว่างลง : แบ่งอาชีพใหม่ทันที (step.js)
   if (BUILDINGS[site.type].beds) { w.homesDirty = true; noteShelter(w); }
   clearRouteCache(w);
@@ -412,6 +440,9 @@ const productionShortage = (w, res) => w.sites.reduce((n, s) => n + (isWorking(s
 
 // ====================== คำขอให้ agents ======================
 const priorityOf = (kind) => HAUL.priority.indexOf(kind);
+/** บ้านที่ชาวบ้านสร้างเอง (site.selfBuilt) อยู่ท้ายคำขอ : อาคารที่ผู้เล่นสั่งได้ช่างและของก่อนเสมอ (HOUSING ข้อ 6) · 1 = ท้าย 0 = ปกติ */
+const selfBuiltIds = (w) => new Set(w.sites.filter((s) => s.selfBuilt).map((s) => s.id));
+const selfLast = (self, id) => (self.has(id) ? 1 : 0);
 
 function buildRequests(s) {
   const out = [];
@@ -448,8 +479,8 @@ function inputRequests(w, s) {
 export function haulRequests(w) {
   const reqs = [];
   for (const s of w.sites) reqs.push(...buildRequests(s), ...inputRequests(w, s), ...storeRequests(s));
-  const key = (r) => (r.to ?? r.from);
-  return reqs.sort((a, b) => priorityOf(a.kind) - priorityOf(b.kind) || key(a) - key(b) || a.res.localeCompare(b.res));
+  const key = (r) => (r.to ?? r.from), self = selfBuiltIds(w);
+  return reqs.sort((a, b) => priorityOf(a.kind) - priorityOf(b.kind) || selfLast(self, key(a)) - selfLast(self, key(b)) || key(a) - key(b) || a.res.localeCompare(b.res));
 }
 
 /** คำขอแรงงาน : [{ kind, site, role, free }] · clear = site ที่ยังไม่เริ่ม/กำลังถางที่ · build = ขั้น framing/finishing ที่วัสดุครบ (ไม่ครบ = ไม่ขอช่าง)
@@ -464,7 +495,8 @@ export function workRequests(w) {
     else if (!blockedBy(s)) reqs.push({ kind: 'build', site: s.id, role: 'builder', free });
   }
   reqs.push(...staffRequests(w));
-  return reqs.sort((a, b) => a.site - b.site);
+  const self = selfBuiltIds(w);
+  return reqs.sort((a, b) => selfLast(self, a.site) - selfLast(self, b.site) || a.site - b.site);
 }
 
 /** ใกล้ที่สุดตามเส้นทางเดินจริงจาก nearTile ในหมู่ cands : เรียงด้วยระยะเส้นตรง (hexDist) ก่อน แล้วหาเส้นทางเฉพาะตัวที่ไปถึงได้ไม่เกิน PATH_CANDIDATES ตัว

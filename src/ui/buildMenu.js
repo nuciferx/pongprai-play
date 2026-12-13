@@ -2,7 +2,7 @@
 // อ่านโลกผ่าน buildWorldSummary / placementMask · เปลี่ยนโลกผ่าน deps.run(command) เท่านั้น · ไฮไลต์ช่อง วงรัศมี และเงาอาคารวาดโดย render ผ่าน deps.setOverlay (2D หรือ 3D)
 // เลือกช่อง : แตะช่องเขียวครั้งแรก = เลือก (ทอง + วงรัศมี) · แตะช่องเดิมซ้ำ = วาง · Esc หรือคลิกขวา = ยกเลิก
 import { BUILDINGS, RESOURCES, START, WORK_ZONE } from '../sim/gameDb.js';
-import { buildWorldSummary, placementBlock, placementMask, siteCard, zoneMask } from '../sim/summary.js';
+import { buildWorldSummary, homeMoveMask, placementBlock, placementMask, siteCard, zoneMask } from '../sim/summary.js';
 import { neighbor } from '../sim/map.js';
 import { buildingIconUrl, icon } from '../../assets/icons/icons.js';
 import { el, zoneLabel } from './modal.js';
@@ -11,7 +11,7 @@ import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, PLACE_BLOCK, REASON_TEXT, REASO
 /** หมวดของอาคารแต่ละชนิดในลิ้นชัก (คัมภีร์หัวข้อ 13 รอบ 3) · ที่เดียวของโปรเจกต์ · ไม่อยู่ในตาราง = หมวดส่วนกลาง
  *  รายการการ์ดอ่านจาก BUILDINGS ของ sim : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
 const TAB_OF = Object.freeze({
-  tent: 'shelter', gable_house: 'shelter',
+  tent: 'shelter', gable_house: 'shelter', family_house: 'shelter',
   farmstead: 'food', pen: 'food', hunter: 'food', fisher: 'food', salt_lick: 'food',
   woodcutter: 'raw', nursery: 'raw', clay_pit: 'raw', quarry: 'raw', prospector: 'raw', mine: 'raw', salt_works: 'raw',
   kiln: 'craft', smokehouse: 'craft', tannery: 'craft', charcoal_kiln: 'craft', smelter: 'craft', forge: 'craft',
@@ -46,7 +46,7 @@ function costRow(cost) {
 
 /** createBuildMenu(root, { getWorld(), run(cmd) → result, setOverlay(o), onZoneDone(siteId) }) → { tick(w), handleTile(tile), cancelPlacing(), toggle(), escape() → bool, isPlacing(), preview(id, tileIdx), focus(id), editZone(siteId) } */
 export function createBuildMenu(root, deps) {
-  const S = { open: false, edit: null, tab: TAB_START, sel: null, tile: -1, mask: null, block: '', msg: '', stage: -1, shelterFirst: null };
+  const S = { open: false, edit: null, move: null, tab: TAB_START, sel: null, tile: -1, mask: null, block: '', msg: '', stage: -1, shelterFirst: null };
   const launcher = el('button', 'build-open panel', TOUCH ? BUILD_UI.open : BUILD_UI.openKey), drawer = el('div', 'drawer panel'), hint = el('div', 'place-hint panel');
   const zoneOk = el('button', 'btn', BUILD_UI.zoneOk), zoneCancel = el('button', 'btn', BUILD_UI.zoneCancel);
   launcher.type = zoneOk.type = zoneCancel.type = 'button';
@@ -55,7 +55,8 @@ export function createBuildMenu(root, deps) {
   const nameOf = () => BUILDINGS[S.sel].name;
 
   function showHint() {
-    const text = S.msg || (S.sel ? S.block || BUILD_UI.pickTile(nameOf(), TOUCH) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
+    const pick = S.move !== null ? BUILD_UI.movePick : BUILD_UI.pickTile;
+    const text = S.msg || (S.sel ? S.block || pick(nameOf(), TOUCH) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
     hint.textContent = text;
     if (S.edit) hint.append(zoneOk, zoneCancel);
     hint.hidden = !text;
@@ -64,8 +65,9 @@ export function createBuildMenu(root, deps) {
   function overlay() {
     if (S.edit) return zoneOverlay();
     if (!S.sel) return deps.setOverlay();
-    S.mask = placementMask(deps.getWorld(), S.sel);
-    S.block = S.mask.some(Boolean) ? '' : blockText(deps.getWorld(), S.sel);
+    S.mask = S.move !== null ? homeMoveMask(deps.getWorld(), S.move) || new Uint8Array(0) : placementMask(deps.getWorld(), S.sel);
+    if (S.move !== null && !S.mask.length) return cancelPlacing();   // บ้านหายระหว่างเลือก
+    S.block = S.mask.some(Boolean) || S.move !== null ? '' : blockText(deps.getWorld(), S.sel);
     if (S.tile >= 0 && !S.mask[S.tile]) S.tile = -1;
     deps.setOverlay({ building: S.sel, mask: S.mask, sel: S.tile, radii: radiiOf(S.sel) });
   }
@@ -78,7 +80,7 @@ export function createBuildMenu(root, deps) {
     return f(BUILDINGS[id].name, { stage: w.stage, bridgeStage: BUILDINGS.bridge.stage, prospector: unlocked.includes('prospector') });
   }
 
-  function card(b, unlocked, shelterFirst) {
+  function card(b, unlocked, shelterFirst, selfBuilt) {
     const c = el('button', `bcard${b.id === S.sel ? ' sel' : ''}${unlocked ? '' : ' lock'}`, b.name);
     const img = el('img');
     img.src = buildingIconUrl(b.id);
@@ -87,7 +89,10 @@ export function createBuildMenu(root, deps) {
     c.prepend(img);
     if (BUILDING_PURPOSE[b.id]) c.append(el('div', 'why', BUILDING_PURPOSE[b.id]));
     if (unlocked) c.append(costRow(b.cost), ...(b.beds ? [el('div', 'muted', BUILD_UI.beds(b.beds))] : []));
-    else {
+    else if (selfBuilt) {   // บ้าน : แสดงไว้แต่กดวางไม่ได้ (HOMES.playerPlaces เปิดเมื่อจำเป็น)
+      c.append(el('div', 'cost', BUILD_UI.selfBuilt), el('div', 'muted', BUILD_UI.beds(b.beds)));
+      c.title = BUILD_UI.selfBuiltTip;
+    } else {
       const tip = shelterFirst ? BUILD_UI.shelterFirstTip : BUILD_UI.lockedTip(b.stage);
       c.append(el('div', 'cost', shelterFirst ? BUILD_UI.shelterFirst : BUILD_UI.lockedAt(b.stage)));
       c.title = tip;
@@ -169,7 +174,8 @@ export function createBuildMenu(root, deps) {
     if (!S.open) return;
     const sum = buildWorldSummary(deps.getWorld()), unlocked = new Set(sum.unlocked), strip = el('div', 'strip');
     const list = buildable().filter((b) => tabOf(b.id) === S.tab);
-    for (const b of list) strip.append(card(b, unlocked.has(b.id), sum.shelterFirst && b.stage <= deps.getWorld().stage));
+    const reached = (b) => b.stage <= deps.getWorld().stage;
+    for (const b of list) strip.append(card(b, unlocked.has(b.id), sum.shelterFirst && reached(b), sum.selfBuilt && !!b.beds && reached(b)));
     if (!list.length) strip.append(el('span', 'muted', BUILD_UI.empty));
     const close = el('button', 'btn', BUILD_UI.close);
     close.type = 'button';
@@ -190,6 +196,7 @@ export function createBuildMenu(root, deps) {
 
   function cancelPlacing() {
     if (S.edit) return exitZone('');
+    S.move = null;
     S.sel = null;
     S.tile = -1;
     S.msg = '';
@@ -201,10 +208,25 @@ export function createBuildMenu(root, deps) {
   function toggle() { if (S.open) closeDrawer(); else { S.open = true; render(); } }
 
   function tryPlace(idx) {
-    const r = deps.run({ type: 'place', building: S.sel, tile: idx });
+    const moving = S.move !== null, name = nameOf();
+    const r = deps.run(moving ? { type: 'move_home', site: S.move, tile: idx } : { type: 'place', building: S.sel, tile: idx });
     S.tile = -1;
-    say(r.ok ? BUILD_UI.placed(nameOf()) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
+    if (moving && r.ok) cancelPlacing();
+    say(r.ok ? (moving ? BUILD_UI.moved(name) : BUILD_UI.placed(name)) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
     overlay();
+  }
+
+  /** โหมดเลือกช่องใหม่ของบ้าน siteId (ปุ่ม "ย้ายบ้าน" ในการ์ด) : ช่องเขียวตามกติกาวางบ้าน · แตะซ้ำ = สั่งย้าย */
+  function moveHome(siteId) {
+    const card = siteCard(deps.getWorld(), siteId);
+    if (!card || !card.house) return;
+    S.open = false;
+    S.move = siteId;
+    S.sel = card.type;
+    S.tile = -1;
+    S.msg = '';
+    overlay();
+    render();
   }
 
   /** แตะช่องระหว่างโหมดเลือกช่อง · คืน true ถ้าโหมดนี้ใช้การแตะไปแล้ว */
@@ -232,7 +254,7 @@ export function createBuildMenu(root, deps) {
     if (!BUILDINGS[id]) return;
     S.open = true;
     S.tab = tabOf(id);
-    S.sel = id;
+    S.sel = buildWorldSummary(deps.getWorld()).unlocked.includes(id) ? id : null;   // บ้าน (ชาวบ้านสร้างเอง) : เปิดหมวดอย่างเดียว
     S.tile = tileIdx;
     overlay();
     render();
@@ -244,9 +266,9 @@ export function createBuildMenu(root, deps) {
     S.open = true;
     S.tab = tabOf(id);
     if (buildWorldSummary(deps.getWorld()).unlocked.includes(id)) return choose(id);
-    const stage = BUILDINGS[id].stage;
+    const stage = BUILDINGS[id].stage, reached = stage <= deps.getWorld().stage;
     cancelPlacing();
-    say(stage <= deps.getWorld().stage ? BUILD_UI.shelterFirstTip : BUILD_UI.lockedTip(stage));
+    say(!reached ? BUILD_UI.lockedTip(stage) : BUILDINGS[id].beds ? BUILD_UI.selfBuiltTip : BUILD_UI.shelterFirstTip);
   }
 
   /** Esc : ยกเลิกการเลือกช่องก่อน ไม่มีก็ปิดลิ้นชัก · คืน true ถ้ามีอะไรให้ปิด (app.js เรียก) */
@@ -259,5 +281,5 @@ export function createBuildMenu(root, deps) {
   zoneOk.addEventListener('click', saveZone);
   zoneCancel.addEventListener('click', () => exitZone(''));
   render();
-  return { tick, handleTile, cancelPlacing, toggle, escape, preview, focus, editZone, isPlacing: () => !!S.sel || !!S.edit };
+  return { tick, handleTile, cancelPlacing, toggle, escape, preview, focus, editZone, moveHome, isPlacing: () => !!S.sel || !!S.edit };
 }

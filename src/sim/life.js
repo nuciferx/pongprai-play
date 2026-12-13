@@ -1,23 +1,23 @@
 // life.js — ชีวิตของชาวบ้าน : จัดบ้าน (เตียงและครอบครัว) · โต แก่ เกิด ตาย ย้ายเข้า · ผู้สูงอายุสอนเด็ก (ใบ E2 · DESIGN 9 "ชีวิต")
 // ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ LIFE LIFE_STAGES ใน gameDb.js
-import { BUILDINGS, GAME_META, LIFE, LIFE_STAGES, NEEDS, SEASONS } from './gameDb.js';
-import { findRoute, hasSite, hexDist, isWalkable } from './map.js';
+import { BIOME_TILES, BUILDINGS, GAME_META, HOMES, LIFE, LIFE_STAGES, NEEDS, SEASONS } from './gameDb.js';
+import { edgeIndex, findRoute, hasSite, hexDist, isWalkable } from './map.js';
 import { ageOf, clockOf, lifeStageOf, makePerson, rand, randInt } from './state.js';
-import { consumeAt, consumeStored, isDone, staffNeeds, storedOf } from './sites.js';
+import { canPlace, consumeAt, consumeStored, isDone, occupiedTiles, placeSite, retireIfEmpty, siteBeds, staffNeeds, startUpgrade, storedOf } from './sites.js';
 import { DEATH_CAUSE, die, gatherSite } from './hazards.js';
 
 const FOOD = 'food', POSE_SIT = 'sit', POSE_WALK = 'walk', TRIBE_FRIENDLY = 'friendly', TOWNHALL = 'townhall';
 const siteById = (w, id) => w.sites.find((s) => s.id === id) || null;
 
-// ====================== บ้านและผ้าห่ม ======================
-/** บ้านที่ใช้ได้ : เสร็จแล้ว ไม่ถูกยกเลิก มีเตียง */
-export const bedSites = (w) => w.sites.filter((s) => isDone(s) && !s.cancelled && BUILDINGS[s.type].beds);
+// ====================== บ้านของครอบครัว (HOUSING ข้อ 4 · K1) ======================
+/** บ้านที่ใช้ได้ : มีเตียง (siteBeds · บ้านที่กำลังยกระดับยังนอนได้เท่าระดับเดิม) */
+export const bedSites = (w) => w.sites.filter((s) => siteBeds(s) > 0);
 const residentsOf = (w, site) => w.people.filter((p) => p.home === site.id);
 
-/** เตียงว่างของทุกบ้าน : Map siteId → จำนวน */
+/** เตียงว่างของทุกบ้าน : Map siteId → จำนวน (บ้านที่นอนเบียดเกินเตียง = ติดลบ) */
 function freeBeds(w) {
   const free = new Map();
-  for (const s of bedSites(w)) free.set(s.id, BUILDINGS[s.type].beds - residentsOf(w, s).length);
+  for (const s of bedSites(w)) free.set(s.id, siteBeds(s) - residentsOf(w, s).length);
   return free;
 }
 
@@ -26,6 +26,30 @@ const familiesOf = (w) => {
   for (const p of w.people) by.set(p.family, [...(by.get(p.family) || []), p]);
   return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([, members]) => members);
 };
+const famId = (family) => family[0].family;
+
+/** เจ้าของบ้าน (site.family) · ครอบครัวละหลังเดียว : บ้านที่มีคนอยู่ = ครอบครัวที่อยู่มากสุดที่ยังไม่มีบ้าน (คงเจ้าของเดิมถ้ายังอยู่ · เรียงบ้านที่ครอบครัวอยู่หนาแน่นก่อน)
+ *  บ้านว่าง = คงเจ้าของเดิมถ้าครอบครัวนั้นยังมีคนและยังไม่มีบ้านอื่น (บ้านที่เพิ่งเสร็จรอเจ้าของย้ายเข้า) · ที่เหลือ = ไม่มีเจ้าของ (null) */
+function refreshOwners(w) {
+  const alive = new Set(w.people.map((p) => p.family)), owned = new Set(), houses = bedSites(w);
+  const counts = new Map(houses.map((s) => {
+    const c = new Map();
+    for (const p of residentsOf(w, s)) c.set(p.family, (c.get(p.family) || 0) + 1);
+    return [s.id, [...c.entries()].sort((x, y) => (y[0] === s.family) - (x[0] === s.family) || y[1] - x[1] || x[0] - y[0])];
+  }));
+  const top = (s) => counts.get(s.id)[0]?.[1] || 0;
+  for (const s of [...houses].sort((a, b) => top(b) - top(a) || a.id - b.id)) {
+    const pick = counts.get(s.id).find(([f]) => !owned.has(f))?.[0] ?? (alive.has(s.family) && !owned.has(s.family) ? s.family : null);
+    s.family = pick;
+    if (pick !== null) owned.add(pick);
+  }
+}
+
+/** บ้านของครอบครัวนี้ (เจ้าของ = ครอบครัว) : หลังที่มีสมาชิกอยู่มากสุด แล้ว id ต่ำ · ไม่มี = null */
+function ownHome(w, family) {
+  const f = famId(family), mine = (s) => family.filter((p) => p.home === s.id).length;
+  return bedSites(w).filter((s) => s.family === f).sort((a, b) => mine(b) - mine(a) || a.id - b.id)[0] || null;
+}
 
 // ---------- ที่ทำงานและระยะ ----------
 const tileAt = (w, idx) => w.map.tiles[idx];
@@ -52,55 +76,54 @@ const walkDist = (w, from, to) => { const r = findRoute(w, from, to, null); retu
 /** ระยะเดินเฉลี่ย (ก้าว) จากบ้านถึงที่ทำงานของสมาชิก : homeOf(p) = idx ช่องบ้านของคนนั้น */
 const meanDist = (w, family, anchors, homeOf) => family.reduce((n, p) => n + walkDist(w, homeOf(p), anchors.get(p.id)), 0) / family.length;
 
-/** บ้านที่รับทั้งครอบครัวได้ (เตียงว่าง + เตียงที่สมาชิกถืออยู่แล้วที่บ้านนั้น) · เลือกบ้านที่ใกล้ที่ทำงานของครอบครัวที่สุด แล้วมีสมาชิกอยู่มากสุด แล้วพอดีตัวที่สุด แล้ว id · { site, dist } | null */
-function fitFor(w, family, free, anchors) {
+/** บ้านว่าง (ไม่มีเจ้าของ) ที่รับทั้งครอบครัวได้ · เลือกบ้านที่ใกล้ที่ทำงานของครอบครัวที่สุด แล้วพอดีตัวที่สุด แล้ว id · { site, dist } | null */
+function vacantFit(w, family, anchors) {
   let best = null;
   for (const s of bedSites(w)) {
-    const mine = family.filter((p) => p.home === s.id).length, slack = free.get(s.id) + mine - family.length;
-    if (slack < 0) continue;
+    const slack = siteBeds(s) - family.length;
+    if (s.family != null || slack < 0) continue;
     const dist = meanDist(w, family, anchors, () => s.tile);
-    if (!best || dist < best.dist || (dist === best.dist && (mine > best.mine || (mine === best.mine && slack < best.slack)))) best = { site: s, dist, mine, slack };
+    if (!best || dist < best.dist || (dist === best.dist && slack < best.slack)) best = { site: s, dist, slack };
   }
   return best;
 }
 
-function moveFamily(w, free, family, site) {
-  for (const p of family) if (p.home !== null && p.home !== site.id && free.has(p.home)) free.set(p.home, free.get(p.home) + 1);
+/** ย้ายทั้งครอบครัวเข้าบ้าน site แล้วเป็นเจ้าของ · คนครอบครัวอื่นที่อาศัยอยู่ออกไปรอจัดใหม่ · บ้านเดิมที่ไม่เหลือสมาชิกกลายเป็นบ้านว่าง */
+function moveFamily(w, family, site) {
+  for (const p of w.people) if (p.home === site.id && p.family !== famId(family)) p.home = null;
+  const left = new Set(family.map((p) => p.home).filter((h) => h !== null && h !== site.id));
   for (const p of family) {
-    if (p.home !== site.id) { free.set(site.id, free.get(site.id) - 1); p.homeSince = w.tick; }
+    if (p.home !== site.id) p.homeSince = w.tick;
     p.home = site.id;
   }
+  site.family = famId(family);
+  for (const id of left) { const old = siteById(w, id); if (old && old.family === site.family) old.family = null; }
 }
 
 /** ครอบครัวอยู่บ้านปัจจุบันมาครบ LIFE.homes.stayDays วันแล้ว (ไม่เคยย้าย = ครบ) */
 const settled = (w, family) => family.every((p) => p.homeSince === undefined || w.tick - p.homeSince >= LIFE.homes.stayDays * GAME_META.ticksPerDay);
 
-/** ครอบครัวที่ทุกคนมีเตียงแล้ว ย้ายทั้งครอบครัวเข้าบ้านที่มีเตียงว่างพอ เมื่อระยะเฉลี่ยถึงที่ทำงานสั้นลงอย่างน้อย LIFE.homes.moveCloser ช่อง (กันย้ายไปมา : ต้องอยู่บ้านเดิมครบ stayDays ก่อน) */
-function moveCloser(w, free, anchors) {
-  const homeTile = (p) => siteById(w, p.home).tile;
-  for (const family of familiesOf(w)) {
-    if (family.some((p) => p.home === null) || !settled(w, family)) continue;
-    const best = fitFor(w, family, free, anchors);
-    if (best && best.dist <= meanDist(w, family, anchors, homeTile) - LIFE.homes.moveCloser) moveFamily(w, free, family, best.site);
-  }
+/** ครอบครัวอยู่ครบในบ้านของตัวเองหลังเดียว (ไม่นับว่าเบียดหรือไม่) */
+const together = (family, home) => !!home && family.every((p) => p.home === home.id);
+
+/** จัดครอบครัวที่ยังไม่ลงตัว (มีคนไร้เตียง · อยู่แยกกัน · อาศัยบ้านครอบครัวอื่น · บ้านตัวเองเบียดเกินเตียง) :
+ *  บ้านตัวเองที่รับได้ทั้งครอบครัว → บ้านว่างที่รับได้และใกล้ที่ทำงาน → บ้านตัวเอง (นอนเบียดรอยกระดับ) → บ้านว่างหลังใหญ่สุด (เบียด) → ไม่มีบ้านว่างเลย = คนไร้เตียงอาศัยเตียงว่างบ้านอื่น (guests) */
+function placeFamily(w, family, anchors) {
+  const own = ownHome(w, family);
+  if (together(family, own) && family.length <= siteBeds(own)) return;
+  if (own && siteBeds(own) >= family.length) return moveFamily(w, family, own);
+  const fit = vacantFit(w, family, anchors);
+  if (fit) return moveFamily(w, family, fit.site);
+  if (own) return moveFamily(w, family, own);
+  const vacant = bedSites(w).filter((s) => s.family == null).sort((a, b) => siteBeds(b) - siteBeds(a) || a.id - b.id)[0];
+  if (vacant) return moveFamily(w, family, vacant);
+  guests(w, family.filter((p) => p.home === null), anchors);
 }
 
-/** คนที่อยู่แยกจากครอบครัว (ครอบครัวมีคนอื่นแต่ไม่มีใครอยู่บ้านเดียวกัน เช่น ทารกที่บ้านพ่อแม่เตียงเต็ม) ย้ายคนเดียวไปเตียงว่างที่ใกล้ที่ทำงานของตัวเองกว่าอย่างน้อย moveCloser ช่อง (เสมอกัน id ต่ำ) */
-function moveStrays(w, free, anchors) {
-  const apart = (p) => w.people.some((q) => q.family === p.family && q !== p) && !w.people.some((q) => q.family === p.family && q !== p && q.home === p.home);
-  for (const p of w.people) {
-    if (p.home === null || !settled(w, [p]) || !apart(p)) continue;
-    const at = anchors.get(p.id), dist = (s) => walkDist(w, s.tile, at);
-    const best = bedSites(w).filter((s) => s.id !== p.home && free.get(s.id) > 0).reduce((a, b) => (!a || dist(b) < dist(a) ? b : a), null);
-    if (best && dist(best) <= dist(siteById(w, p.home)) - LIFE.homes.moveCloser) moveFamily(w, free, [p], best);
-  }
-}
-
-/** เตียงที่เหลือหลังจัดครอบครัวแล้ว : คนที่ยังไม่มีเตียง (ผู้สูงอายุ เด็ก ผู้ใหญ่ ตามลำดับ) ได้เตียงว่างที่ใกล้ที่ทำงานของตัวเองที่สุด คนละเตียง */
-function fillLeftoverBeds(w, free, anchors) {
-  const rank = { elder: 0, child: 1, adult: 2 };
-  const left = w.people.filter((p) => p.home === null).sort((a, b) => rank[lifeStageOf(w, a)] - rank[lifeStageOf(w, b)] || a.id - b.id);
-  for (const p of left) {
+/** คนไร้เตียงของครอบครัวที่ไม่มีบ้านเลย อาศัยเตียงว่างบ้านอื่นที่ใกล้ที่ทำงานที่สุด (ผู้สูงอายุ เด็ก ผู้ใหญ่ ตามลำดับ) · ย้ายออกเมื่อครอบครัวมีบ้าน */
+function guests(w, left, anchors) {
+  const rank = { elder: 0, child: 1, adult: 2 }, free = freeBeds(w);
+  for (const p of [...left].sort((a, b) => rank[lifeStageOf(w, a)] - rank[lifeStageOf(w, b)] || a.id - b.id)) {
     const at = anchors.get(p.id), open = bedSites(w).filter((s) => free.get(s.id) > 0);
     if (!open.length) return;
     const site = open.reduce((a, b) => (walkDist(w, b.tile, at) < walkDist(w, a.tile, at) ? b : a));
@@ -109,22 +132,168 @@ function fillLeftoverBeds(w, free, anchors) {
   }
 }
 
-/** จัดบ้าน (ทุกเช้าก่อนแบ่งอาชีพ และเมื่อที่พักเพิ่งเสร็จ) : เตียงอาคารที่หายไปคืนเจ้าของ · ครอบครัวที่มีสมาชิกไร้เตียงย้ายเข้าบ้านที่ใกล้ที่ทำงานที่สุดที่รับได้ทั้งครอบครัว
- *  · ครอบครัวที่มีบ้านแล้วย้ายเข้าบ้านที่ใกล้กว่าเมื่อเตียงว่างพอ (moveCloser) · คนที่อยู่แยกจากครอบครัวย้ายเข้าเตียงที่ใกล้กว่า (moveStrays) · เตียงที่ยังว่างให้คนไร้เตียงตามลำดับ · ไม่สุ่ม (ทวนซ้ำได้) */
+/** ครอบครัวที่อยู่บ้านตัวเองครบแล้ว ย้ายเข้าบ้านว่างที่ใกล้ที่ทำงานกว่าอย่างน้อย LIFE.homes.moveCloser ช่อง (ต้องอยู่บ้านเดิมครบ stayDays ก่อน · บ้านเดิมกลายเป็นบ้านว่าง) */
+function moveCloser(w, anchors) {
+  const homeTile = (p) => siteById(w, p.home).tile;
+  for (const family of familiesOf(w)) {
+    if (!together(family, ownHome(w, family)) || !settled(w, family)) continue;
+    const best = vacantFit(w, family, anchors);
+    if (best && best.dist <= meanDist(w, family, anchors, homeTile) - LIFE.homes.moveCloser) moveFamily(w, family, best.site);
+  }
+}
+
+/** จัดบ้าน (ทุกเช้าก่อนแบ่งอาชีพ และเมื่อที่พักเพิ่งเสร็จ) : บ้าน 1 หลัง = 1 ครอบครัว · เตียงที่หายไปคืนเจ้าของ · ตั้งเจ้าของบ้าน · จัดครอบครัวที่ยังไม่ลงตัว · ย้ายเข้าบ้านใกล้ที่ทำงานกว่า · ไม่สุ่ม (ทวนซ้ำได้) */
 export function assignHomes(w) {
+  finishMoves(w);
   const valid = new Set(bedSites(w).map((s) => s.id));
   for (const p of w.people) if (p.home !== null && !valid.has(p.home)) p.home = null;
-  const free = freeBeds(w);
-  if (![...free.values()].some((n) => n > 0)) return;
+  refreshOwners(w);
+  if (!valid.size) return;
+  const anchors = anchorsOf(w);
+  for (let pass = 0; pass < 2; pass++) for (const family of familiesOf(w)) placeFamily(w, family, anchors);   // รอบสอง : คนที่ถูกย้ายออกจากบ้านที่ครอบครัวอื่นเข้าอยู่
+  moveCloser(w, anchors);
+}
+
+// ====================== ชาวบ้านสร้างและยกระดับบ้านเอง (HOUSING ข้อ 5 · K3 K5) ======================
+const CLAY_TILES = new Set(BUILDINGS.clay_pit.biomes.flatMap((b) => BIOME_TILES[b] || []));
+const GUARD_TYPES = ['watchtower', 'outpost'];
+const unlockedHomes = (w) => HOMES.ladder.filter((t) => BUILDINGS[t].stage <= w.stage);
+
+/** ระดับถัดไปของบ้านที่เสร็จแล้ว (ปลดล็อกแล้ว) · ไม่มี / กำลังสร้างอยู่ = null */
+export function nextHomeType(w, site) {
+  const i = HOMES.ladder.indexOf(site.type), to = i >= 0 ? HOMES.ladder[i + 1] : undefined;
+  return isDone(site) && !site.cancelled && to && BUILDINGS[to].stage <= w.stage ? to : null;
+}
+
+/** ชนิดบ้านหลังใหม่ของครอบครัว n คน : หลังเล็กสุดที่พอ · ไม่มีหลังที่พอ = หลังใหญ่สุดที่ปลดล็อก */
+const typeFor = (w, n) => { const ok = unlockedHomes(w); return ok.find((t) => BUILDINGS[t].beds >= n) || ok[ok.length - 1] || null; };
+/** บ้านที่ชาวบ้านกำลังสร้างหรือยกระดับ */
+export const homeWorks = (w) => w.sites.filter((s) => s.selfBuilt && !s.cancelled && !isDone(s));
+/** ยังขยายหมู่บ้านได้ไหม : ไม่ได้หยุดขยาย (K6) และงานบ้านพร้อมกันยังไม่เต็มเพดาน */
+export const canExpand = (w) => HOMES.selfBuild && !w.expandStop && homeWorks(w).length < HOMES.maxSelfBuild;
+
+/** ช่องนี้มีทางสึก (ขอบใดขอบหนึ่งของช่องมีค่าสึก) */
+function worn(w, t) {
+  for (let e = 0; e < 6; e++) { const edge = edgeIndex(w.map, t.idx, e); if (edge >= 0 && w.wear[edge] > 0) return true; }
+  return false;
+}
+
+/** ช่องที่ชาวบ้านไม่สร้างบ้าน : นอกรัศมีปลอดภัยของแคมป์/หอยาม · บนสายแร่หรือที่ดินเหนียว · ใกล้ค่ายคนป่า */
+function homeAllowed(w, t, ctx) {
+  if (!ctx.centers.some((c) => hexDist(c, t) <= HOMES.searchRadius) || ctx.veins.has(t.idx) || CLAY_TILES.has(t.type) || (w.homeBan || []).includes(t.idx)) return false;
+  return w.tribe.camp === null || hexDist(tileAt(w, w.tribe.camp), t) >= HOMES.tribeGap;
+}
+
+/** คะแนนช่อง (มาก = ดี) : ใกล้ที่ทำงานของสมาชิก · ห่างแคมป์หรือบ้านอื่นในช่วง spacing · ลบเมื่อเป็นทางสึกหรือติดทางเข้าที่ทำงาน */
+function homeScore(w, t, ctx) {
+  const S = HOMES.score, [lo, hi] = HOMES.spacing;
+  const work = ctx.aims.reduce((n, a) => n + hexDist(a, t), 0) / ctx.aims.length;
+  const d = Math.min(...ctx.homes.map((h) => hexDist(h, t)));
+  const spacing = d >= lo && d <= hi ? S.spacing : -S.far * Math.max(0, d - hi);
+  return spacing - S.workDist * work - (worn(w, t) ? S.worn : 0) - (ctx.works.some((x) => hexDist(x, t) <= 1) ? S.workDoor : 0);
+}
+
+/** ช่องที่ดีที่สุดสำหรับบ้านชนิด type ของครอบครัวนี้ (เสมอกัน idx ต่ำ · ไม่สุ่ม) · ไม่มี = null */
+function homeTile(w, type, family, anchors) {
+  const at = (s) => tileAt(w, s.tile), camp = gatherSite(w), occ = occupiedTiles(w), live2 = w.sites.filter((s) => !s.cancelled);
+  const ctx = {
+    centers: [camp, ...live2.filter((s) => isDone(s) && GUARD_TYPES.includes(s.type))].map(at),
+    homes: [camp, ...live2.filter((s) => BUILDINGS[s.type].beds)].map(at),
+    works: live2.filter((s) => BUILDINGS[s.type].role && !BUILDINGS[s.type].beds).map(at),
+    aims: family.map((p) => tileAt(w, anchors.get(p.id))), veins: new Set((w.ore || []).map((v) => v.tile)),
+  };
+  let best = null;
+  for (const t of w.map.tiles) {
+    if (!homeAllowed(w, t, ctx) || !canPlace(w, type, t.idx, occ, true).ok) continue;
+    const score = homeScore(w, t, ctx);
+    if (!best || score > best.score) best = { idx: t.idx, score };
+  }
+  return best ? best.idx : null;
+}
+
+/** ครอบครัวที่ไม่มีบ้านของตัวเอง จองที่และวางบ้านหลังใหม่ (site.selfBuilt · site.family) · คืน true เมื่อวางได้ */
+function buildHome(w, family, anchors) {
+  const type = typeFor(w, family.length), tile = type ? homeTile(w, type, family, anchors) : null;
+  const r = tile === null ? null : placeSite(w, type, tile, true);
+  if (!r || !r.ok) return false;
+  const s = siteById(w, r.siteId);
+  s.selfBuilt = true;
+  s.family = famId(family);
+  w.history.push({ tick: w.tick, type: 'home_plan', family: s.family, site: s.id, building: type, tile });
+  return true;
+}
+
+/** บ้านของครอบครัวที่สมาชิกเกินเตียง ยกระดับที่ช่องเดิม (K5) · คืน true เมื่อเริ่ม */
+function growHome(w, family, own) {
+  const to = family.length > siteBeds(own) ? nextHomeType(w, own) : null;
+  if (!to) return false;
+  startUpgrade(w, own, to);
+  own.selfBuilt = true;
+  w.history.push({ tick: w.tick, type: 'home_grow', family: famId(family), site: own.id, building: to });
+  return true;
+}
+
+/** งานประจำเช้า : ครอบครัวที่ไม่มีบ้านจองที่สร้างบ้าน · บ้านที่เบียดเกินเตียงยกระดับ · ทีละหลังต่อครอบครัว
+ *  ครอบครัวที่ไม่มีเตียงเลยลงมือได้ทันที · ที่เหลือติดเพดาน HOMES.maxSelfBuild และนโยบายหยุดขยาย (w.expandStop) */
+export function planHomes(w) {
+  if (!HOMES.selfBuild) return;
   const anchors = anchorsOf(w);
   for (const family of familiesOf(w)) {
-    if (family.every((p) => p.home !== null)) continue;
-    const best = fitFor(w, family, free, anchors);
-    if (best) moveFamily(w, free, family, best.site);
+    const f = famId(family), homeless = family.every((p) => p.home === null);
+    if (w.sites.some((s) => s.family === f && !s.cancelled && !isDone(s)) || (!homeless && !canExpand(w))) continue;
+    const own = ownHome(w, family);
+    if (own) growHome(w, family, own);
+    else buildHome(w, family, anchors);
   }
-  moveCloser(w, free, anchors);
-  moveStrays(w, free, anchors);
-  fillLeftoverBeds(w, free, anchors);
+}
+
+// ====================== คำสั่งผู้เล่นเรื่องบ้าน (K6) ======================
+const HOME_REASON = Object.freeze({ noHome: 'no_home', noFamily: 'no_family', busy: 'busy' });
+const homeSite = (w, id) => { const s = siteById(w, id); return s && !s.cancelled && BUILDINGS[s.type].beds ? s : null; };
+
+/** หยุด / กลับมาขยายหมู่บ้าน : หยุด = ไม่จองที่ใหม่และไม่ยกระดับ (บ้านที่สร้างอยู่สร้างต่อ · ครอบครัวไม่มีเตียงยังสร้างได้) */
+export function setExpand(w, on) {
+  w.expandStop = !on;
+  return { ok: true };
+}
+
+/** รื้อบ้าน : คนในบ้านไม่มีเตียง (assignHomes จัดใหม่ · ครอบครัวจองที่ใหม่ไม่ซ้ำช่องเดิม) · ของในบ้านถูกขนกลับคลัง · บ้านกำลังสร้าง = ยกเลิกทั้งหลัง */
+export function demolishHome(w, siteId) {
+  const s = homeSite(w, siteId);
+  if (!s) return { ok: false, reason: HOME_REASON.noHome };
+  for (const p of w.people) if (p.home === s.id) p.home = null;
+  for (const o of w.sites) if (o.moveFrom === s.id) delete o.moveFrom;
+  Object.assign(s, { cancelled: true, workers: [], family: null });
+  delete s.upgradeFrom;
+  w.homeBan = [...(w.homeBan || []), s.tile].slice(-HOMES.banKeep);
+  w.history.push({ tick: w.tick, type: 'home_demolish', site: s.id, building: s.type });
+  retireIfEmpty(w, s);
+  w.homesDirty = true;
+  w.rolesDirty = true;
+  return { ok: true, siteId };
+}
+
+/** ย้ายบ้าน : ครอบครัวเจ้าของสร้างบ้านชนิดเดิมที่ช่องที่ผู้เล่นเลือก (site.moveFrom) · เสร็จแล้วย้ายเข้าและรื้อหลังเดิม (finishMoves) */
+export function moveHome(w, siteId, tile) {
+  const s = homeSite(w, siteId);
+  if (!s || !isDone(s)) return { ok: false, reason: HOME_REASON.noHome };
+  if (s.family == null) return { ok: false, reason: HOME_REASON.noFamily };
+  if (w.sites.some((o) => o.family === s.family && !o.cancelled && !isDone(o))) return { ok: false, reason: HOME_REASON.busy };
+  const r = placeSite(w, s.type, tile, true);
+  if (!r.ok) return r;
+  Object.assign(siteById(w, r.siteId), { selfBuilt: true, family: s.family, moveFrom: s.id });
+  w.rolesDirty = true;
+  return r;
+}
+
+/** บ้านหลังใหม่ของการย้ายเสร็จแล้ว : ครอบครัวย้ายเข้า แล้วรื้อหลังเดิม */
+function finishMoves(w) {
+  for (const s of w.sites.filter((o) => o.moveFrom != null && isDone(o) && !o.cancelled)) {
+    const old = siteById(w, s.moveFrom), family = w.people.filter((p) => p.family === s.family);
+    delete s.moveFrom;
+    if (family.length) moveFamily(w, family, s);
+    if (old && !old.cancelled) demolishHome(w, old.id);
+  }
 }
 
 
@@ -170,12 +339,11 @@ function eligibleParents(w, family, yesterday) {
   return parents.length >= 2 && parents.every((p) => p.home !== null && p.fedDay === yesterday) ? parents : null;
 }
 
-/** บ้านของทารก : บ้านของพ่อแม่ที่มีเตียงว่างก่อน ไม่มี = บ้านอื่นที่เตียงว่างและใกล้บ้านพ่อแม่ที่สุด (เสมอกัน id ต่ำ) · ไม่มีเตียงว่างเลย = null (assignHomes ย้ายครอบครัวไปรวมกันในบ้านที่รับได้ทีหลัง) */
+/** บ้านของทารก = บ้านของพ่อแม่เสมอ (HOUSING ข้อ 4) : มีเตียงว่าง หรือเตียงพอดีแต่ยกระดับได้ (ทารกนอนเบียด แล้วบ้านยกระดับเอง) · พ่อแม่อยู่คนละบ้าน / เบียดอยู่แล้ว / ยกระดับไม่ได้ = null */
 function babyHome(w, parents, free) {
-  const own = parents.map((p) => p.home).find((h) => free.get(h) > 0);
-  if (own !== undefined) return own;
-  const at = siteById(w, parents[0].home).tile, dist = (h) => walkDist(w, siteById(w, h).tile, at);
-  return [...free.keys()].filter((h) => free.get(h) > 0).sort((a, b) => dist(a) - dist(b) || a - b)[0] ?? null;
+  const home = siteById(w, parents[0].home);
+  if (!home || parents.some((p) => p.home !== home.id) || home.family !== parents[0].family) return null;
+  return free.get(home.id) > 0 || (free.get(home.id) === 0 && nextHomeType(w, home)) ? home.id : null;
 }
 
 /** ทารกวันนี้ : ครอบครัวที่อิ่ม มีเตียง และมีเตียงว่างให้ลูก สุ่มผ่าน rand(w) ตาม birthChance (ต่อฤดู) · เรียงตามเลขครอบครัว (ทวนซ้ำได้) */
@@ -242,13 +410,13 @@ export function appealOf(w) {
     { key: 'stage', value: passed, add: passed * A.perStage },
   ];
   const chance = Math.min(m.max, factors.reduce((n, f) => n + f.add, 0));
-  const blocked = m.needFreeBeds && free < m.group[0] ? 'beds' : foodDays < m.minFoodDays ? 'food' : null;
+  const blocked = m.needFreeBeds && free < m.group[0] && !canExpand(w) ? 'beds' : foodDays < m.minFoodDays ? 'food' : null;
   return { chance, factors, blocked, freeBeds: free, foodDays };
 }
 
 /** คนย้ายเข้าวันนี้ : มีเตียงว่างพอกลุ่มเล็กสุดและอาหารพอ minFoodDays วัน แล้วสุ่มตามโอกาสต่อฤดู (ไม่ระบุ = ความน่าอยู่ appealOf) · เกิดที่ขอบแผนที่แล้วเดินเข้ามาเอง */
 export function migrationToday(w, chance = null) {
-  const m = LIFE.migration, free = totalFree(freeBeds(w));
+  const m = LIFE.migration, free = canExpand(w) ? Infinity : totalFree(freeBeds(w));   // ยังสร้างบ้านเพิ่มได้ = ผู้มาใหม่สร้างบ้านเอง (HOUSING ข้อ 4)
   if ((m.needFreeBeds && free < m.group[0]) || foodDaysOf(w) < m.minFoodDays || rand(w) >= perDay(chance ?? appealOf(w).chance)) return;
   const size = Math.min(randInt(w, m.group[0], m.group[1]), m.needFreeBeds ? free : Infinity), at = pickEdge(w);
   if (at !== null) spawnMigrants(w, size, at);

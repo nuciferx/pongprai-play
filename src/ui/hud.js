@@ -1,7 +1,7 @@
 // hud.js — แถบสถานะ : บนจอมีเฉพาะค่าที่ต้องเห็นตลอด · ค่าอื่นอยู่ในเมนูหมู่บ้าน (ปุ่ม "เมนู")
 // ซ้ายบน = นาฬิกา + ปุ่มความเร็ว · เป้าถัดไปหนึ่งบรรทัด · คำเตือน | ขวาบน = อาหาร คน เตียง กองไฟ ไม้ ดิน หิน + ปุ่มเมนู (แท็บ ทรัพยากร เป้าหมาย ผู้คน · พงศาวดาร)
 // อ่านจาก snapshot (นาฬิกา อาคาร) และ summary เท่านั้น · ผูก event ใน JS ที่นี่ที่เดียว · ข้อความมาจาก strings.js
-import { BUILDINGS, GAME_META, LIFE, POLICIES, RESOURCES, UNITS } from '../sim/gameDb.js';
+import { BUILDINGS, GAME_META, HOMES, LIFE, POLICIES, RESOURCES, UNITS } from '../sim/gameDb.js';
 import { icon } from '../../assets/icons/icons.js';
 import { SEASON_TEXT, UI, SPEED_TEXT, RES_BAR, GOAL_UI, BUILDING_PURPOSE, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, POP_UI } from './strings.js';
 
@@ -172,7 +172,7 @@ function nextGoal(sum) {
 
 /** แถวเป้า : เป้าอาคารเป็นปุ่มเปิดลิ้นชักสร้างที่อาคารนั้น · เป้าถัดไปมีลูกศรและตัวหนา · brief = ไม่มีบรรทัด "ใช้ทำอะไร" (แถบใต้นาฬิกา) */
 function goalRow(g, isNext, onBuild, brief = false) {
-  const { text, ico } = goalLabel(g), id = goalBuilding(g), purpose = id ? BUILDING_PURPOSE[id] : '';
+  const { text, ico } = goalLabel(g), built = goalBuilding(g), id = built && BUILDINGS[built].beds && !HOMES.playerPlaces ? null : built, purpose = id ? BUILDING_PURPOSE[id] : '';
   const row = el(id ? 'button' : 'div', `goal${g.done ? ' done' : ''}${isNext ? ' next' : ''}`), name = el('span', 'goal-name');
   if (isNext) name.append(document.createTextNode(GOAL_UI.next));
   if (ico) name.append(icon(ico));
@@ -180,6 +180,7 @@ function goalRow(g, isNext, onBuild, brief = false) {
   const value = g.need > 1 || g.key === 'minYear' ? GOAL_UI.count(Math.floor(g.have), g.need) : isRatio(g) ? GOAL_UI.percent(g.have, g.need) : '';
   row.append(name, el('span', '', g.done ? GOAL_UI.done : value));
   if (purpose && !g.done && !brief) row.append(el('small', 'goal-why', GOAL_UI.why(purpose)));
+  if (built && !id && !g.done && !brief) row.append(el('small', 'goal-why', GOAL_UI.selfBuilt));   // บ้าน : ชาวบ้านสร้างเอง ไม่มีปุ่มสร้าง
   if (id) {
     row.type = 'button';
     row.title = [purpose, GOAL_UI.openBuild(BUILDINGS[id].name)].filter(Boolean).join(' · ');
@@ -270,10 +271,20 @@ function giftRows(g, onGift) {
   return [el('div', 'menu-head', GIFT_UI.head), btn, el('small', 'muted', why)];
 }
 
-function peopleTab(onGift) {
+/** สวิตช์หยุด/ขยายหมู่บ้าน (บ้านที่ชาวบ้านสร้างเอง) : แสดงเมื่อบ้านเป็นงานของชาวบ้าน */
+function expandRow(sum, onExpand) {
+  if (!sum.selfBuilt) return [];
+  const b = button(`btn${sum.expandStop ? ' bad' : ''}`, sum.expandStop ? POP_UI.expandOff : POP_UI.expandOn, () => onExpand(sum.expandStop));
+  b.title = POP_UI.expandTip;
+  const row = pairRow(POP_UI.expand, '');
+  row.lastChild.replaceWith(b);
+  return [row];
+}
+
+function peopleTab(onGift, onExpand) {
   return {
-    sig: (snap, sum) => JSON.stringify([sum.pop, sum.beds, appealSig(sum.appeal), giftState(snap, sum)]),
-    nodes: (snap, sum) => [...popRows(sum.pop, sum.beds), ...appealRows(sum.appeal), ...giftRows(giftState(snap, sum), onGift)],
+    sig: (snap, sum) => JSON.stringify([sum.pop, sum.beds, sum.expandStop, appealSig(sum.appeal), giftState(snap, sum)]),
+    nodes: (snap, sum) => [...popRows(sum.pop, sum.beds), ...expandRow(sum, onExpand), ...appealRows(sum.appeal), ...giftRows(giftState(snap, sum), onGift)],
   };
 }
 
@@ -378,9 +389,9 @@ const hasKiln = (snap) => snap.sites.some((s) => s.type === 'kiln' && s.stage ==
 const visibleWarnings = (snap, warnings) => warnings.filter((w) => w.kind !== 'water_short' || hasKiln(snap));
 
 /** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onPolicy(id), onChronicle(), onGift(), onBuild(id), onResource(id) }) → { update(snap, summary, speed), escape() → ปิดรายการนโยบายหรือเมนูที่เปิดอยู่ (จริง = ปิดไปหนึ่งอย่าง) } */
-export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onPolicy, onChronicle, onGift, onBuild, onResource }) {
+export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onPolicy, onExpand, onChronicle, onGift, onBuild, onResource }) {
   const build = (id) => { menu.close(); onBuild(id); };
-  const menu = villageMenu({ [TAB.res]: resTab(onResource), [TAB.goals]: goalsTab(build), [TAB.people]: peopleTab(onGift) }, onChronicle);
+  const menu = villageMenu({ [TAB.res]: resTab(onResource), [TAB.goals]: goalsTab(build), [TAB.people]: peopleTab(onGift, onExpand) }, onChronicle);
   const clock = clockPanel(onSpeed), status = statusBar(menu.btn, { tab: menu.open, focus: onFocus, build }), next = nextPanel(build, () => menu.open(TAB.goals)), alerts = alertsPanel(onFocus), policy = policyPanel(onPolicy);
   mountLeft.replaceChildren(clock.panel, next.panel, alerts.box);
   mountRight.replaceChildren(status.bar, menu.panel);

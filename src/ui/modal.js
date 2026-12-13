@@ -295,7 +295,7 @@ function zoneButton(card, editZone) {
   return b;
 }
 
-function sitePaint(card, hide, cancel, editZone) {
+function sitePaint(card, hide, acts, editZone) {
   const head = el('div', 'row between'), close = el('button', 'btn', SITE_UI.closeCard), body = el('div', 'card panel');
   close.type = 'button';
   close.addEventListener('click', hide);
@@ -307,13 +307,29 @@ function sitePaint(card, hide, cancel, editZone) {
   const note = card.noHands ? SITE_UI.noHands : card.tapped ? SITE_UI.tapped : card.blocked ? SITE_UI.blocked[card.blocked] : !card.done && !card.workers ? SITE_UI.noWorker : '';
   if (note) body.append(el('div', 'note', note));
   for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(RESOURCES[x.res].name, x.n, x.why, x.building && BUILDINGS[x.building].name)));
-  if (!card.done && !card.cancelled) {
-    const b = el('button', 'btn danger', SITE_UI.cancel);
-    b.type = 'button';
-    b.addEventListener('click', () => cancel(card.id));
-    body.append(b);
-  }
+  if (card.house) body.append(...houseRows(card, acts));
+  if (!card.done && !card.cancelled) body.append(actButton(SITE_UI.cancel, '', () => acts.cancel(card.id), 'danger'));
   return body;
+}
+
+function actButton(text, tip, onClick, kind = '') {
+  const b = el('button', `btn ${kind}`.trim(), text);
+  b.type = 'button';
+  b.title = tip;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+/** บ้าน : ครอบครัวเจ้าของ คนอยู่/เตียง ที่มา · ปุ่มรื้อและย้าย (บ้านที่เสร็จแล้ว) */
+function houseRows(card, acts) {
+  const h = card.house, rows = [kv(SITE_UI.house, h.family === null ? SITE_UI.houseEmpty : SITE_UI.houseFamily(h.family, h.residents)), kv(SITE_UI.beds, SITE_UI.houseBeds(h.residents, h.beds))];
+  const note = h.moving ? SITE_UI.houseMoving : h.upgradeFrom ? SITE_UI.houseGrowing(BUILDINGS[h.upgradeFrom].name) : h.selfBuilt ? SITE_UI.houseSelf : '';
+  if (note) rows.push(el('div', 'note', note));
+  if (!card.done) return rows;
+  const row = el('div', 'row acts');
+  if (h.family !== null && !h.moving) row.append(actButton(SITE_UI.move, SITE_UI.moveTip, () => acts.move(card.id)));
+  row.append(actButton(SITE_UI.demolish, SITE_UI.demolishTip, () => acts.demolish(card.id), 'danger'));
+  return [...rows, row];
 }
 
 // ====================== การ์ดคน ======================
@@ -367,10 +383,11 @@ export function createSiteSheet(root, deps) {
     root.replaceChildren();
   }
 
-  function cancel(id) {
-    deps.run({ type: 'cancel', site: id });
-    hide();
-  }
+  const acts = {
+    cancel: (id) => { deps.run({ type: 'cancel', site: id }); hide(); },
+    demolish: (id) => { deps.run({ type: 'demolish', site: id }); hide(); },
+    move: (id) => { hide(); deps.moveHome(id); },
+  };
 
   function present(sigSource, node) {
     const sig = JSON.stringify(sigSource);
@@ -390,7 +407,7 @@ export function createSiteSheet(root, deps) {
     }
     const card = summary.siteCard(deps.getWorld(), S.id);
     if (!card) return hide();
-    return present({ ...card, zone: card.zone.length, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, hide, cancel, deps.editZone));
+    return present({ ...card, zone: card.zone.length, house: card.house, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, hide, acts, deps.editZone));
   }
 
   const open = (kind) => (id) => { S.kind = kind; S.id = id; S.sig = ''; update(); };

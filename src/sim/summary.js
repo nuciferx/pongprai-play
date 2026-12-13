@@ -1,6 +1,6 @@
 // summary.js — ทางอ่านโลกทางเดียวของ render / ui / บอท : buildRenderSnapshot · buildWorldSummary
 // Pure JS · import ได้เฉพาะใน src/sim · ไม่เปลี่ยนโลก · รูปของผลลัพธ์ตาม docs/settlers/DESIGN.md หัวข้อ 10
-import { BIOME_TILES, BUILDINGS, FARM, FARM_SOW, LIFE_STAGES, RESOURCES, SEASONS, STAGES, START, UNITS, WORK_ZONE } from './gameDb.js';
+import { BIOME_TILES, BUILDINGS, FARM, FARM_SOW, HOMES, LIFE_STAGES, RESOURCES, SEASONS, STAGES, START, UNITS, WORK_ZONE } from './gameDb.js';
 import { ageOf, clockOf, isDark, lifeStageOf } from './state.js';
 import { foesOf } from './agents.js';
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList, zoneMask } from './wildlife.js';
@@ -8,7 +8,7 @@ import { waterShort, weatherToday } from './hazards.js';
 import { farmTask, fieldKind, gardenAction, gardenKeepers, gardenView, hasGarden, paddyView } from './fields.js';
 import { appealOf } from './life.js';
 import { reachFromStart } from './map.js';
-import { blockedBy, canPlace, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress } from './sites.js';
+import { blockedBy, canPlace, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress, siteBeds } from './sites.js';
 
 const publicClock = (w) => {
   const { year, season, day, minute, phase, light } = clockOf(w);
@@ -128,7 +128,9 @@ export function stageGoalRows(w) {
 }
 
 /** อาคารที่วางได้ตามด่านปัจจุบัน (ไม่นับถ้ำเริ่มต้นที่ผู้เล่นสร้างเองไม่ได้ · ก่อนที่พักหลังแรกเสร็จ เหลือเฉพาะที่พักด่านแรก) */
-const unlockedOf = (w) => Object.values(BUILDINGS).filter((b) => b.id !== START.hub && b.stage <= w.stage && !b.auto && !lockedByShelter(w, b.id)).map((b) => b.id);
+/** บ้านเป็นงานของชาวบ้าน (HOMES.playerPlaces ปิด) : ผู้เล่นวางอาคารที่มีเตียงไม่ได้ */
+const selfBuiltType = (id) => !HOMES.playerPlaces && !!BUILDINGS[id]?.beds;
+const unlockedOf = (w) => Object.values(BUILDINGS).filter((b) => b.id !== START.hub && b.stage <= w.stage && !b.auto && !lockedByShelter(w, b.id) && !selfBuiltType(b.id)).map((b) => b.id);
 
 /** ศัตรูที่อยู่ในโลกตอนนี้ [{ type, n }] (คนป่านับเมื่อเป็นศัตรู) เรียงตามชื่อชนิด */
 function threatsOf(w) {
@@ -196,7 +198,7 @@ export function buildWorldSummary(w) {
     stockCap: storages(w).reduce((sum, s) => sum + BUILDINGS[s.type].storageCap, 0),
     foodDays: need > 0 ? stock.food / need : 0, beds: bedsOf(w), fire: fireOf(w),
     stage: { id: stageDef.id, name: stageDef.name, goals: goalRows(w, { year: clock.year, pop: pop.total, stock }) },
-    unlocked: unlockedOf(w), shelterFirst: !shelterReady(w), warnings: warningsOf(w, need > 0 ? stock.food / need : 0), threats: threatsOf(w), tribe: tribeOf(w), history: historyOf(w),
+    unlocked: unlockedOf(w), selfBuilt: !HOMES.playerPlaces, expandStop: !!w.expandStop, shelterFirst: !shelterReady(w), warnings: warningsOf(w, need > 0 ? stock.food / need : 0), threats: threatsOf(w), tribe: tribeOf(w), history: historyOf(w),
     extinct: w.people.length === 0,
     appeal: appealOf(w),   // ความน่าอยู่ : { chance (โอกาสคนย้ายเข้าต่อฤดู 0..1), factors [{ key: base|food|jobs|tribe|townhall|stage, value, add }], blocked: beds|food|null, freeBeds, foodDays }
   };
@@ -208,6 +210,7 @@ export { zoneMask };   // มาสก์ช่องที่คำสั่ง
 /** ช่องที่วางอาคารนี้ได้ : 1 = วางได้ · 0 = ไม่ได้ (ใช้ไฮไลต์ตอนเลือกช่อง) · ชนิดอาคารผิด = ทั้งแผนที่เป็น 0 */
 export function placementMask(w, building) {
   const mask = new Uint8Array(w.map.tiles.length), occ = occupiedTiles(w);
+  if (selfBuiltType(building)) return mask;   // บ้าน : ชาวบ้านเลือกที่เอง
   for (const t of w.map.tiles) if (canPlace(w, building, t.idx, occ).ok) mask[t.idx] = 1;
   return mask;
 }
@@ -219,6 +222,7 @@ export function placementBlock(w, building) {
   const def = BUILDINGS[building];
   if (!def || placementMask(w, building).some(Boolean)) return null;
   if (def.stage > w.stage) return 'locked';
+  if (selfBuiltType(building)) return 'self_built';
   if (lockedByShelter(w, building)) return 'shelter_first';
   if (def.faces && def.faces.needsVein && !(w.ore || []).some((v) => v.found && v.left > 0)) return 'no_vein_found';
   const types = new Set(def.biomes.flatMap((b) => BIOME_TILES[b] || [])), spots = w.map.tiles.filter((t) => types.has(t.type));
@@ -250,8 +254,25 @@ export function siteCard(w, id) {
     waits: constructionWaits(w).filter((x) => x.site === s.id).map(({ res, n, why, building }) => ({ res, n, why, building })),   // ของที่งานก่อสร้างรอและเหตุ
     noHands: lacksHands(w, s),   // ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนี้ (ผู้ใหญ่ไม่พอ)
     tapped: prospectDone(w, s),   // กระท่อมนักหาแร่เคาะครบเขต/รัศมีแล้ว แร่ยังหาไม่ครบ
+    house: houseCard(w, s),   // บ้าน (มีเตียง) : ครอบครัว คนอยู่ เตียง ชาวบ้านสร้างเอง ยกระดับ/ย้าย · ไม่ใช่บ้าน = null
     garden: gardenCard(w, s),   // สวนผักหลังบ้าน (บ้านจั่ว) · ไม่มีแปลง = null
   };
+}
+
+/** การ์ดบ้าน : family = เลขครอบครัวเจ้าของ (null = บ้านว่าง) · residents · beds (siteBeds) · selfBuilt · upgradeFrom (กำลังขยายจากชนิดนี้) · moving (กำลังสร้างหลังใหม่ไว้ย้าย) */
+function houseCard(w, s) {
+  if (!BUILDINGS[s.type].beds || s.cancelled) return null;
+  const moving = w.sites.some((o) => o.moveFrom === s.id && !o.cancelled);
+  return { family: s.family ?? null, residents: w.people.filter((p) => p.home === s.id).length, beds: siteBeds(s), selfBuilt: !!s.selfBuilt, upgradeFrom: s.upgradeFrom || null, moving };
+}
+
+/** ช่องที่ย้ายบ้าน siteId ไปได้ (คำสั่ง move_home) : กติกาวางเดียวกับชาวบ้านสร้างเอง · Uint8Array ตามช่อง · ไม่ใช่บ้าน = null */
+export function homeMoveMask(w, siteId) {
+  const s = w.sites.find((x) => x.id === siteId);
+  if (!s || s.cancelled || !BUILDINGS[s.type].beds) return null;
+  const mask = new Uint8Array(w.map.tiles.length), occ = occupiedTiles(w);
+  for (const t of w.map.tiles) if (canPlace(w, s.type, t.idx, occ, true).ok) mask[t.idx] = 1;
+  return mask;
 }
 
 /** การ์ดแปลงผักของบ้าน : ภาพ (gardenView) + action (sow | tend | harvest | null) · keeper = 'kid' | 'mother' | null (ผู้ดูแลตามกฎ) · keepers = [{ id, age }] · working = id คนที่กำลังลงมืออยู่ | null · ไม่มีแปลง = null */

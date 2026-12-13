@@ -1,6 +1,6 @@
 // step.js — จังหวะของโลก : stepTick (เดิน 1 tick) · command (ทางเดียวที่ผู้เล่นและบอทเปลี่ยนโลก)
 // Pure JS : 0 DOM · ticket ถัดไปเพิ่มงานเข้ารายการ MORNING_JOBS และต่อท้าย stepTick
-import { POLICIES, STAGES } from './gameDb.js';
+import { BUILDINGS, HOMES, POLICIES, STAGES } from './gameDb.js';
 import { isDawn } from './state.js';
 import { assignRoles, stepAgents } from './agents.js';
 import { clearRouteCache, settleWear, updateFog } from './map.js';
@@ -8,7 +8,7 @@ import { cancelSite, dailyProduction, noteShelter, placeSite, planScaffold, step
 import { stageGoalRows } from './summary.js';
 import { dailyForest, dailyWildlife, migratePlantZones, setWorkZone, stepWildlife } from './wildlife.js';
 import { migrateFarms, syncFields } from './fields.js';
-import { armWarriors, assignHomes, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepTeaching, stepThreats, treatPatients } from './hazards.js';
+import { armWarriors, assignHomes, demolishHome, moveHome, planHomes, setExpand, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepTeaching, stepThreats, treatPatients } from './hazards.js';
 
 /** ผ่านด่าน : เป้าด่านปัจจุบันครบทุกข้อ (ตรวจทุกเช้า) → w.stage ขยับไปด่านถัดไป (อาคารปลดล็อกตาม BUILDINGS[].stage ซึ่งตรงกับ STAGES[].unlocks) และจดลง history · ด่านสุดท้าย (ไม่จำกัด) ไม่มีเป้า */
 function checkStage(w) {
@@ -22,7 +22,7 @@ function checkStage(w) {
 }
 
 /** งานประจำเช้า : เรียกตอน tick แรกของช่วงตื่น (แต่ละงานรับ w) · ตรวจว่าทุกคนมีเตียงแล้วหรือยัง (noteShelter) · ล้างแคชเส้นทางก่อน แล้วเดินแปลง/คอก (วันที่ผ่านมา) สุ่มน้ำท่วมของวันนี้ ประเมินความเป็นอยู่ของเมื่อวาน ชีวิต (โต แก่ เกิด ย้ายเข้า) จัดบ้าน โจรและใบสั่งหอก แบ่งอาชีพ นักรบหยิบหอก แล้วหมอยารักษา กล้าไม้โตและตอผุ (ต้นไม้ไม่งอกเอง) สัตว์ป่าเล็ก (ปลาโต กวางออกลูก ฝูงใหม่) */
-const MORNING_JOBS = Object.freeze([noteShelter, settleWear, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, dailyThreats, syncFields, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, checkStage]);
+const MORNING_JOBS = Object.freeze([noteShelter, settleWear, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, planHomes, dailyThreats, syncFields, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, checkStage]);
 
 /** เดินโลก 1 tick : งานประจำเช้า (ถ้าถึงเวลา) · คนทำงาน · กองไฟเผาฟืน แล้วเลื่อนนาฬิกา */
 export function stepTick(w) {
@@ -51,15 +51,21 @@ const setPolicy = (w, cmd) => {
   return { ok: true };
 };
 
-/** คำสั่งผู้เล่น → { ok, reason?, siteId? } · รับ policy · place { building, tile } · cancel { site } · work_zone { site, tiles } (ชื่อเดิม plant_zone) · gift (ส่งของกำนัลให้คนป่า) · ชนิดอื่นรอ ticket ของมัน */
+/** บ้านเป็นงานของชาวบ้าน (HOUSING ข้อ 5) : HOMES.playerPlaces ปิด = ผู้เล่นวางอาคารที่มีเตียงไม่ได้ · null = วางต่อได้ */
+const placeHome = (building) => (!HOMES.playerPlaces && BUILDINGS[building]?.beds ? { ok: false, reason: 'self_built' } : null);
+
+/** คำสั่งผู้เล่น → { ok, reason?, siteId? } · รับ policy · place { building, tile } · cancel { site } · work_zone { site, tiles } (ชื่อเดิม plant_zone) · expand { on } (หยุด/ขยายหมู่บ้าน) · demolish { site } (รื้อบ้าน) · move_home { site, tile } (ย้ายบ้าน) · gift (ส่งของกำนัลให้คนป่า) · ชนิดอื่นรอ ticket ของมัน */
 export function command(w, cmd) {
   if (!cmd || typeof cmd.type !== 'string') return { ok: false, reason: 'bad_command' };
   migratePlantZones(w);
   migrateFarms(w);
   if (cmd.type === 'policy') return setPolicy(w, cmd);
-  if (cmd.type === 'place') return markRoles(w, placeSite(w, cmd.building, cmd.tile));
+  if (cmd.type === 'place') return markRoles(w, placeHome(cmd.building) || placeSite(w, cmd.building, cmd.tile));
   if (cmd.type === 'cancel') return markRoles(w, cancelSite(w, cmd.site));
   if (cmd.type === 'gift') return giftCommand(w);
+  if (cmd.type === 'expand') return setExpand(w, cmd.on !== false);
+  if (cmd.type === 'demolish') return markRoles(w, demolishHome(w, cmd.site));
+  if (cmd.type === 'move_home') return markRoles(w, moveHome(w, cmd.site, cmd.tile));
   if (cmd.type === 'work_zone' || cmd.type === 'plant_zone') return markRoles(w, setWorkZone(w, cmd));
   return { ok: false, reason: 'not_ready' };
 }

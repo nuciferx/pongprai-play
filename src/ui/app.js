@@ -312,12 +312,13 @@ function begin(w, preview, saved = false) {
   const makeView = params.get(VIEW_PARAM.key) === VIEW_PARAM.threeD ? createWorld3dView : createIsoView;
   S.view = makeView(document.getElementById(MOUNT.map));
   if (preview) { previewWorld(); previewNotice(); }
-  const hudActions = { onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onPolicy: (id) => run({ type: 'policy', id }), onChronicle: () => showChronicle(S.modal, S.sum.history, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0) };
+  const hudActions = { onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onPolicy: (id) => run({ type: 'policy', id }), onExpand: (on) => run({ type: 'expand', on }), onChronicle: () => showChronicle(S.modal, S.sum.history, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0) };
   S.hud = createHud(document.getElementById(MOUNT.hud), document.getElementById(MOUNT.hudRight), document.getElementById(MOUNT.policy), hudActions);
   /** ชั้นไฮไลต์ตอนเลือกช่อง : มุมมอง 3D มีตัวรับของตัวเอง · 2D ใช้ของ entities.js */
   const deps = {
     getWorld: () => S.w, getSnapshot: snapshot, run, setOverlay: S.view.setPlaceOverlay || setPlaceOverlay,
     editZone: (id) => { S.sheet.hide(); S.menu.editZone(id); },   // การ์ดอาคาร → โหมดแก้เขตทำงาน
+    moveHome: (id) => S.menu.moveHome(id),                         // การ์ดบ้าน → โหมดเลือกช่องใหม่ของบ้าน
     onZoneDone: () => {},                                          // ออกจากโหมดแก้เขต → ปิดการ์ด เส้นเขตซ่อน
   };
   S.menu = createBuildMenu(document.getElementById(MOUNT.build), deps);

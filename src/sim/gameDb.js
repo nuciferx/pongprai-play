@@ -122,6 +122,7 @@ export const BUILDINGS = {
   campfire:    { id: 'campfire',    name: 'กองไฟชุมชน',                  stage: 1, cost: { wood: 2 },                           workTime: 5, biomes: ['plain', 'riverbank', 'cliff_cave'],     role: 'healer', slots: 1, warmRadius: 2, scareWildlifeRadius: 3, gatheringPoint: true },
   tent:        { id: 'tent',        name: 'กระโจมฟาง',                   stage: 1, cost: { wood: 3 },                           workTime: 6, biomes: ['plain', 'riverbank', 'cliff_cave'],     beds: 3, floodProof: false },
   gable_house: { id: 'gable_house', name: 'บ้านไม้หลังคาฟางทรงจั่ว',       stage: 1, cost: { wood: 6, clay: 3 },                  workTime: 9, biomes: ['plain', 'cliff_cave'],                  beds: 7, floodProof: false },
+  family_house: { id: 'family_house', name: 'เรือนสองชั้น',               stage: 3, cost: { wood: 8, stone: 4, clay: 4 },        workTime: 12, biomes: ['plain', 'cliff_cave'],                  beds: 10, floodProof: false },
   woodcutter:  { id: 'woodcutter',  name: 'กระท่อมคนตัดไม้',              stage: 1, cost: { wood: 4 },                           workTime: 6, biomes: ['plain', 'forest'],                      role: 'woodcutter', slots: 2, workRadius: 6, yields: ['wood'], outputCap: 12 },
   nursery:     { id: 'nursery',     name: 'เรือนเพาะกล้า',                stage: 1, cost: { wood: 3 },                           workTime: 5, biomes: ['plain', 'forest'],                      role: 'forester', slots: 2, workRadius: 5, keepTrees: 30 },
   hunter:      { id: 'hunter',      name: 'กระท่อมนายพราน',              stage: 1, cost: { wood: 4 },                           workTime: 6, biomes: ['plain', 'forest'],                      role: 'hunter', slots: 2, workRadius: 16, yields: ['food', 'hide'], outputCap: 16 },
@@ -178,15 +179,24 @@ export const ROLE_GROUP = {
 
 export const STAGES = [
   { id: 1, name: 'กรอบที่ 1: เอาชนะสิ่งแวดล้อม', goals: { minYear: 2, buildings: { campfire: 1, tent: 1, woodcutter: 1, hunter: 1, clay_pit: 1, kiln: 1, gable_house: 1 } }, unlocks: ['farmstead', 'pen', 'quarry', 'smokehouse', 'tannery', 'salt_works'] },
-  { id: 2, name: 'กรอบที่ 2: สร้างอาณานิคม',    goals: { minPop: 15, buildings: { farmstead: 1, pen: 1, storehouse: 1, quarry: 1, smokehouse: 1 }, minRes: { pottery: 6 } }, unlocks: ['outpost', 'bridge', 'smelter', 'forge', 'stone_wall', 'townhall', 'charcoal_kiln', 'prospector', 'mine', 'salt_lick'] },
+  { id: 2, name: 'กรอบที่ 2: สร้างอาณานิคม',    goals: { minPop: 15, buildings: { farmstead: 1, pen: 1, storehouse: 1, quarry: 1, smokehouse: 1 }, minRes: { pottery: 6 } }, unlocks: ['family_house', 'outpost', 'bridge', 'smelter', 'forge', 'stone_wall', 'townhall', 'charcoal_kiln', 'prospector', 'mine', 'salt_lick'] },
   { id: 3, name: 'กรอบที่ 3: ขยายอาณาจักร',     goals: { minRevealedRatio: 0.65, hasCrossing: true, buildings: { smelter: 1, outpost: 1, townhall: 1 }, minPop: 25 }, unlocks: ['monument'] },
   { id: 4, name: 'กรอบที่ 4: เล่นไม่รู้จักจบ (Endless Sandbox)', endless: true, scaling: { raidStrengthPerYear: 0.15, hazardIntensityPerYear: 0.08 } },
 ];
 
 // ====================== ตารางเสริมสำหรับการจำลองระดับช่อง (ค่าเริ่มต้น จูนได้ใน ticket E5) ======================
 
+/** บ้านของครอบครัว (HOUSING ข้อ 4–5 · K1–K6) : บ้าน 1 หลัง = 1 ครอบครัว · ชาวบ้านจองที่และสร้างบ้านเอง ยกระดับที่ช่องเดิมตาม ladder
+ *  selfBuild = ชาวบ้านสร้างบ้านเอง (ปิด = ไม่มีใครสร้างบ้านให้ ใช้กับฉากเทสแบบเดิม) · playerPlaces = ผู้เล่นวางบ้านเองได้ (false = การ์ดที่พักในลิ้นชักกดไม่ได้ · คำสั่ง place ตอบ self_built) · maxSelfBuild = บ้านที่สร้าง/ยกระดับพร้อมกันได้ (ครอบครัวที่ไม่มีเตียงเลยไม่ติดเพดาน)
+ *  searchRadius = รัศมีหาที่จากแคมป์หรือหอยาม · spacing = ระยะจากแคมป์หรือบ้านอื่นที่ได้คะแนนบวก [ต่ำ สูง] · score = น้ำหนักคะแนนช่อง (มาก = ดี) · tribeGap = ห่างค่ายคนป่าอย่างน้อย
+ *  banKeep = จำนวนช่องบ้านที่ผู้เล่นรื้อที่จำไว้ (ไม่สร้างซ้ำที่เดิม) · housedByDay = เกณฑ์เทส : ไม่สั่งอะไรเลย ทุกคนมีเตียงภายในกี่วัน */
+export const HOMES = {
+  selfBuild: true, playerPlaces: false, ladder: ['tent', 'gable_house', 'family_house'], maxSelfBuild: 2, searchRadius: 6, spacing: [1, 3], tribeGap: 5, banKeep: 12,
+  score: { workDist: 1, spacing: 3, far: 1, worn: 3, workDoor: 2 }, housedByDay: 3,
+};
+
 /** เปิดเกม (H15) : วางได้ตั้งแต่ต้นเฉพาะ alwaysOpen · อาคารอื่นปลดเมื่อทุกคนมีเตียง (ความจุเตียงของอาคารที่เสร็จ ≥ จำนวนคน) แล้วจดลง history 'shelter' ครั้งเดียว */
-export const OPENING = { shelterFirst: true, openStage: 1, alwaysOpen: ['campfire', 'tent'] };
+export const OPENING = { shelterFirst: false, openStage: 1, alwaysOpen: ['campfire', 'tent'] };
 
 /** จุดเริ่มเกม : กองของติดตัว (hub) วางบนช่องที่ราบ · ของติดตัวอยู่ใน stock ของกอง */
 export const START = {
