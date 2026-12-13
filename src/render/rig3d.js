@@ -63,13 +63,14 @@ export function buildRig(model, spec, mat, scale = MODEL_SCALE) {
   return { root, body, joints, items, pose: (p) => applyPose(joints, body, p), point: (j, local) => pointIn(body, joints[j], local) };
 }
 
-/** ท่า : { ข้อ: [rx, ry, rz] } · _y = ยกลำตัวทั้งตัวขึ้นลง (หน่วยโมเดล) */
+/** ท่า : { ข้อ: [rx, ry, rz] } · _y = ยกลำตัวทั้งตัวขึ้นลง (หน่วยโมเดล) · _tilt = เอนทั้งตัว [rx, ry, rz] (นอนราบ) */
 function applyPose(joints, body, p) {
   for (const [name, g] of Object.entries(joints)) {
     const r = p[name] || ZERO3;
     g.rotation.set(r[0], r[1], r[2]);
   }
   body.position.y = (p._y || 0) * body.scale.y;
+  body.rotation.set(...(p._tilt || ZERO3));
 }
 
 const ZERO3 = Object.freeze([0, 0, 0]);
@@ -173,7 +174,7 @@ export function toolGroup(rig, tool, mat, glowMat = null) {
   return g;
 }
 
-const _q = new Quaternion(), _qb = new Quaternion(), _e = new Euler();
+const _q = new Quaternion(), _qb = new Quaternion(), _e = new Euler(), _tip = new Vector3();
 /** วางเครื่องมือที่มือ : หมุนตามแขน (joint) แล้วหมุนเพิ่ม base [rx,ry,rz] ในกรอบของแขน */
 export function holdTool(rig, g, joint, local, base) {
   g.position.copy(rig.point(joint, local));
@@ -222,8 +223,8 @@ const TOOL_OF_TASK = Object.freeze({
   garden_sow: null, garden_tend: null, garden_harvest: null,   // แปลงผักข้างบ้าน : มือเปล่า
 });
 const TOOL_TORCH = 'tool_torch', ROLE_GUARD = 'warrior';
-/** แสงคบเพลิง : เปลวสว่างเอง (ไม่รับแสงฉาก) + วงแสงบนพื้นรอบตัวแบบบวกสี (ไม่ใช้ PointLight ต่อคน) · radius หน่วยโมเดลคน · pulse = [ฐาน, แกว่ง, ความถี่] */
-const TORCH_GLOW = Object.freeze({ color: '#FF9A40', radius: 1.1, segs: 20, alpha: 0.4, lift: 0.04, pulse: [0.85, 0.15, 9] });
+/** แสงคบเพลิง : เปลวแบบกองไฟ (env.flame · โคนเปลวที่ tip ของโมเดลคบ กว้าง flame หน่วยโลก) + วงแสงบนพื้นรอบตัวแบบบวกสี (ไม่ใช้ PointLight ต่อคน) · radius หน่วยโมเดลคน · pulse = [ฐาน, แกว่ง, ความถี่] */
+const TORCH_GLOW = Object.freeze({ color: '#FF9A40', radius: 1.1, segs: 20, alpha: 0.4, lift: 0.04, pulse: [0.85, 0.15, 9], tip: [0, 0.36, 0], flame: 0.17 });
 const TOOL_GRIP = Object.freeze({ tool_hammer: [HALF_PI, 0, 0], tool_hoe: [HALF_PI, 0, 0], tool_axe: [HALF_PI, 0, 0], tool_spear: [0.15, 0, 0], tool_torch: [1.1, 0, 0], tool_sickle: [HALF_PI, 0, 0] });
 /** งาน work:<task> → ชื่อท่า (ใน WORK_ANIM) · งานที่ไม่อยู่ในตารางยืนเฉย ๆ */
 const WORK_OF_TASK = Object.freeze({
@@ -231,7 +232,7 @@ const WORK_OF_TASK = Object.freeze({
   farm_sow: 'sprinkle', farm_tend: 'sprinkle', farm_seedbed: 'sprinkle', farm_puddle: 'chop', farm_pull: 'pull', farm_plant: 'transplant', farm_harvest: 'reap',
   garden_sow: 'sprinkle', garden_tend: 'pull', garden_harvest: 'gather',   // แปลงผักข้างบ้าน : หยอดเมล็ด · ก้มถอนหญ้า · เก็บผัก
 });
-const POSE = Object.freeze({ walk: 'walk', sit: 'sit', fight: 'fight', flee: 'flee', graze: 'graze', workPrefix: 'work:' });
+export const POSE = Object.freeze({ walk: 'walk', sit: 'sit', sleep: 'sleep', fight: 'fight', flee: 'flee', graze: 'graze', workPrefix: 'work:' });
 const SQRT3 = Math.sqrt(3);
 /** แขนขวาของผู้สูงอายุที่ถือไม้เท้า : ยื่นไปข้างหน้าจับไม้เท้า (ไม้เท้าติดกับลำตัว ไม่แกว่งตามแขน) */
 const CANE_ARM = Object.freeze([-0.62, 0, -0.04]);
@@ -351,6 +352,8 @@ export function workPose(task, t, age, castAge = Infinity, off = 0) {
 }
 
 const STAND = (t) => ({ torso: [Math.sin(t * 1.5) * 0.02, 0, 0] });
+/** นอนหงายราบกับพื้น : หัวชี้ไปทาง -z ของตัว (ตรงข้ามทิศที่หันหน้า) */
+const SLEEP_POSE = Object.freeze({ _tilt: [-Math.PI / 2, 0, 0], _y: 0.14, armL: [0, 0, 0.12], armR: [0, 0, -0.12] });
 const sitPose = () => ({ _y: -0.14, torso: [0.1, 0, 0], legL: [-1.35, 0, 0], legR: [-1.35, 0, 0], armL: [-0.4, 0, 0.1], armR: [-0.4, 0, -0.1] });
 /** ท่าทำงานวนตามเวลา t (วินาที) · ไร้สถานะ */
 const WORK_ANIM = Object.freeze({
@@ -408,6 +411,7 @@ function humanPose(a, t, hold) {
   let p;
   if (a.pose === POSE.walk) p = walkSwing(a.phase * ACTOR.walkRate, ACTOR.walkAmp);
   else if (a.pose === POSE.sit) p = sitPose();
+  else if (a.pose === POSE.sleep) p = SLEEP_POSE;
   else if (a.pose === POSE.fight) p = fightPose(t);
   else p = (task && workPose(task, t, a.age, a.castAge, a.nibOff)) || (work ? WORK_ANIM[work](t) : STAND(t));
   if (hold) p = { ...p, ...(hold.arms || {}) };
@@ -474,12 +478,12 @@ function createFishJumpers(scene, animalModels, mat, env) {
 
 /** สัตว์ในคอก (sim มีแค่จำนวน site.herd ของคอกที่เสร็จ) : ตัวละโมเดลสลับตาม models · เดินไปจุดสุ่มในวงรัศมี roam (หน่วยโลกจากกลางช่อง) แล้วกินหญ้าหรือยืน · จังหวะทั้งหมดคำนวณจากเวลา (ไม่มี state)
  *  period = ความยาวหนึ่งรอบ [ต่ำ, สูง] วินาที · walk = ส่วนของรอบที่เดิน · graze = โอกาสกินหญ้า (ที่เหลือยืน) · scale = ขนาดเทียบสัตว์ป่า · salt = เกลือ hash */
-const PEN_HERD = Object.freeze({ type: 'pen', models: ['animal_04_pig', 'animal_07_goat'], roam: 0.58, period: [5, 9], walk: 0.3, graze: 0.6, scale: 0.85, salt: 40, slotMul: 8 });
+const PEN_HERD = Object.freeze({ type: 'pen', models: ['animal_04_pig', 'animal_07_goat'], center: [0.22, 0.18], roam: 0.32, period: [5, 9], walk: 0.3, graze: 0.6, scale: 0.85, salt: 40, slotMul: 8 });
 
 /** จุดที่ i ของสัตว์ key ในคอก (หน่วยโลกเทียบกลางช่อง) : กระจายทั่ววงด้วย sqrt */
 function penPoint(env, key, i) {
   const a = env.hash(key, PEN_HERD.salt + (i % 997) * 2) * TWO_PI, r = Math.sqrt(env.hash(key, PEN_HERD.salt + (i % 997) * 2 + 1)) * PEN_HERD.roam;
-  return [Math.sin(a) * r, Math.cos(a) * r];
+  return [PEN_HERD.center[0] + Math.sin(a) * r, PEN_HERD.center[1] + Math.cos(a) * r];
 }
 
 /** ท่าของสัตว์ key ณ เวลา time : { x, z (เทียบกลาง), yaw, pose } · ช่วงเดินไล่จากจุดรอบก่อนไปจุดรอบนี้ */
@@ -653,6 +657,8 @@ export function createActors(scene, models, mat, env) {
   /** ตำแหน่งเป้าของ tick นี้ (โลก) : ช่องกับช่องปลายทางเกลี่ยด้วย t + เกลี่ยกระจายต่อ id */
   function target(snap, a) {
     const A = snap.map.tiles[a.at], B = snap.map.tiles[a.to], u = env.unit, sp = ACTOR.spread, task = taskOf(a.pose);
+    const bed = a.pose === POSE.sleep && env.sleepSpot ? env.sleepSpot(snap, a) : null;   // หลับกลางแจ้ง : ที่นอนรอบไฟ (world3d)
+    if (bed) return { x: bed.x, z: bed.z, y: env.ground(snap, bed.x, bed.z), face: bed.face };
     const fs = a.at === a.to && task && env.fieldSpot ? env.fieldSpot(snap, a.at, task) : null;
     if (fs) return { x: fs.x, z: fs.z, y: env.ground(snap, fs.x, fs.z), face: fs.face };
     if (a.at === a.to && task && st.siteTiles.has(a.at)) {
@@ -730,7 +736,7 @@ export function createActors(scene, models, mat, env) {
 
   function drawHuman(rec, a0, t, night, snap) {
     const task = taskOf(a0.pose), hold = setBox(rec, a0.carry);
-    const a = { ...a0, age: t - rec.poseT0, castAge: rec.fishT0 === null ? Infinity : t - rec.fishT0, nibOff: rec.offset, cane: a0.kind === 'elder' && !a0.carry && !task && a0.pose !== POSE.sit };
+    const a = { ...a0, age: t - rec.poseT0, castAge: rec.fishT0 === null ? Infinity : t - rec.fishT0, nibOff: rec.offset, cane: a0.kind === 'elder' && !a0.carry && !task && a0.pose !== POSE.sit && a0.pose !== POSE.sleep };
     let pose = humanPose(a, t + rec.offset, hold);
     const name = a.carry ? null : toolNameOf(a, night);
     if (name === TOOL_TORCH) pose = { ...pose, armR: [-1.1, 0, 0] };
@@ -740,6 +746,7 @@ export function createActors(scene, models, mat, env) {
     torchGlow(rec, name === TOOL_TORCH, t);
     fellEvents(rec, a, task);
     rec.rig.root.updateMatrixWorld(true);
+    if (name === TOOL_TORCH && env.flame && rec.tools[name]) { rec.tools[name].localToWorld(_tip.set(...TORCH_GLOW.tip)); env.flame('torch' + a.id, _tip.x, _tip.y, _tip.z, TORCH_GLOW.flame); }
     const inHand = gear.apply(rec, a, task, t, snap) || name === 'tool_axe';
     for (const g of rec.backGear) g.visible = !inHand;
   }
@@ -757,8 +764,9 @@ export function createActors(scene, models, mat, env) {
       if (!creature) trackPose(rec, a, t);
       track(rec, a, snap, dt, a.pose === POSE.walk || a.pose === POSE.fight || a.pose === POSE.flee || taskOf(a.pose) in WORK_OF_TASK);
       place(rec, alpha, dt);
-      rec.rig.root.visible = !a.inside;
-      if (a.inside) continue;
+      const hidden = a.inside || !!(env.inTent && env.inTent(a));   // ในบ้าน หรือนอนในเต็นท์ของแคมป์ (world3d)
+      rec.rig.root.visible = !hidden;
+      if (hidden) continue;
       if (spec.quad) rec.rig.pose(quadPose({ pose: a.pose, phase: rec.phase }, t + rec.offset)); else drawHuman(rec, { ...a, phase: rec.phase }, t, night, snap);
     }
     for (const [id, rec] of store) if (!live.has(id)) { disposeRec(rec); store.delete(id); }

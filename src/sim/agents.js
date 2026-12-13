@@ -6,7 +6,7 @@ import {
   BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, RESOURCES, ROLE_GROUP, START, TORCH, UNITS,
 } from './gameDb.js';
 import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, stepCost, workTile } from './map.js';
-import { CREATURE, ageOf, clockOf, lifeStageOf, randInt } from './state.js';
+import { CREATURE, ageOf, clockOf, isDark, lifeStageOf, randInt } from './state.js';
 import {
   addWorker, available, deliver, foodUrgent, findSink, findSource, forageNeeds, gatherUnits, haulRequests, supplyReader, takeFromNature, isBuilding, isDone, labor, release, removeWorker, reserve, reserveRoom, roomFor,
   take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, tendStep, ledgerAdd, urgentRoles,
@@ -830,7 +830,6 @@ function syncGift(w, p, j, behavior) {
 
 // ====================== คบเพลิงและแคมป์ (TORCH · CAMP) ======================
 const NIGHT_PHASE = DAILY_PHASES.find((ph) => ph.behavior === 'SLEEP');
-const isDark = (minute) => minute >= TORCH.fromMin || minute < TORCH.toMin;
 const inCampWindow = (minute) => minute >= CAMP.fromMinute || minute < NIGHT_PHASE.to;
 const campsOf = (w) => (w.camps ||= []);
 const campTileOf = (w, p) => (campsOf(w).find((c) => c.id === p.camp) || { tile: null }).tile;

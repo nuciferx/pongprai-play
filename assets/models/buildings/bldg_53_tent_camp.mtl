@@ -1,0 +1,77 @@
+newmtl timber
+Kd 0.5451 0.3529 0.1961
+
+newmtl timberDark
+Kd 0.4314 0.2706 0.1490
+
+newmtl canvas
+Kd 0.9098 0.8549 0.7333
+
+newmtl canvasDark
+Kd 0.7490 0.6627 0.5098
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686
+
+newmtl iron
+Kd 0.2275 0.2275 0.2510
+
+newmtl hoop
+Kd 0.2902 0.2902 0.3137
+
+newmtl pane
+Kd 0.1804 0.1647 0.1647
+
+newmtl smoked
+Kd 0.7098 0.4392 0.1804
+
+newmtl logBark
+Kd 0.4784 0.2902 0.1647
+
+newmtl logEnd
+Kd 0.8235 0.6471 0.4275
+
+newmtl plankLight
+Kd 0.7647 0.5725 0.3451
+
+newmtl plank
+Kd 0.6588 0.4549 0.2471
+
+newmtl rice
+Kd 0.8863 0.7020 0.2275
+
+newmtl meat
+Kd 0.7098 0.2196 0.1843
+
+newmtl leaf
+Kd 0.3059 0.6039 0.2392
+
+newmtl fishBelly
+Kd 0.7882 0.8392 0.8627
+
+newmtl fin
+Kd 0.2824 0.3961 0.4824
+
+newmtl woodEnd
+Kd 0.8510 0.6980 0.4784
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804
+
+newmtl sackDark
+Kd 0.6588 0.5725 0.4157
+
+newmtl sack
+Kd 0.8039 0.7255 0.5490
+
+newmtl basketDark
+Kd 0.6039 0.4549 0.2510
+
+newmtl basket
+Kd 0.7686 0.6039 0.3529
+
+newmtl crateDark
+Kd 0.4941 0.3176 0.1608
+
+newmtl crate
+Kd 0.6510 0.4314 0.2353

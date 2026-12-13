@@ -1,0 +1,77 @@
+newmtl soil
+Kd 0.5451 0.3686 0.2353
+
+newmtl grass
+Kd 0.4980 0.6510 0.3137
+
+newmtl cobble
+Kd 0.6627 0.6471 0.6275
+
+newmtl dirt
+Kd 0.6902 0.5451 0.3686
+
+newmtl ashlarDark
+Kd 0.5255 0.5255 0.5412
+
+newmtl ashlarLight
+Kd 0.6902 0.6863 0.6706
+
+newmtl ashlar
+Kd 0.6039 0.6039 0.5961
+
+newmtl iron
+Kd 0.2275 0.2275 0.2510
+
+newmtl bushLight
+Kd 0.4902 0.6902 0.3216
+
+newmtl bushGreen
+Kd 0.3686 0.5804 0.2510
+
+newmtl bushDark
+Kd 0.2902 0.4784 0.2039
+
+newmtl timber
+Kd 0.5451 0.3529 0.1961
+
+newmtl logEnd
+Kd 0.8235 0.6471 0.4275
+
+newmtl logBark
+Kd 0.4784 0.2902 0.1647
+
+newmtl rope
+Kd 0.7216 0.6039 0.3686
+
+newmtl timberDark
+Kd 0.4314 0.2706 0.1490
+
+newmtl shingleLight
+Kd 0.6353 0.4549 0.2667
+
+newmtl shingleDark
+Kd 0.4784 0.3255 0.1843
+
+newmtl shingle
+Kd 0.5569 0.3843 0.2235
+
+newmtl crate
+Kd 0.6510 0.4314 0.2353
+
+newmtl crateDark
+Kd 0.4941 0.3176 0.1608
+
+newmtl plankLight
+Kd 0.7647 0.5725 0.3451
+
+newmtl hoop
+Kd 0.2902 0.2902 0.3137
+
+newmtl plank
+Kd 0.6588 0.4549 0.2471
+
+newmtl blade
+Kd 0.3686 0.6039 0.2275
+
+newmtl signBoard
+Kd 0.8235 0.6980 0.4784

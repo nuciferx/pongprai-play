@@ -3,7 +3,7 @@
 // ฟังก์ชัน deliver/take/labor/addWorker ใช้ตรง ๆ ได้ (เทสเรียกแทนคน) · agents.js (ticket C2) เรียกชุดเดียวกัน
 import { BIOME_TILES, BUILD, BUILDINGS, FARM, FIRE, FORAGE_RESERVE, GAME_META, GATHER, HAUL, LICK, NATURE, OPENING, PEN, RECIPES, START, STOCKPILE } from './gameDb.js';
 import { clearRouteCache, cliffFace, findRoute, hexDist, neighbor, isRim, isWalkable, reachFromStart, siteSpan, workTile } from './map.js';
-import { clockOf, makeSite } from './state.js';
+import { clockOf, isDark, makeSite } from './state.js';
 import { cropAction, farmStep, growCrop, growGarden } from './fields.js';
 import { addStump, dropFromZones, dropTree, faceFor, mineCycle, mineVein, oreToFind, prospectWanted, treesNear, zoneRoom } from './wildlife.js';
 
@@ -707,9 +707,13 @@ export function craftStep(w, s, minutes) {
 }
 
 // ====================== กองไฟ ======================
-/** เผา 1 tick : ท่อนฟืนหนึ่งท่อนไหม้ได้ 1 ÷ burnPerDay วัน · ท่อนหมดแล้วหยิบจาก stock ของกองไฟ (ลง used) · ไม่มีท่อน = ดับ */
-function burn(w, s, rate) {
+/** กองไฟนี้มีฟืนให้ติดคืนนี้ : มีท่อนใน stock หรือท่อนที่ไหม้ค้างอยู่ */
+export const fireHasFuel = (s) => (s.stock[FUEL] || 0) > 0 || s.prod.burn > EPS;
+/** เผา 1 tick : ท่อนฟืนหนึ่งท่อนไหม้ได้ 1 ÷ burnPerDay วัน · ท่อนหมดแล้วหยิบจาก stock ของกองไฟ (ลง used) · ไม่มีท่อน = ดับ
+ *  กลางวัน (dark = false) พักไฟ : ดับ ไม่ไหม้ ไม่หยิบฟืน · ท่อนที่ไหม้ค้างเก็บไว้ต่อตอนมืด */
+function burn(w, s, rate, dark) {
   const p = s.prod;
+  if (!dark) { s.lit = false; return; }
   if (p.burn <= EPS && (s.stock[FUEL] || 0) > 0) {
     ledgerBump(w, s, FUEL, -1, 'used');
     p.burn = 1;
@@ -718,10 +722,10 @@ function burn(w, s, rate) {
   if (s.lit) p.burn -= rate;
 }
 
-/** เผาฟืนของกองไฟทุกกองที่เสร็จแล้ว (เรียกทุก tick หลังคนทำงาน) */
+/** เผาฟืนของกองไฟทุกกองที่เสร็จแล้ว (เรียกทุก tick หลังคนทำงาน) · ติดเฉพาะช่วงมืด */
 export function stepFires(w) {
-  const rate = FIRE.burnPerDay[clockOf(w).season] / GAME_META.ticksPerDay;
-  for (const s of w.sites) if (s.type === 'campfire' && isDone(s) && !s.cancelled) burn(w, s, rate);
+  const c = clockOf(w), rate = FIRE.burnPerDay[c.season] / GAME_META.ticksPerDay, dark = isDark(c.minute);
+  for (const s of w.sites) if (s.type === 'campfire' && isDone(s) && !s.cancelled) burn(w, s, rate, dark);
 }
 
 // ====================== งานประจำเช้า ======================

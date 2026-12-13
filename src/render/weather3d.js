@@ -1,7 +1,11 @@
 // weather3d.js — ฤดูและอากาศของมุมมอง 3D : ฝน หิมะ แล้ง น้ำหลาก น้ำท่วมช่องริมน้ำ (อ่าน snap.clock + snap.weather เท่านั้น · ไม่แตะ sim)
+// ท้ายไฟล์ = ไฟ : กองไฟ (เปลว ควัน ประกาย แสง) กับเปลวเล็กของคบเพลิงและไฟริมทาง · ย้ายมาจาก buildings3d.js เมื่อไฟล์นั้นใกล้เพดานบรรทัด
 // ค่าฤดูไล่ต่อเนื่องตามวันและนาทีของฤดู (ไม่กระโดดตอนขึ้นฤดูใหม่) → uniform ของ shader พื้น/อาคาร/ต้นไม้ (แปะต่อจาก shader เดิม) · อนุภาคเป็น Points ชุดเดียว คำนวณตำแหน่งใน shader
 // ผิวน้ำแม่น้ำเป็นระนาบเดียวยกขึ้นลง (พื้นที่สูงกว่าบังเองจึงได้แนวตลิ่งตามจริง) · น้ำท่วมสร้าง geometry ใหม่เฉพาะเมื่อรายการช่องท่วมเปลี่ยน (วันละครั้ง) แล้วขยับเฉพาะ y ระหว่างน้ำขึ้น/ลง
-import { BufferGeometry, Color, Float32BufferAttribute, Mesh, MeshStandardMaterial, Points, ShaderMaterial, Vector3 } from '../../vendor/three.module.js';
+import {
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, Euler, Float32BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry,
+  Matrix4, Mesh, MeshStandardMaterial, NormalBlending, PointLight, Points, Quaternion, ShaderMaterial, Vector3,
+} from '../../vendor/three.module.js';
 import { GAME_META, SEASONS } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, neighbor, tileHash } from '../sim/map.js';
 import { CAM } from './camera3d.js';
@@ -554,4 +558,290 @@ export function createWeather3d(view, params) {
     /** ค่าอากาศของเฟรมล่าสุด (ไว้ตรวจ/ถ่ายภาพ) */
     channels: () => ({ ...ch }),
   };
+}
+
+// ====================== กองไฟ (อาคารชนิดพิเศษ : มีเปลว ควัน ประกาย และแสง) ======================
+// ดัดแปลงจาก Cinderwatch src/40-fx.js (MIT, Copyright kevintngo) ผ่าน F:/game/pp3/docs/invent/world2/proto/diorama_fx.js · พอร์ตเป็น ES module (three r187) · สุ่มด้วยตัวสุ่มมี seed
+/** scale = หน่วยโลกต่อเมตรต้นฉบับ · ring/logs = วงหินและฟืน (หน่วยต้นฉบับ) */
+const FIRE = Object.freeze({
+  scale: 0.37, seed: 20260501, lightY: 0.42, y: 0.12, size: 0.85, layers: 2, smoke: 3, embers: 1, glow: 1, color: [2, 1.1, 0.4],
+  ring: { n: 7, r: 0.78, size: 0.27, color: '#8A8076' }, logs: { n: 4, len: 0.85, r: 0.075, color: '#4A3322' },
+  smokeLit: 12, prewarm: 3, prewarmStep: 1 / 30,
+});
+/** ข้อมูลเปลว/ประกาย/ควันตามต้นฉบับ (diorama_fx_data.js) · cap ลดลงเหลือกองไฟกองเดียว */
+const FX = Object.freeze({
+  cap: { add: 500, alpha: 160, parts: 220, smokes: 100 },
+  flame: { bright: 3.3, heightRatio: 1.55, layerNarrow: 0.28, layerTall: 0.2, layerShift: 0.16, baseDrop: 0.08, flicker: { base: 0.88, amp: 0.12, rate: 8 }, glowSize: 4.2, glowAlpha: 0.2, glowCol: [1, 0.5, 0.16] },
+  ember: { rate: [2.2, 5], spread: 0.25, yRange: [0.3, 1.1], vel: [-0.3, 0.3], up: [0.8, 2.0], upSize: 0.3, life: [0.8, 2.0], size: [0.045, 0.085], colR: [1.8, 3.2], colG: [0.7, 1.4], colB: 0.25, drag: 0.25, rise: 0.3, wobPower: 1.4 },
+  smoke: { life: [2.5, 4.5], vel: [-0.15, 0.15], up: [0.9, 1.5], size: 0.7, grow: 1.6, col: [0.36, 0.35, 0.37], alpha: 0.6, drag: 0.25, rise: 0.1, wind: [0.12, 0.05], startY: 1.3, spread: 0.2 },
+  light: { soft: 3.0 },
+});
+const LIGHT_FLICKER_SALT = [1, 2];
+
+// ====================== ตัวสุ่มมี seed + noise 1 มิติ ======================
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const h1 = (i, s) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+export const n1 = (x, s) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return h1(i, s) * (1 - u) + h1(i + 1, s) * u; };
+const swapRemove = (a, i) => { a[i] = a[a.length - 1]; a.pop(); };
+
+// ====================== shader ======================
+const VERT = `
+attribute vec3 iPos; attribute vec4 iSize; attribute vec4 iCol; attribute vec4 iMisc;
+varying vec2 vUv; varying vec4 vCol; varying vec4 vMisc;
+#ifdef LIT
+uniform vec3 uLightPos; uniform vec3 uLightCol; uniform vec3 uAmb; uniform float uSoft; uniform float uInvScale2;
+#endif
+void main(){
+  vUv = position.xy; vCol = iCol; vMisc = iMisc;
+  vec2 q = position.xy; q.y += iSize.w;
+  float c = cos(iSize.z), s = sin(iSize.z); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) * iSize.xy * 0.5;
+  #ifdef LIT
+  vec3 d = uLightPos - iPos; vCol.rgb *= uAmb + uLightCol / (dot(d, d) * uInvScale2 + uSoft);
+  #endif
+  vec4 mv = viewMatrix * vec4(iPos, 1.0); mv.xy += q; gl_Position = projectionMatrix * mv;
+}`;
+const NOISE = `
+float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }`;
+const FRAG_ADD = `
+varying vec2 vUv; varying vec4 vCol; varying vec4 vMisc; uniform float uTime;
+${NOISE}
+void main(){
+  int type = int(vMisc.x + 0.5); float seed = vMisc.y; vec2 p = vUv; float r = length(p);
+  vec3 col = vCol.rgb; float a = 0.0;
+  if (type == 0) { a = smoothstep(1.0, 0.0, r); a *= a; }
+  else if (type == 1) {
+    float y = p.y * 0.5 + 0.5, t = uTime * 1.5 + seed * 17.0;
+    float n1 = noise(vec2(p.x * 2.6 + seed * 7.0, y * 3.2 - t * 2.3)), n2 = noise(vec2(p.x * 5.5 - seed * 3.0, y * 6.0 - t * 3.9));
+    float x = p.x + (n1 - 0.5) * 0.55 * y;
+    float w = mix(0.66, 0.02, pow(y, 0.85));
+    float body = 1.0 - smoothstep(w * 0.35, w, abs(x));
+    float d = body * (1.08 - y) + (n1 * 0.62 + n2 * 0.38 - 0.5) * (0.28 + 0.6 * y) - smoothstep(0.0, 0.07, 0.07 - y) * 0.6;
+    a = smoothstep(0.1, 0.16, d);
+    col *= mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.56, 0.1), smoothstep(0.26, 0.3, d));
+    col = mix(col, vCol.rgb * vec3(1.0, 0.86, 0.42), smoothstep(0.46, 0.52, d));
+    col = mix(col, vCol.rgb * vec3(1.15, 1.05, 0.8), smoothstep(0.7, 0.78, d));
+  }
+  else if (type == 2) { a = pow(max(0.0, 1.0 - r), 2.4); }
+  gl_FragColor = vec4(col * a * vCol.a, 1.0);
+}`;
+const FRAG_ALPHA = `
+varying vec2 vUv; varying vec4 vCol; varying vec4 vMisc; uniform float uTime;
+${NOISE}
+void main(){
+  float seed = vMisc.y, age = vMisc.z; vec2 p = vUv; float r = length(p);
+  float n = noise(p * 1.7 + seed * 9.0 + vec2(0.0, -age * 0.6)) * 0.65 + noise(p * 3.9 + seed * 5.0) * 0.35;
+  float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.9);
+  a = floor(a * 4.0 + 0.5) / 4.0;
+  gl_FragColor = vec4(vCol.rgb * (0.7 + 0.5 * n), a * vCol.a);
+}`;
+
+// ====================== batch สไปรต์ instanced ======================
+const SIZES = Object.freeze({ iPos: 3, iSize: 4, iCol: 4, iMisc: 4 });
+
+function makeGeometry(cap) {
+  const g = new InstancedBufferGeometry(), at = {};
+  g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  for (const [k, n] of Object.entries(SIZES)) {
+    at[k] = new InstancedBufferAttribute(new Float32Array(cap * n), n);
+    at[k].setUsage(DynamicDrawUsage);
+    g.setAttribute(k, at[k]);
+  }
+  g.instanceCount = 0;
+  return { g, at };
+}
+
+/** batch : push(x,y,z (ท้องถิ่น เมตรต้นฉบับ), w, h, rot, anchor, r, g, b, a, type, seed, age) · วางที่ origin และคูณ scale ตอนเก็บ */
+function makeBatch(cap, lit, uniforms, frame) {
+  const { g, at } = makeGeometry(cap);
+  const mat = new ShaderMaterial({
+    vertexShader: VERT, fragmentShader: lit ? FRAG_ALPHA : FRAG_ADD, uniforms, defines: lit ? { LIT: 1 } : {},
+    transparent: true, depthWrite: false, depthTest: true, blending: lit ? NormalBlending : AdditiveBlending,
+  });
+  const mesh = new Mesh(g, mat);
+  mesh.frustumCulled = false; mesh.renderOrder = lit ? 3 : 4;
+  const b = { n: 0, mesh, begin() { b.n = 0; }, end() { g.instanceCount = b.n; for (const k in at) at[k].needsUpdate = true; } };
+  b.push = (x, y, z, w, h, rot, anchor, r, gg, bb, a, type, seed, age) => {
+    if (b.n >= cap) return;
+    const i = b.n++, k = frame.scale, o = frame.origin;
+    at.iPos.array.set([o.x + x * k, o.y + y * k, o.z + z * k], i * 3);
+    at.iSize.array.set([w * k, h * k, rot, anchor], i * 4);
+    at.iCol.array.set([r, gg, bb, a], i * 4);
+    at.iMisc.array.set([type, seed, age, 0], i * 4);
+  };
+  return b;
+}
+
+// ====================== ระบบเปลว/ประกาย/ควัน ======================
+function createFx(scene, origin, rng) {
+  const rr = (a, b) => a + (b - a) * rng(), frame = { scale: FIRE.scale, origin };
+  const uni = {
+    uTime: { value: 0 }, uLightPos: { value: new Vector3() }, uLightCol: { value: new Vector3() }, uAmb: { value: new Vector3(0.3, 0.36, 0.55) },
+    uSoft: { value: FX.light.soft }, uInvScale2: { value: 1 / (FIRE.scale * FIRE.scale) },
+  };
+  const add = makeBatch(FX.cap.add, false, { uTime: uni.uTime }, frame), smk = makeBatch(FX.cap.alpha, true, uni, frame);
+  scene.add(add.mesh, smk.mesh);
+  const flame = { x: 0, y: FIRE.y, z: 0, size: FIRE.size, seed: rng() * 10, acc: rng(), sacc: 0, on: 1 }, parts = [], smokes = [];
+  return { rr, rng, uni, add, smk, flames: [flame], parts, smokes, t: 0 };
+}
+
+function addEmber(S, f, s) {
+  if (S.parts.length > FX.cap.parts) return;
+  const e = FX.ember, rr = S.rr, life = rr(...e.life);
+  S.parts.push({
+    x: f.x + rr(-e.spread, e.spread) * s, y: f.y + s * rr(...e.yRange), z: f.z + rr(-e.spread, e.spread) * s,
+    vx: rr(...e.vel), vy: rr(...e.up) * (0.7 + s * e.upSize), vz: rr(...e.vel), life, max: life, size: rr(...e.size),
+    r: FIRE.color[0] * rr(...e.colR) / 2, g: FIRE.color[1] * rr(...e.colG) / 2, b: FIRE.color[2] * e.colB / 2, seed: S.rng() * 100,
+  });
+}
+
+function addSmoke(S, f, s) {
+  if (S.smokes.length > FX.cap.smokes) return;
+  const m = FX.smoke, rr = S.rr, life = rr(...m.life);
+  S.smokes.push({
+    x: f.x + rr(-m.spread, m.spread) * s, y: f.y + s * m.startY, z: f.z + rr(-m.spread, m.spread) * s,
+    vx: rr(...m.vel), vy: rr(...m.up), vz: rr(...m.vel), life, max: life, size: s * m.size, grow: s * m.grow, seed: S.rng() * 100,
+  });
+}
+
+function drawFlame(S, f, dt, t) {
+  const F = FX.flame, on = f.on, s = f.size * (0.9 + 0.1 * on), fl = F.flicker.base + F.flicker.amp * n1(t * F.flicker.rate + f.seed * 3, f.seed);
+  const c = FIRE.color, glowK = S.look.glow;
+  for (let k = 0; k < FIRE.layers; k++) {
+    const kk = k / FIRE.layers, w = s * (1 - kk * F.layerNarrow) * (0.92 + 0.08 * fl), h = s * (F.heightRatio - kk * F.layerTall) * (0.75 + 0.25 * on);
+    const dx = k ? Math.sin(f.seed * 9 + k * 2.1) * s * F.layerShift : 0, dz = k ? Math.cos(f.seed * 5 + k * 1.7) * s * F.layerShift : 0;
+    S.add.push(f.x + dx, f.y - s * F.baseDrop, f.z + dz, w, h, 0, 1, c[0] * F.bright, c[1] * F.bright, c[2] * F.bright, on, 1, f.seed + k * 3.7, 0);
+  }
+  S.add.push(f.x, f.y + s * 0.5, f.z, s * F.glowSize, s * F.glowSize, 0, 0, c[0] * F.glowCol[0], c[1] * F.glowCol[1], c[2] * F.glowCol[2], F.glowAlpha * FIRE.glow * glowK * on * fl, 2, 0, 0);
+  f.acc += dt * (FX.ember.rate[0] + FX.ember.rate[1] * s) * FIRE.embers * (f.embers ?? 1) * on;
+  while (f.acc >= 1) { f.acc -= 1; addEmber(S, f, s); }
+  f.sacc += dt * FIRE.smoke * (f.smoke ?? 1) * on;
+  while (f.sacc >= 1) { f.sacc -= 1; addSmoke(S, f, s); }
+}
+
+function stepEmbers(S, dt, t) {
+  const e = FX.ember, parts = S.parts;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    p.life -= dt;
+    if (p.life <= 0) { swapRemove(parts, i); continue; }
+    p.vy += e.rise * dt;
+    const dr = Math.exp(-e.drag * dt);
+    p.vx *= dr; p.vy *= dr; p.vz *= dr;
+    p.vx += n1(t * 1.7 + p.seed, p.seed) * dt * e.wobPower; p.vz += n1(t * 1.3 + p.seed * 2, p.seed + 3) * dt * e.wobPower;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    const k = p.life / p.max, fade = Math.min(1, k * 2.5) * (0.7 + 0.3 * Math.sin(t * 30 + p.seed));
+    S.add.push(p.x, p.y, p.z, p.size, p.size, 0, 0, p.r, p.g * (0.35 + 0.65 * k), p.b * k, fade, 0, 0, 0);
+  }
+}
+
+function stepSmokes(S, dt) {
+  const m = FX.smoke, smokes = S.smokes;
+  for (let i = smokes.length - 1; i >= 0; i--) {
+    const p = smokes[i];
+    p.life -= dt;
+    if (p.life <= 0) { swapRemove(smokes, i); continue; }
+    const dr = Math.exp(-m.drag * dt);
+    p.vx *= dr; p.vy = p.vy * dr + m.rise * dt; p.vz *= dr;
+    p.x += (p.vx + m.wind[0]) * dt; p.y += p.vy * dt; p.z += (p.vz + m.wind[1]) * dt;
+    const k = 1 - p.life / p.max, sz = p.size + p.grow * (1 - Math.exp(-k * 3));
+    S.smk.push(p.x, p.y, p.z, sz, sz, p.seed, 0, m.col[0], m.col[1], m.col[2], m.alpha * Math.min(1, k * 8) * (1 - k) * (1 - k * 0.3), 0, p.seed, k);
+  }
+}
+
+/** เดินระบบ dt วินาที · look = ผล view.getLook() (glow/smoke) · level = ความแรงแสงไฟ (ย้อมควัน) */
+function stepFx(S, dt, look, level) {
+  S.t += dt;
+  S.look = look;
+  S.uni.uTime.value = S.t;
+  S.uni.uAmb.value.fromArray(look.smoke);
+  S.uni.uLightCol.value.set(level * 1.0, level * 0.54, level * 0.23).multiplyScalar(FIRE.smokeLit);
+  S.add.begin(); S.smk.begin();
+  for (const f of S.flames) drawFlame(S, f, dt, S.t);
+  stepEmbers(S, dt, S.t);
+  stepSmokes(S, dt);
+  S.add.end(); S.smk.end();
+}
+
+// ====================== วงหิน + ฟืน ======================
+/** รวม geometry หลายชิ้น (matrix + สี) เป็นก้อนเดียว สีต่อจุด · ใช้กับ propMat (vertexColors) */
+function mergeColored(list) {
+  const pos = [], col = [], v = new Vector3();
+  for (const { geo, m, color } of list) {
+    const g = geo.index ? geo.toNonIndexed() : geo, p = g.attributes.position, c = new Color(color);
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); pos.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); }
+  }
+  const out = new BufferGeometry();
+  out.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  out.setAttribute('color', new Float32BufferAttribute(col, 3));
+  out.computeVertexNormals();
+  return out;
+}
+
+function ringParts(k) {
+  const R = FIRE.ring, parts = [], q = new Quaternion(), e = new Euler(), one = new Vector3();
+  for (let i = 0; i < R.n; i++) {
+    const a = (i / R.n) * Math.PI * 2, sz = R.size * k * (0.9 + 0.2 * Math.sin(i * 12.9));
+    const m = new Matrix4().compose(new Vector3(Math.cos(a) * R.r * k, sz * 0.55, Math.sin(a) * R.r * k), q.setFromEuler(e.set(i * 0.7, i * 1.9, i * 0.4)), one.set(1.15, 0.8, 1));
+    parts.push({ geo: new DodecahedronGeometry(sz, 0), m, color: R.color });
+  }
+  return parts;
+}
+
+function logParts(k) {
+  const L = FIRE.logs, parts = [], q = new Quaternion(), e = new Euler(), one = new Vector3(1, 1, 1);
+  for (let i = 0; i < L.n; i++) {
+    const a = (i / L.n) * Math.PI * 2 + 0.4, len = L.len * k;
+    const m = new Matrix4().compose(new Vector3(Math.cos(a) * len * 0.28, len * 0.22, Math.sin(a) * len * 0.28), q.setFromEuler(e.set(0, -a, 1.0)), one);
+    parts.push({ geo: new CylinderGeometry(L.r * k, L.r * k, len, 5), m, color: L.color });
+  }
+  return parts;
+}
+
+// ====================== กองไฟ ======================
+/** สร้างกองไฟที่ spot ลง scene : คืน { update(dt, look), prewarm(look), light, spot } · view = ผลจาก createTerrain3d */
+export function createCampfire(view, spot) {
+  const rng = makeRng(FIRE.seed), origin = new Vector3(spot.x, spot.y, spot.z), scene = view.scene, k = FIRE.scale;
+  const base = new Mesh(mergeColored([...ringParts(k), ...logParts(k)]), view.propMat);
+  base.position.copy(origin);
+  base.castShadow = base.receiveShadow = true;
+  const L = view.fireLight, light = new PointLight(L.color, 0, L.dist, L.decay);
+  light.position.set(spot.x, spot.y + FIRE.lightY, spot.z);
+  scene.add(base, light);
+  const S = createFx(scene, origin, rng);
+  S.look = view.getLook();
+  const lightAt = (look, t) => look.fire * (L.flicker[0] + L.flicker[1] * n1(t * L.flicker[2], LIGHT_FLICKER_SALT[0]) + L.flicker[3] * n1(t * L.flicker[4], LIGHT_FLICKER_SALT[1]));
+  function update(dt, look) {
+    const level = lightAt(look, S.t + dt);
+    light.intensity = level * L.intensity;
+    S.uni.uLightPos.value.copy(light.position);
+    stepFx(S, dt, look, level);
+  }
+  function prewarm(look) { for (let t = 0; t < FIRE.prewarm; t += FIRE.prewarmStep) update(FIRE.prewarmStep, look); }
+  return { update, prewarm, light, spot, counts: () => ({ parts: S.parts.length, smokes: S.smokes.length }) };
+}
+
+// ====================== เปลวเล็กหลายจุด (คบเพลิงของคน · ไฟริมทาง) ======================
+/** เปลวแบบเดียวกับกองไฟ วาดรวมเป็นชุดเดียวทั้งฉาก : put(key, x, y, z, size) ทุกเฟรมที่จุดนั้นติดไฟ (โลก · size = ความกว้างเปลว) แล้ว update(dt, look)
+ *  จุดที่เฟรมนั้นไม่ได้ put = ดับ · ไม่มีควัน ประกายน้อย ไม่มี PointLight (แสงพื้นเป็นงานของผู้เรียก) */
+const SMALL_FLAME = Object.freeze({ seedSalt: 7, embers: 0.25, smoke: 0 });
+export function createFlames(view) {
+  const S = createFx(view.scene, new Vector3(), makeRng(FIRE.seed + SMALL_FLAME.seedSalt)), live = new Map(), k = FIRE.scale;
+  function put(key, x, y, z, size) {
+    let f = live.get(key);
+    if (!f) { f = { seed: S.rng() * 10, acc: S.rng(), sacc: 0, on: 1, embers: SMALL_FLAME.embers, smoke: SMALL_FLAME.smoke }; live.set(key, f); }
+    Object.assign(f, { x: x / k, y: y / k, z: z / k, size: size / k, seen: true });
+  }
+  function update(dt, look) {
+    for (const [key, f] of live) if (!f.seen) live.delete(key);
+    S.flames = [...live.values()];
+    stepFx(S, dt, look, 0);
+    for (const f of S.flames) f.seen = false;
+  }
+  return { put, update, count: () => live.size };
 }

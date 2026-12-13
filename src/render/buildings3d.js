@@ -1,8 +1,8 @@
 // buildings3d.js — แปลง site หนึ่งหลังเป็น geometry เดียว (สีต่อ vertex ใช้กับ propMat) : โมเดลของเจ้าของเกม หรือตัวแทนที่สร้างด้วยโค้ด
 // ไม่รู้จัก scene / กล้อง / sim · รับ { type, stage, progress, damaged } คืน geometry (หน่วยโลก · ฐานอยู่ที่ y = 0 · กลางช่องอยู่ที่ x = z = 0)
 import {
-  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, Euler,
-  Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Line, LineBasicMaterial, MeshStandardMaterial, Object3D, Matrix4, Mesh, NormalBlending, PointLight, Quaternion, ShaderMaterial, SphereGeometry, Vector3,
+  BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry,
+  Float32BufferAttribute, Group, InstancedMesh, Line, LineBasicMaterial, MeshStandardMaterial, Object3D, Mesh, Quaternion, SphereGeometry, Vector3,
 } from '../../vendor/three.module.js';
 import { BUILD, BUILDINGS, PROSPECT } from '../sim/gameDb.js';
 import { tileHash } from '../sim/map.js';
@@ -10,15 +10,15 @@ import { createSowField, fieldGeometry, tickFields } from './textures3d.js';
 export { createSowField, tickFields };   // นาวาดใน textures3d.js (world3d import จากที่นี่ที่เดียว)
 import { CHOP_T, FISH_T, HAND, HUNT_T, MODEL_SCALE, PLANT_T, boundsOf, buildRig, buildStaticModel, fishFrame, lerp, nibble, span } from './rig3d.js';
 
-/** ชนิดอาคารใน sim → ชื่อโมเดลใน buildings.json (ที่เดียว) · ชนิดที่ไม่มีที่นี่ใช้ตัวแทนด้วยโค้ด · farm ไม่ใช้โมเดล (วาดเป็นผืนโคลน + กอข้าว) */
+/** ชนิดอาคารใน sim → ชื่อโมเดลใน buildings.json (ที่เดียว) · ชนิดที่ไม่มีที่นี่ใช้ตัวแทนด้วยโค้ด · farm ไม่ใช้โมเดล (วาดเป็นผืนโคลน + กอข้าว)
+ *  ชุดยุคกลาง low-poly (bldg_25–52 ปั้น 2026-12-13) ผูกแทนชุดเดิมทั้งหมดตามคำสั่งเจ้าของเกม 2026-12-13 · ชนิดที่ยังไม่มีแบบใหม่ใช้ของเดิม (สะพาน กำแพง อนุสาวรีย์ นั่งร้าน โป่งเกลือ) */
 export const MODEL_OF = Object.freeze({
-  storehouse: 'bldg_06_storehouse', watchtower: 'bldg_07_watchtower', outpost: 'bldg_08_outpost', stone_wall: 'bldg_09_stone_wall',
-  bridge: 'bldg_10_bridge', smelter: 'bldg_01_smelter', monument: 'bldg_11_monument',
-  tent: 'bldg_01_straw_tent', gable_house: 'bldg_03_gable_house', kiln: 'bldg_04_kiln',   // ชุดต้นเกม (2026-12-09)
-  woodcutter: 'bldg_05_woodcutter_hut', nursery: 'bldg_06_nursery', clay_pit: 'bldg_07_clay_pit', quarry: 'bldg_08_stone_quarry',
-  hunter: 'bldg_09_hunter_lodge', fisher: 'bldg_10_fishing_shack', smokehouse: 'bldg_05_smokehouse', forge: 'bldg_02_forge',   // townhall ยังไม่มีโมเดล ใช้ตัวแทน
-  charcoal_kiln: 'bldg_11_charcoal_kiln', tannery: 'bldg_12_tannery', prospector: 'bldg_13_prospector_hut',   // ชุดของเจ้าของเกม (2026-12-09)
-  cliff_scaffold: 'bldg_15_cliff_scaffold', salt_lick: 'bldg_16_salt_lick', mine: 'bldg_17_mine', salt_works: 'bldg_20_salt_works', farmstead: 'bldg_21_farmstead',   // ปั้นจาก tools/art/buildingModels.mjs
+  stone_wall: 'bldg_09_stone_wall', bridge: 'bldg_10_bridge', monument: 'bldg_11_monument', cliff_scaffold: 'bldg_15_cliff_scaffold', salt_lick: 'bldg_16_salt_lick',
+  storehouse: 'bldg_26_storehouse_fire', townhall: 'bldg_25_camp_lv4', tent: 'bldg_27_home_tent', gable_house: 'bldg_28_home_cottage_a',
+  woodcutter: 'bldg_32_woodcutter_hut', nursery: 'bldg_33_nursery', hunter: 'bldg_34_hunter_lodge', fisher: 'bldg_35_fishing_shack', kiln: 'bldg_36_kiln',
+  watchtower: 'bldg_37_watchtower', farmstead: 'bldg_38_farmstead', tannery: 'bldg_39_tannery', smokehouse: 'bldg_40_smokehouse', salt_works: 'bldg_41_salt_works',
+  prospector: 'bldg_42_prospector_hut', outpost: 'bldg_43_outpost', smelter: 'bldg_44_smelter', forge: 'bldg_45_forge', pen: 'bldg_46_pen',
+  quarry: 'bldg_48_stone_quarry', mine: 'bldg_49_mine', clay_pit: 'bldg_51_clay_pit', charcoal_kiln: 'bldg_52_charcoal_kiln',
 });
 export const MODELS_URL = new URL('../../assets/models/buildings.json', import.meta.url);
 export const PROPS_URL = new URL('../../assets/models/props.json', import.meta.url);
@@ -153,11 +153,46 @@ function placeholderGeometry(site) {
 /** ชนิดนี้เป็นกองไฟ (ใช้ createCampfire แทน mesh) เมื่อก่อสร้างเสร็จ */
 export const isFire = (site) => site.type === 'campfire' && site.stage === STAGE.done;
 
-/** แคมป์ค้างคืน (snap.camps) : เสื่อและเพิงรอบกองไฟ (กองไฟสร้างแยกด้วย createCampfire) · ยังไม่โหลดโมเดล = null */
-const CAMP_MODEL = 'bldg_18_night_camp';
+/** แคมป์ค้างคืน (snap.camps) : เต็นท์ 3 หลังล้อมกองไฟ หม้อต้มกับสำรับ (กองไฟสร้างแยกด้วย createCampfire · คนที่นอนอยู่ในเต็นท์ world3d ไม่วาด) · ยังไม่โหลดโมเดล = null
+ *  เจ้าของเกมสั่งเปลี่ยนจาก bldg_18_night_camp (เสื่อกับเพิง) เมื่อ 2026-12-13 */
+const CAMP_MODEL = 'bldg_53_tent_camp';
 /** เหมืองปล่อง : เหมืองที่ไม่มีผนังให้หันเข้า (site.face == null · วางทับสายแร่กลางที่สูง) ใช้โมเดลกว้านเหนือปล่องแทน */
-const SHAFT_MODEL = 'bldg_19_mine_shaft';
-const modelNameOf = (site) => (site.type === 'mine' && site.face == null ? SHAFT_MODEL : MODEL_OF[site.type]);
+const SHAFT_MODEL = 'bldg_50_mine_shaft';
+/** กระท่อมไม้มีสองหน้าตา (a = จั่วหันหน้า · b = สันขวาง) เลือกจากเลขช่องแบบกำหนดผลได้ · sim ไม่รู้จัก */
+const HOUSE_B = Object.freeze({ type: 'gable_house', model: 'bldg_29_home_cottage_b', salt: 11 });
+function modelNameOf(site) {
+  if (site.type === 'mine' && site.face == null) return SHAFT_MODEL;
+  if (site.type === HOUSE_B.type && tileHash(site.tile ?? 0, 0, HOUSE_B.salt) >= 0.5) return HOUSE_B.model;
+  return MODEL_OF[site.type];
+}
+const GLOW = /^fire_glow/, LAMP_GLOW = /^lamp_glow/;
+/** เปลวของอาคาร (เปลวแบบกองไฟ วาดโดย world3d ผ่าน createFlames) : ชิ้นของโมเดลที่ชื่อตรง part ได้เปลวหนึ่งจุด กว้าง = ความกว้างชิ้น × grow
+ *  when : night = ไฟส่องสว่าง จุดตอนมืด · work = ไฟงาน ติดเมื่อมีคนทำงานอยู่ที่ช่องนั้น · front = ปากเตา (เปลวอยู่หน้าชิ้นด้าน +z ไม่จมผนัง) */
+export const FLAME_WHEN = Object.freeze({ night: 'night', work: 'work' });
+const NIGHT = FLAME_WHEN.night, WORK = FLAME_WHEN.work;
+const SITE_FLAME = Object.freeze({
+  monument: { part: /^flame_\d/, when: NIGHT, grow: 2.4 },
+  watchtower: { part: GLOW, when: NIGHT, grow: 3, open: true }, storehouse: { part: GLOW, when: NIGHT, grow: 2.2, open: true },
+  townhall: { part: GLOW, when: NIGHT, grow: 1.8, open: true }, outpost: { part: GLOW, when: NIGHT, grow: 3, open: true },
+  tent: { part: GLOW, when: NIGHT, grow: 2.2, open: true }, gable_house: { part: GLOW, when: NIGHT, grow: 2.5, open: true },
+  prospector: { part: LAMP_GLOW, when: NIGHT, grow: 1.6 }, mine: { part: LAMP_GLOW, when: NIGHT, grow: 1.6 },
+  smokehouse: { part: GLOW, when: WORK, grow: 2.5, open: true }, forge: { part: GLOW, when: WORK, grow: 1 },
+  kiln: { part: GLOW, when: WORK, grow: 1.2, front: true }, smelter: { part: GLOW, when: WORK, grow: 1.1, front: true }, salt_works: { part: GLOW, when: WORK, grow: 1.3, front: true },
+});
+/** ชิ้นแสงไฟที่ไม่วาดเป็นเนื้อโมเดล : กองไฟเปิด (open) ใช้เปลวจริงแทน กลางวันจึงเหลือแค่วงหินกับฟืน · เตาถ่านใช้สีคุในเนื้อโมเดล ไม่มีเปลว */
+const glowSkip = (type) => (SITE_FLAME[type] && SITE_FLAME[type].open ? SITE_FLAME[type].part : undefined);
+const FLAME_FIT = Object.freeze({ lift: 0.3, out: 0.04 });   // lift = โคนเปลวสูงจากก้นชิ้น (ส่วนของความสูงชิ้น) · out = ระยะยื่นหน้าปากเตา (หน่วยโมเดล)
+/** จุดเปลวของอาคารที่เสร็จแล้ว : [{ at: Vector3 (พิกัดในตัว mesh · หน่วยโลก), size, when }] */
+export function siteFlames(site, models) {
+  const def = SITE_FLAME[site.type], model = models && models[modelNameOf(site)];
+  if (!def || !model || site.stage !== STAGE.done || site.damaged) return [];
+  return Object.entries(model.parts).filter(([name]) => def.part.test(name)).map(([, part]) => {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < part.pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], part.pos[i]); hi[i % 3] = Math.max(hi[i % 3], part.pos[i]); }
+    const z = def.front ? hi[2] + FLAME_FIT.out : (lo[2] + hi[2]) / 2, y = lo[1] + (hi[1] - lo[1]) * FLAME_FIT.lift;
+    return { at: new Vector3((lo[0] + hi[0]) / 2, y, z).multiplyScalar(MODEL_SCALE), size: (hi[0] - lo[0]) * MODEL_SCALE * def.grow, when: def.when };
+  });
+}
 export const campGeometry = (models) => (models && models[CAMP_MODEL] ? modelGeometry(models[CAMP_MODEL], { yScale: 1 }) : null);
 
 /** geometry ของ site หนึ่งหลัง (null = ไม่ต้องวาดอะไร) · models = ผลโหลด buildings.json + props.json (null ระหว่างยังไม่เสร็จ → ตัวแทน) · rel(x, z) = ความสูงพื้นเทียบจุดวาง (ใช้กับผืนโคลนนา · ไม่ส่ง = พื้นราบ)
@@ -169,7 +204,7 @@ export function siteGeometry(site, models, rel = null, probe = null) {
   const model = models && models[modelNameOf(site)];
   if (!model) return placeholderGeometry(site);
   const building = site.stage === STAGE.framing || site.stage === STAGE.finishing;
-  const g = modelGeometry(model, { yScale: building ? heightScale(site.stage, site.progress) : 1, timber: site.stage === STAGE.framing, damaged: site.damaged });
+  const g = modelGeometry(model, { yScale: building ? heightScale(site.stage, site.progress) : 1, timber: site.stage === STAGE.framing, damaged: site.damaged, skip: glowSkip(site.type) });
   const plot = site.garden && models[GARDEN_LOOK.model];
   return plot ? merge([g, gardenGeometry(site.garden, plot, gardenSide(probe))]) : g;
 }
@@ -341,273 +376,6 @@ export function oreGeometry(v, models) {
   if (!model || !v.left) return null;
   return modelGeometry(model, { yScale: 1, skip: TIER_SKIP[oreStep(v)] }).scale(ORE_MARK.scale, ORE_MARK.scale, ORE_MARK.scale).rotateY(tileHash(v.tile, 0, 7) * Math.PI * 2);
 }
-
-// ====================== กองไฟ (อาคารชนิดพิเศษ : มีเปลว ควัน ประกาย และแสง) ======================
-// ดัดแปลงจาก Cinderwatch src/40-fx.js (MIT, Copyright kevintngo) ผ่าน F:/game/pp3/docs/invent/world2/proto/diorama_fx.js · พอร์ตเป็น ES module (three r187) · สุ่มด้วยตัวสุ่มมี seed
-/** scale = หน่วยโลกต่อเมตรต้นฉบับ · ring/logs = วงหินและฟืน (หน่วยต้นฉบับ) */
-const FIRE = Object.freeze({
-  scale: 0.37, seed: 20260501, lightY: 0.42, y: 0.12, size: 0.85, layers: 2, smoke: 3, embers: 1, glow: 1, color: [2, 1.1, 0.4],
-  ring: { n: 7, r: 0.78, size: 0.27, color: '#8A8076' }, logs: { n: 4, len: 0.85, r: 0.075, color: '#4A3322' },
-  smokeLit: 12, prewarm: 3, prewarmStep: 1 / 30,
-});
-/** ข้อมูลเปลว/ประกาย/ควันตามต้นฉบับ (diorama_fx_data.js) · cap ลดลงเหลือกองไฟกองเดียว */
-const FX = Object.freeze({
-  cap: { add: 500, alpha: 160, parts: 220, smokes: 100 },
-  flame: { bright: 3.3, heightRatio: 1.55, layerNarrow: 0.28, layerTall: 0.2, layerShift: 0.16, baseDrop: 0.08, flicker: { base: 0.88, amp: 0.12, rate: 8 }, glowSize: 4.2, glowAlpha: 0.2, glowCol: [1, 0.5, 0.16] },
-  ember: { rate: [2.2, 5], spread: 0.25, yRange: [0.3, 1.1], vel: [-0.3, 0.3], up: [0.8, 2.0], upSize: 0.3, life: [0.8, 2.0], size: [0.045, 0.085], colR: [1.8, 3.2], colG: [0.7, 1.4], colB: 0.25, drag: 0.25, rise: 0.3, wobPower: 1.4 },
-  smoke: { life: [2.5, 4.5], vel: [-0.15, 0.15], up: [0.9, 1.5], size: 0.7, grow: 1.6, col: [0.36, 0.35, 0.37], alpha: 0.6, drag: 0.25, rise: 0.1, wind: [0.12, 0.05], startY: 1.3, spread: 0.2 },
-  light: { soft: 3.0 },
-});
-const LIGHT_FLICKER_SALT = [1, 2];
-
-// ====================== ตัวสุ่มมี seed + noise 1 มิติ ======================
-function makeRng(seed) {
-  let a = seed >>> 0;
-  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-const h1 = (i, s) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
-export const n1 = (x, s) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return h1(i, s) * (1 - u) + h1(i + 1, s) * u; };
-const swapRemove = (a, i) => { a[i] = a[a.length - 1]; a.pop(); };
-
-// ====================== shader ======================
-const VERT = `
-attribute vec3 iPos; attribute vec4 iSize; attribute vec4 iCol; attribute vec4 iMisc;
-varying vec2 vUv; varying vec4 vCol; varying vec4 vMisc;
-#ifdef LIT
-uniform vec3 uLightPos; uniform vec3 uLightCol; uniform vec3 uAmb; uniform float uSoft; uniform float uInvScale2;
-#endif
-void main(){
-  vUv = position.xy; vCol = iCol; vMisc = iMisc;
-  vec2 q = position.xy; q.y += iSize.w;
-  float c = cos(iSize.z), s = sin(iSize.z); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) * iSize.xy * 0.5;
-  #ifdef LIT
-  vec3 d = uLightPos - iPos; vCol.rgb *= uAmb + uLightCol / (dot(d, d) * uInvScale2 + uSoft);
-  #endif
-  vec4 mv = viewMatrix * vec4(iPos, 1.0); mv.xy += q; gl_Position = projectionMatrix * mv;
-}`;
-const NOISE = `
-float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }`;
-const FRAG_ADD = `
-varying vec2 vUv; varying vec4 vCol; varying vec4 vMisc; uniform float uTime;
-${NOISE}
-void main(){
-  int type = int(vMisc.x + 0.5); float seed = vMisc.y; vec2 p = vUv; float r = length(p);
-  vec3 col = vCol.rgb; float a = 0.0;
-  if (type == 0) { a = smoothstep(1.0, 0.0, r); a *= a; }
-  else if (type == 1) {
-    float y = p.y * 0.5 + 0.5, t = uTime * 1.5 + seed * 17.0;
-    float n1 = noise(vec2(p.x * 2.6 + seed * 7.0, y * 3.2 - t * 2.3)), n2 = noise(vec2(p.x * 5.5 - seed * 3.0, y * 6.0 - t * 3.9));
-    float x = p.x + (n1 - 0.5) * 0.55 * y;
-    float w = mix(0.66, 0.02, pow(y, 0.85));
-    float body = 1.0 - smoothstep(w * 0.35, w, abs(x));
-    float d = body * (1.08 - y) + (n1 * 0.62 + n2 * 0.38 - 0.5) * (0.28 + 0.6 * y) - smoothstep(0.0, 0.07, 0.07 - y) * 0.6;
-    a = smoothstep(0.1, 0.16, d);
-    col *= mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.56, 0.1), smoothstep(0.26, 0.3, d));
-    col = mix(col, vCol.rgb * vec3(1.0, 0.86, 0.42), smoothstep(0.46, 0.52, d));
-    col = mix(col, vCol.rgb * vec3(1.15, 1.05, 0.8), smoothstep(0.7, 0.78, d));
-  }
-  else if (type == 2) { a = pow(max(0.0, 1.0 - r), 2.4); }
-  gl_FragColor = vec4(col * a * vCol.a, 1.0);
-}`;
-const FRAG_ALPHA = `
-varying vec2 vUv; varying vec4 vCol; varying vec4 vMisc; uniform float uTime;
-${NOISE}
-void main(){
-  float seed = vMisc.y, age = vMisc.z; vec2 p = vUv; float r = length(p);
-  float n = noise(p * 1.7 + seed * 9.0 + vec2(0.0, -age * 0.6)) * 0.65 + noise(p * 3.9 + seed * 5.0) * 0.35;
-  float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.9);
-  a = floor(a * 4.0 + 0.5) / 4.0;
-  gl_FragColor = vec4(vCol.rgb * (0.7 + 0.5 * n), a * vCol.a);
-}`;
-
-// ====================== batch สไปรต์ instanced ======================
-const SIZES = Object.freeze({ iPos: 3, iSize: 4, iCol: 4, iMisc: 4 });
-
-function makeGeometry(cap) {
-  const g = new InstancedBufferGeometry(), at = {};
-  g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
-  g.setIndex([0, 1, 2, 0, 2, 3]);
-  for (const [k, n] of Object.entries(SIZES)) {
-    at[k] = new InstancedBufferAttribute(new Float32Array(cap * n), n);
-    at[k].setUsage(DynamicDrawUsage);
-    g.setAttribute(k, at[k]);
-  }
-  g.instanceCount = 0;
-  return { g, at };
-}
-
-/** batch : push(x,y,z (ท้องถิ่น เมตรต้นฉบับ), w, h, rot, anchor, r, g, b, a, type, seed, age) · วางที่ origin และคูณ scale ตอนเก็บ */
-function makeBatch(cap, lit, uniforms, frame) {
-  const { g, at } = makeGeometry(cap);
-  const mat = new ShaderMaterial({
-    vertexShader: VERT, fragmentShader: lit ? FRAG_ALPHA : FRAG_ADD, uniforms, defines: lit ? { LIT: 1 } : {},
-    transparent: true, depthWrite: false, depthTest: true, blending: lit ? NormalBlending : AdditiveBlending,
-  });
-  const mesh = new Mesh(g, mat);
-  mesh.frustumCulled = false; mesh.renderOrder = lit ? 3 : 4;
-  const b = { n: 0, mesh, begin() { b.n = 0; }, end() { g.instanceCount = b.n; for (const k in at) at[k].needsUpdate = true; } };
-  b.push = (x, y, z, w, h, rot, anchor, r, gg, bb, a, type, seed, age) => {
-    if (b.n >= cap) return;
-    const i = b.n++, k = frame.scale, o = frame.origin;
-    at.iPos.array.set([o.x + x * k, o.y + y * k, o.z + z * k], i * 3);
-    at.iSize.array.set([w * k, h * k, rot, anchor], i * 4);
-    at.iCol.array.set([r, gg, bb, a], i * 4);
-    at.iMisc.array.set([type, seed, age, 0], i * 4);
-  };
-  return b;
-}
-
-// ====================== ระบบเปลว/ประกาย/ควัน ======================
-function createFx(scene, origin, rng) {
-  const rr = (a, b) => a + (b - a) * rng(), frame = { scale: FIRE.scale, origin };
-  const uni = {
-    uTime: { value: 0 }, uLightPos: { value: new Vector3() }, uLightCol: { value: new Vector3() }, uAmb: { value: new Vector3(0.3, 0.36, 0.55) },
-    uSoft: { value: FX.light.soft }, uInvScale2: { value: 1 / (FIRE.scale * FIRE.scale) },
-  };
-  const add = makeBatch(FX.cap.add, false, { uTime: uni.uTime }, frame), smk = makeBatch(FX.cap.alpha, true, uni, frame);
-  scene.add(add.mesh, smk.mesh);
-  const flame = { x: 0, y: FIRE.y, z: 0, size: FIRE.size, seed: rng() * 10, acc: rng(), sacc: 0, on: 1 }, parts = [], smokes = [];
-  return { rr, rng, uni, add, smk, flame, parts, smokes, t: 0 };
-}
-
-function addEmber(S, f, s) {
-  if (S.parts.length > FX.cap.parts) return;
-  const e = FX.ember, rr = S.rr, life = rr(...e.life);
-  S.parts.push({
-    x: f.x + rr(-e.spread, e.spread) * s, y: f.y + s * rr(...e.yRange), z: f.z + rr(-e.spread, e.spread) * s,
-    vx: rr(...e.vel), vy: rr(...e.up) * (0.7 + s * e.upSize), vz: rr(...e.vel), life, max: life, size: rr(...e.size),
-    r: FIRE.color[0] * rr(...e.colR) / 2, g: FIRE.color[1] * rr(...e.colG) / 2, b: FIRE.color[2] * e.colB / 2, seed: S.rng() * 100,
-  });
-}
-
-function addSmoke(S, f, s) {
-  if (S.smokes.length > FX.cap.smokes) return;
-  const m = FX.smoke, rr = S.rr, life = rr(...m.life);
-  S.smokes.push({
-    x: f.x + rr(-m.spread, m.spread) * s, y: f.y + s * m.startY, z: f.z + rr(-m.spread, m.spread) * s,
-    vx: rr(...m.vel), vy: rr(...m.up), vz: rr(...m.vel), life, max: life, size: s * m.size, grow: s * m.grow, seed: S.rng() * 100,
-  });
-}
-
-function drawFlame(S, f, dt, t) {
-  const F = FX.flame, on = f.on, s = f.size * (0.9 + 0.1 * on), fl = F.flicker.base + F.flicker.amp * n1(t * F.flicker.rate + f.seed * 3, f.seed);
-  const c = FIRE.color, glowK = S.look.glow;
-  for (let k = 0; k < FIRE.layers; k++) {
-    const kk = k / FIRE.layers, w = s * (1 - kk * F.layerNarrow) * (0.92 + 0.08 * fl), h = s * (F.heightRatio - kk * F.layerTall) * (0.75 + 0.25 * on);
-    const dx = k ? Math.sin(f.seed * 9 + k * 2.1) * s * F.layerShift : 0, dz = k ? Math.cos(f.seed * 5 + k * 1.7) * s * F.layerShift : 0;
-    S.add.push(f.x + dx, f.y - s * F.baseDrop, f.z + dz, w, h, 0, 1, c[0] * F.bright, c[1] * F.bright, c[2] * F.bright, on, 1, f.seed + k * 3.7, 0);
-  }
-  S.add.push(f.x, f.y + s * 0.5, f.z, s * F.glowSize, s * F.glowSize, 0, 0, c[0] * F.glowCol[0], c[1] * F.glowCol[1], c[2] * F.glowCol[2], F.glowAlpha * FIRE.glow * glowK * on * fl, 2, 0, 0);
-  f.acc += dt * (FX.ember.rate[0] + FX.ember.rate[1] * s) * FIRE.embers * on;
-  while (f.acc >= 1) { f.acc -= 1; addEmber(S, f, s); }
-  f.sacc += dt * FIRE.smoke * on;
-  while (f.sacc >= 1) { f.sacc -= 1; addSmoke(S, f, s); }
-}
-
-function stepEmbers(S, dt, t) {
-  const e = FX.ember, parts = S.parts;
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const p = parts[i];
-    p.life -= dt;
-    if (p.life <= 0) { swapRemove(parts, i); continue; }
-    p.vy += e.rise * dt;
-    const dr = Math.exp(-e.drag * dt);
-    p.vx *= dr; p.vy *= dr; p.vz *= dr;
-    p.vx += n1(t * 1.7 + p.seed, p.seed) * dt * e.wobPower; p.vz += n1(t * 1.3 + p.seed * 2, p.seed + 3) * dt * e.wobPower;
-    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-    const k = p.life / p.max, fade = Math.min(1, k * 2.5) * (0.7 + 0.3 * Math.sin(t * 30 + p.seed));
-    S.add.push(p.x, p.y, p.z, p.size, p.size, 0, 0, p.r, p.g * (0.35 + 0.65 * k), p.b * k, fade, 0, 0, 0);
-  }
-}
-
-function stepSmokes(S, dt) {
-  const m = FX.smoke, smokes = S.smokes;
-  for (let i = smokes.length - 1; i >= 0; i--) {
-    const p = smokes[i];
-    p.life -= dt;
-    if (p.life <= 0) { swapRemove(smokes, i); continue; }
-    const dr = Math.exp(-m.drag * dt);
-    p.vx *= dr; p.vy = p.vy * dr + m.rise * dt; p.vz *= dr;
-    p.x += (p.vx + m.wind[0]) * dt; p.y += p.vy * dt; p.z += (p.vz + m.wind[1]) * dt;
-    const k = 1 - p.life / p.max, sz = p.size + p.grow * (1 - Math.exp(-k * 3));
-    S.smk.push(p.x, p.y, p.z, sz, sz, p.seed, 0, m.col[0], m.col[1], m.col[2], m.alpha * Math.min(1, k * 8) * (1 - k) * (1 - k * 0.3), 0, p.seed, k);
-  }
-}
-
-/** เดินระบบ dt วินาที · look = ผล view.getLook() (glow/smoke) · level = ความแรงแสงไฟ (ย้อมควัน) */
-function stepFx(S, dt, look, level) {
-  S.t += dt;
-  S.look = look;
-  S.uni.uTime.value = S.t;
-  S.uni.uAmb.value.fromArray(look.smoke);
-  S.uni.uLightCol.value.set(level * 1.0, level * 0.54, level * 0.23).multiplyScalar(FIRE.smokeLit);
-  S.add.begin(); S.smk.begin();
-  drawFlame(S, S.flame, dt, S.t);
-  stepEmbers(S, dt, S.t);
-  stepSmokes(S, dt);
-  S.add.end(); S.smk.end();
-}
-
-// ====================== วงหิน + ฟืน ======================
-/** รวม geometry หลายชิ้น (matrix + สี) เป็นก้อนเดียว สีต่อจุด · ใช้กับ propMat (vertexColors) */
-function mergeColored(list) {
-  const pos = [], col = [], v = new Vector3();
-  for (const { geo, m, color } of list) {
-    const g = geo.index ? geo.toNonIndexed() : geo, p = g.attributes.position, c = new Color(color);
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); pos.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); }
-  }
-  const out = new BufferGeometry();
-  out.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  out.setAttribute('color', new Float32BufferAttribute(col, 3));
-  out.computeVertexNormals();
-  return out;
-}
-
-function ringParts(k) {
-  const R = FIRE.ring, parts = [], q = new Quaternion(), e = new Euler(), one = new Vector3();
-  for (let i = 0; i < R.n; i++) {
-    const a = (i / R.n) * Math.PI * 2, sz = R.size * k * (0.9 + 0.2 * Math.sin(i * 12.9));
-    const m = new Matrix4().compose(new Vector3(Math.cos(a) * R.r * k, sz * 0.55, Math.sin(a) * R.r * k), q.setFromEuler(e.set(i * 0.7, i * 1.9, i * 0.4)), one.set(1.15, 0.8, 1));
-    parts.push({ geo: new DodecahedronGeometry(sz, 0), m, color: R.color });
-  }
-  return parts;
-}
-
-function logParts(k) {
-  const L = FIRE.logs, parts = [], q = new Quaternion(), e = new Euler(), one = new Vector3(1, 1, 1);
-  for (let i = 0; i < L.n; i++) {
-    const a = (i / L.n) * Math.PI * 2 + 0.4, len = L.len * k;
-    const m = new Matrix4().compose(new Vector3(Math.cos(a) * len * 0.28, len * 0.22, Math.sin(a) * len * 0.28), q.setFromEuler(e.set(0, -a, 1.0)), one);
-    parts.push({ geo: new CylinderGeometry(L.r * k, L.r * k, len, 5), m, color: L.color });
-  }
-  return parts;
-}
-
-// ====================== กองไฟ ======================
-/** สร้างกองไฟที่ spot ลง scene : คืน { update(dt, look), prewarm(look), light, spot } · view = ผลจาก createTerrain3d */
-export function createCampfire(view, spot) {
-  const rng = makeRng(FIRE.seed), origin = new Vector3(spot.x, spot.y, spot.z), scene = view.scene, k = FIRE.scale;
-  const base = new Mesh(mergeColored([...ringParts(k), ...logParts(k)]), view.propMat);
-  base.position.copy(origin);
-  base.castShadow = base.receiveShadow = true;
-  const L = view.fireLight, light = new PointLight(L.color, 0, L.dist, L.decay);
-  light.position.set(spot.x, spot.y + FIRE.lightY, spot.z);
-  scene.add(base, light);
-  const S = createFx(scene, origin, rng);
-  S.look = view.getLook();
-  const lightAt = (look, t) => look.fire * (L.flicker[0] + L.flicker[1] * n1(t * L.flicker[2], LIGHT_FLICKER_SALT[0]) + L.flicker[3] * n1(t * L.flicker[4], LIGHT_FLICKER_SALT[1]));
-  function update(dt, look) {
-    const level = lightAt(look, S.t + dt);
-    light.intensity = level * L.intensity;
-    S.uni.uLightPos.value.copy(light.position);
-    stepFx(S, dt, look, level);
-  }
-  function prewarm(look) { for (let t = 0; t < FIRE.prewarm; t += FIRE.prewarmStep) update(FIRE.prewarmStep, look); }
-  return { update, prewarm, light, spot, counts: () => ({ parts: S.parts.length, smokes: S.smokes.length }) };
-}
-
 
 // ====================== ของถือและเอฟเฟกต์ประจำงาน (นายพราน คนตกปลา คนตัดไม้ คนปลูก นักหาแร่ ผู้สูงอายุ) ======================
 /** ชิ้นของถือจาก chars.json : [โมเดล, ชิ้น, จุดจับ ('center' | พิกัดโมเดล)] · เลื่อนจุดจับไปที่ origin (ไม่แก้ไฟล์โมเดล) */

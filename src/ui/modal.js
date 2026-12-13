@@ -271,7 +271,7 @@ function productionRows(card) {
   if (card.type === 'farm') rows.push(kv(SITE_UI.crop, cropText(card)));
   if (card.paddy && card.paddy.sheaves) rows.push(kv(SITE_UI.sheaves, SITE_UI.sheavesN(card.paddy.sheaves)));
   if (card.type === 'pen') rows.push(kv(SITE_UI.herd, SITE_UI.herdN(card.herd)));
-  if (card.type === 'campfire') rows.push(kv(SITE_UI.fire, card.lit ? SITE_UI.fireLit : SITE_UI.fireOut));
+  if (card.type === 'campfire') rows.push(kv(SITE_UI.fire, card.lit ? SITE_UI.fireLit : card.fuel ? SITE_UI.fireRest : SITE_UI.fireOut));
   return [...rows, ...(card.garden ? gardenRows(card.garden) : []), ...stockRows(card)];
 }
 

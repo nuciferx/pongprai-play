@@ -26,6 +26,8 @@ const ZONE = Object.freeze({ command: 'work_zone', neighbors: [0, 1, 2, 3, 4, 5]
 const RADIUS_FIELDS = Object.freeze(['warmRadius', 'guardRadius', 'scareWildlifeRadius']);
 /** class บน body ตอนลิ้นชักเปิด (CSS ยกแถบนโยบายขึ้นพ้นลิ้นชัก) */
 const DRAWER_CLASS = 'drawer-open';
+/** จอสัมผัส : ข้อความไม่อ้างแป้นพิมพ์และคลิกขวา */
+const TOUCH = window.matchMedia('(pointer: coarse)').matches;
 
 const tabOf = (id) => TAB_OF[id] || TAB_DEFAULT;
 const radiiOf = (id) => [...new Set(RADIUS_FIELDS.map((f) => BUILDINGS[id][f]).filter(Boolean))];
@@ -45,7 +47,7 @@ function costRow(cost) {
 /** createBuildMenu(root, { getWorld(), run(cmd) → result, setOverlay(o), onZoneDone(siteId) }) → { tick(w), handleTile(tile), cancelPlacing(), toggle(), escape() → bool, isPlacing(), preview(id, tileIdx), focus(id), editZone(siteId) } */
 export function createBuildMenu(root, deps) {
   const S = { open: false, edit: null, tab: TAB_START, sel: null, tile: -1, mask: null, block: '', msg: '', stage: -1, shelterFirst: null };
-  const launcher = el('button', 'build-open panel', BUILD_UI.openKey), drawer = el('div', 'drawer panel'), hint = el('div', 'place-hint panel');
+  const launcher = el('button', 'build-open panel', TOUCH ? BUILD_UI.open : BUILD_UI.openKey), drawer = el('div', 'drawer panel'), hint = el('div', 'place-hint panel');
   const zoneOk = el('button', 'btn', BUILD_UI.zoneOk), zoneCancel = el('button', 'btn', BUILD_UI.zoneCancel);
   launcher.type = zoneOk.type = zoneCancel.type = 'button';
   root.replaceChildren(launcher, drawer, hint);
@@ -53,7 +55,7 @@ export function createBuildMenu(root, deps) {
   const nameOf = () => BUILDINGS[S.sel].name;
 
   function showHint() {
-    const text = S.msg || (S.sel ? S.block || BUILD_UI.pickTile(nameOf()) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
+    const text = S.msg || (S.sel ? S.block || BUILD_UI.pickTile(nameOf(), TOUCH) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
     hint.textContent = text;
     if (S.edit) hint.append(zoneOk, zoneCancel);
     hint.hidden = !text;

@@ -1,14 +1,14 @@
 // world3d.js — มุมมอง 3D ของเกมจริง (เปิดด้วย ?view=3d) : interface เดียวกับ createIsoView
 // { render(snap, alpha, dtWorld), resize(), focusTile(idx), onTileClick(cb), setPlaceOverlay(o) } · พื้น/ต้นไม้/เวลาวันคืนจาก terrain3d · อาคารจาก buildings3d
 // อ่านโลกผ่าน snapshot เท่านั้น · อาคารหนึ่งหลัง = mesh เดียว สร้างใหม่เฉพาะเมื่อกุญแจ site เปลี่ยน
-import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
-import { GAME_META, WEAR } from '../sim/gameDb.js';
-import { S3, TILE_TYPE, edgeIndex, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
+import { AdditiveBlending, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
+import { BUILDINGS, GAME_META, WEAR } from '../sim/gameDb.js';
+import { S3, TILE_TYPE, edgeIndex, hexDist, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
-import { MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createCampfire, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteGeometry, siteKey, tickFields } from './buildings3d.js';
-import { MODEL_SCALE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
+import { FLAME_WHEN, MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields } from './buildings3d.js';
+import { MODEL_SCALE, POSE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
 import { createMist } from './textures3d.js';
-import { createWeather3d } from './weather3d.js';
+import { createCampfire, createFlames, createWeather3d } from './weather3d.js';
 
 /** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น */
 const VIEW = Object.freeze({ dragPx: 5, tilt: 40, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
@@ -25,6 +25,13 @@ const SEEN = 1;
 /** งานในแปลงผักข้างบ้าน (pose work:garden_<งาน> จาก sim) */
 const GARDEN_TASK = 'garden_';
 const PRIMARY = 0;
+/** ที่นอนรอบกองไฟของคนไม่มีเตียง (หน่วยโมเดล) : นอนเป็นวง เท้าห่างไฟ ring หัวชี้ออก วงละ n คน · row = ระยะวงถัดไป */
+const BEDS = Object.freeze({ ring: 1.5, row: 1.15, n: 8 });
+/** ไฟริมทาง : เฉพาะทางสายหลักในหมู่บ้าน = ช่องที่ผลรวมความสึกของ 6 ขอบ ÷ WEAR.packed ถึง from (ทางผ่านที่สองขอบเลยระดับทางดินไปแล้ว) และอยู่ห่างบ้านหรือกองไฟไม่เกิน town ช่อง
+ *  เลือกช่องสึกมากก่อน เว้นห่างกัน gap ช่อง ห่างกองไฟ fireGap ช่อง ไม่เกิน max ต้น · จุดเฉพาะช่วงมืดของ sim (snap.clock.dark : ช่วงเดียวกับที่กองไฟติด) กลางวันเหลือแต่เสา
+ *  เป็นภาพอย่างเดียว (sim ไม่รู้จัก : ไม่ไล่สัตว์ ไม่ใช้ไม้) · off = เยื้องจากกลางช่อง · post = [ครึ่งกว้าง, สูง] · cup = ถ้วยไฟบนยอด [ครึ่งกว้าง, สูง] · flame = ความกว้างเปลว
+ *  pool = วงแสงบนพื้น [รัศมี, ความสว่าง, จำนวนซี่] */
+const LAMP = Object.freeze({ from: 1.2, town: 3, gap: 3, fireGap: 2, max: 12, off: 0.42, post: [0.022, 0.5], cup: [0.05, 0.05], wood: '#6B4A2E', iron: '#3A3A40', flame: 0.2, pool: [0.95, 0.38, 20], glow: '#FF9A40', lift: 0.04, salt: 23 });
 
 const tileCenter = (t) => [t.px * S3, t.py * S3];
 
@@ -176,15 +183,16 @@ const slotProbe = (snap, p) => (dx, dz) => {
 export function createWorld3dView(canvas) {
   const q = new URLSearchParams(location.search), zoom = Number(q.get(VIEW.zoomParam)) || undefined;
   const view = createTerrain3d(canvas, { tilt: VIEW.tilt, zoom, crisp: q.get(VIEW.crispParam) === '1' });
-  const st = { snap: null, models: null, actors: null, meshes: new Map(), signs: new Map(), piles: new Map(), ores: new Map(), fires: new Map(), camps: new Map(), sows: new Map(), decks: new Map(), mist: null, mistVis: -1, look: null, clickCb: null, ready: false, last: 0, time: 0 };
+  const st = { snap: null, models: null, actors: null, meshes: new Map(), signs: new Map(), piles: new Map(), ores: new Map(), fires: new Map(), camps: new Map(), sows: new Map(), decks: new Map(), sleepers: new Map(), sleepTick: -1, mist: null, mistVis: -1, look: null, clickCb: null, ready: false, last: 0, time: 0 };
   const raycaster = new Raycaster();
   const actorMat = view.propMat.clone();   // คน สัตว์ ของในมือ : วัสดุแยกจากอาคาร (สำเนาก่อนแปะ shader ฤดู · หิมะไม่เกาะตัวคน)
+  const flames = createFlames(view);   // เปลวเล็กของคบเพลิงและไฟริมทาง (ชุดเดียวทั้งฉาก)
   const weather = createWeather3d(view, q);   // ฤดูและอากาศ (ฝน หิมะ แล้ง น้ำท่วม) · ?wx= ?wxday= บังคับภาพตอนถ่าย
 
   /** โมเดลอาคาร + กองของ + โมเดลกองทรัพยากร (คีย์ไม่ซ้ำกัน) รวมเป็นก้อนเดียว */
   Promise.all([MODELS_URL, PROPS_URL, RES_URL].map((u) => fetch(u).then((r) => r.json()))).then(([b, p, r]) => { st.models = { ...r, ...p, ...b }; }).catch((err) => console.warn('models', err));
   /** คนและสัตว์ : สร้างตัววาดเมื่อโหลดโมเดลเสร็จ (ก่อนนั้นยังไม่วาดคน) */
-  const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => deckHeight(st.decks, x, z) ?? groundAt(snap, x, z).y };
+  const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => deckHeight(st.decks, x, z) ?? groundAt(snap, x, z).y, flame: flames.put, sleepSpot, inTent };
   loadActorModels().then((m) => {
     const gear = createWorkGear(view.scene, m, actorMat, { ...actorEnv, fx: createWorkFx(view.scene) });
     st.actors = createActors(view.scene, m, actorMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed, fieldSpot });
@@ -208,7 +216,8 @@ export function createWorld3dView(canvas) {
     mesh.rotation.y = p.yaw;
     mesh.scale.y = p.stretch;
     mesh.castShadow = mesh.receiveShadow = true;
-    mesh.userData = { key, tile: site.tile };
+    mesh.updateMatrixWorld();
+    mesh.userData = { key, tile: site.tile, flames: model ? [] : siteFlames(site, st.models).map((f) => ({ ...f, at: mesh.localToWorld(f.at) })) };
     view.scene.add(mesh);
     st.meshes.set(site.id, mesh);
   }
@@ -282,7 +291,7 @@ export function createWorld3dView(canvas) {
       if (!rec) {
         const tile = snap.map.tiles[c.tile], [x, z] = campGap(snap, tile, view.treeAt), y = groundOn(snap, tile, x, z).y, made = added(() => createCampfire(view, { x, y, z }));
         made.value.prewarm(st.look);
-        rec = { fire: made.value, parts: made.parts, mats: null, at: { x, y, z }, yaw: tileHash(c.tile, 11) * Math.PI * 2 };
+        rec = { fire: made.value, parts: made.parts, mats: null, tile: c.tile, at: { x, y, z }, yaw: tileHash(c.tile, 11) * Math.PI * 2 };
         st.camps.set(c.id, rec);
       }
       if (!rec.mats && st.models) placeCampMats(rec);
@@ -298,6 +307,18 @@ export function createWorld3dView(canvas) {
     rec.mats.rotation.y = rec.yaw;
     rec.mats.castShadow = rec.mats.receiveShadow = true;
     view.scene.add(rec.mats);
+  }
+
+  /** คนที่หลับอยู่ที่ช่องแคมป์ = นอนในเต็นท์ (rig3d env.inTent : ไม่วาดตัวคน) */
+  function inTent(a) { return a.pose === POSE.sleep && [...st.camps.values()].some((c) => c.tile === a.at); }
+  /** ที่นอนของคนไม่มีเตียงที่หลับบนช่องกองไฟ (rig3d env.sleepSpot) : วงรอบไฟ ลำดับตามคนที่หลับอยู่ช่องเดียวกัน · ช่องอื่น = null (นอนตรงที่ยืน) */
+  function sleepSpot(snap, a) {
+    if (st.sleepTick !== snap.tick) {
+      st.sleepTick = snap.tick; st.sleepers = new Map();
+      for (const p of snap.people) if (p.pose === POSE.sleep && !p.inside) st.sleepers.set(p.at, [...(st.sleepers.get(p.at) || []), p.id]);
+    }
+    const i = (st.sleepers.get(a.at) || []).indexOf(a.id), site = snap.sites.find((s) => s.tile === a.at && isFire(s)), fire = site && st.fires.get(site.id);
+    return i >= 0 && fire ? bedSpot(fire.fire.spot, i) : null;
   }
 
   /** กอข้าวของนาที่หว่านแล้ว + น้ำ แปลงกล้า ฟ่อนข้าวของนาดำ : สร้างครั้งเดียวต่อ site · ไม่มี sow และไม่ใช่นาดำที่เสร็จแล้ว (ยังว่าง/ไม่ใช่นา) = ลบ */
@@ -492,6 +513,37 @@ export function createWorld3dView(canvas) {
     view.scene.add(paths.mesh);
   }
 
+  /** ไฟริมทาง : เลือกจุดใหม่เมื่อความสึก (วันละครั้ง) หมอก หรือจำนวนอาคารเปลี่ยน · เสาอยู่ตลอด เปลวกับวงแสงพื้นมีเฉพาะช่วงมืด */
+  const lamps = { sig: '', spots: [], posts: null, pool: null, mat: new MeshBasicMaterial({ vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false }) };
+  function syncLamps(snap) {
+    const sig = snap.rev.wear + '|' + snap.rev.vis + '|' + snap.sites.length;
+    if (sig === lamps.sig) return;
+    lamps.sig = sig;
+    for (const m of [lamps.posts, lamps.pool]) if (m) { view.scene.remove(m); m.geometry.dispose(); }
+    lamps.spots = lampSpots(snap);
+    lamps.posts = lamps.pool = null;
+    if (!lamps.spots.length) return;
+    lamps.posts = new Mesh(lampGeometry(lamps.spots), view.propMat);
+    lamps.pool = new Mesh(poolGeometry(lamps.spots), lamps.mat);
+    lamps.posts.castShadow = true;
+    lamps.posts.frustumCulled = lamps.pool.frustumCulled = false;
+    view.scene.add(lamps.posts, lamps.pool);
+  }
+  /** เปลวของอาคาร (จุดจาก siteFlames) : ไฟส่องสว่างติดตอนมืด · ไฟงานติดเมื่อมีคนทำงานอยู่ที่ช่อง */
+  function lightSites(snap, dark) {
+    const busy = new Set(snap.people.filter((p) => p.pose.startsWith(POSE.workPrefix)).map((p) => p.at));
+    for (const [id, m] of st.meshes) {
+      const on = (f) => (f.when === FLAME_WHEN.night ? dark : busy.has(m.userData.tile));
+      m.userData.flames.forEach((f, i) => { if (on(f)) flames.put('site' + id + '_' + i, f.at.x, f.at.y, f.at.z, f.size); });
+    }
+  }
+  function lightLamps(snap) {
+    const lit = !!snap.clock.dark;
+    lightSites(snap, lit);
+    if (lamps.pool) lamps.pool.visible = lit;
+    if (lit) for (const s of lamps.spots) flames.put('lamp' + s.t.idx, s.x, s.y + LAMP.post[1] + LAMP.cup[1], s.z, LAMP.flame);
+  }
+
   /** หมอกเช้า : สร้างใหม่เมื่อหมอกสงครามเปลี่ยน (ตำแหน่งแผ่นหมอกขึ้นกับช่องที่เห็น) · ความทึบและสีตามเวลา */
   function syncMist(snap, dt, minute) {
     if (st.mistVis !== snap.rev.vis) {
@@ -504,6 +556,7 @@ export function createWorld3dView(canvas) {
 
   function syncPlace(snap) {
     syncPaths(snap);
+    syncLamps(snap);
     syncZones(snap);
     updateHover(snap);
     syncPlaceGrid(snap);
@@ -541,6 +594,8 @@ export function createWorld3dView(canvas) {
     tickFields(st.time);
     syncMist(snap, dt, minute);
     if (st.actors) st.actors.update(snap, alpha, st.time, st.look);
+    lightLamps(snap);
+    flames.update(dt, st.look);
     view.render(dt);
   }
 
@@ -551,6 +606,55 @@ export function createWorld3dView(canvas) {
     /** อาคารที่เปิดการ์ดอยู่ (null = ไม่มี) : วาดเส้นเขตทำงานเฉพาะของอาคารนี้ */
     setZoneSite(id) { zones.site = id ?? null; },
   };
+}
+
+// ====================== ที่นอนกลางแจ้ง · ไฟริมทาง ======================
+/** ที่นอนลำดับ i รอบจุดไฟ c { x, z } : คืน { x, z, face } (โลก · x, z = ตำแหน่งเท้า · face = ทิศที่หันหน้า ตรงข้ามทิศหัว) */
+function bedSpot(c, i) {
+  const a = ((i % BEDS.n) / BEDS.n) * Math.PI * 2, r = (BEDS.ring + Math.floor(i / BEDS.n) * BEDS.row) * MODEL_SCALE;
+  return { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r, face: Math.atan2(-Math.cos(a), -Math.sin(a)) };
+}
+
+/** จุดตั้งเสาคบริมทาง [{ t, x, y, z }] (กติกาอยู่ที่ LAMP) */
+function lampSpots(snap) {
+  const map = snap.map, tileOf = (s) => map.tiles[s.tile], fires = snap.sites.filter(isFire).map(tileOf), busy = new Set(snap.sites.map((s) => s.tile)), out = [];
+  const town = [...fires, ...snap.sites.filter((s) => s.stage === 'done' && BUILDINGS[s.type].beds).map(tileOf)], inTown = (t) => town.some((h) => hexDist(h, t) <= LAMP.town);
+  const worn = wornPlazas(snap, LAMP.from).filter(({ t }) => !busy.has(t.idx) && t.type !== TILE_TYPE.stream && inTown(t)).sort((a, b) => b.k - a.k || a.t.idx - b.t.idx);
+  for (const { t } of worn) {
+    if (out.length >= LAMP.max) break;
+    if (fires.some((f) => hexDist(f, t) < LAMP.fireGap) || out.some((o) => hexDist(o.t, t) < LAMP.gap)) continue;
+    const a = tileHash(t.idx, LAMP.salt) * Math.PI * 2, [cx, cz] = tileCenter(t), x = cx + Math.cos(a) * LAMP.off, z = cz + Math.sin(a) * LAMP.off;
+    out.push({ t, x, z, y: groundOn(snap, t, x, z).y });
+  }
+  return out;
+}
+
+function colorGeo(pos, col) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** เสาคบทุกต้นเป็น geometry เดียว : เสาไม้ + ถ้วยไฟ */
+function lampGeometry(spots) {
+  const pos = [], col = [], box = boxer(pos, col), [w, h] = LAMP.post, [cw, ch] = LAMP.cup;
+  for (const { x, y, z } of spots) { box(LAMP.wood, x - w, y, z - w, x + w, y + h, z + w); box(LAMP.iron, x - cw, y + h, z - cw, x + cw, y + h + ch, z + cw); }
+  return colorGeo(pos, col);
+}
+
+/** วงแสงบนพื้นของเสาคบทุกต้น (ผสมแบบบวก) : สว่างที่โคนเสา จางเป็น 0 ที่ขอบ */
+function poolGeometry(spots) {
+  const pos = [], col = [], [r, al, n] = LAMP.pool, c = new Color(LAMP.glow).multiplyScalar(al).toArray(), rim = (a) => [Math.sin(a) * r, Math.cos(a) * r];
+  for (const { x, y, z } of spots) {
+    for (let i = 0; i < n; i++) {
+      const [x0, z0] = rim((i / n) * Math.PI * 2), [x1, z1] = rim(((i + 1) / n) * Math.PI * 2), yy = y + LAMP.lift;
+      pos.push(x, yy, z, x + x0, yy, z + z0, x + x1, yy, z + z1);
+      col.push(...c, 0, 0, 0, 0, 0, 0);
+    }
+  }
+  return colorGeo(pos, col);
 }
 
 // ====================== แคมป์ในป่า ======================
@@ -615,15 +719,15 @@ function pushRibbon(out, snap, { a, b, i, f }) {
   }
 }
 
-/** ลานดินที่ทางแยก : ช่องที่ผลรวมความสึกของ 6 ขอบถึงเกณฑ์ · [{ t, f }] */
-function wornPlazas(snap) {
+/** ลานดินที่ทางแยก : ช่องที่ผลรวมความสึกของ 6 ขอบ ÷ WEAR.packed (k) ถึง from · [{ t, k, f }] */
+function wornPlazas(snap, from = PATH.patch.from) {
   const { map, vis, wear } = snap, P = PATH.patch, out = [];
   for (const t of map.tiles) {
     if (vis[t.idx] !== SEEN) continue;
     let sum = 0;
     for (let e = 0; e < 6; e++) { const i = edgeIndex(map, t.idx, e); if (i >= 0) sum += wear[i]; }
     const k = sum / WEAR.packed;
-    if (k >= P.from) out.push({ t, f: Math.min(1, (k - P.from) / (P.full - P.from)) });
+    if (k >= from) out.push({ t, k, f: Math.min(1, Math.max(0, (k - P.from) / (P.full - P.from))) });
   }
   return out;
 }

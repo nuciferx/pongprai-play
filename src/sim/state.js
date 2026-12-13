@@ -2,7 +2,7 @@
 // Pure JS : 0 DOM · ตัวเลขและชื่อทั้งหมดมาจาก gameDb.js (โครงข้อมูลอธิบายใน docs/settlers/DESIGN.md หัวข้อ 3 และ 6)
 import {
   GAME_META, DAILY_PHASES, DAY_RULES, LIFE_STAGES, LIFE, START, NATURE, RESOURCES, BUILDINGS, POLICIES, STAGES, SEASONS, UNITS, BIOME_TILES,
-  OLD_GROWTH,
+  OLD_GROWTH, TORCH,
 } from './gameDb.js';
 import { FOG_FRINGE, buildMap, forestDepths, findRoute, hexDist, isWalkable, pickOreVeins, tileHash } from './map.js';
 import { initWildlife } from './wildlife.js';
@@ -69,6 +69,8 @@ export function clockOf(wOrTick) {
 }
 /** tick แรกของช่วงตื่น = ตอนที่งานประจำเช้าทำงาน */
 export const isDawn = (w) => clockOf(w).minute === WAKE_MINUTE;
+/** ช่วงมืด (นาทีของวัน) : คนถือคบเพลิง กองไฟติด */
+export const isDark = (minute) => minute >= TORCH.fromMin || minute < TORCH.toMin;
 export const tickOfMinute = (minute) => minute / GAME_META.minutesPerTick;
 
 // ====================== คน ======================

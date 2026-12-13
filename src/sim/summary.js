@@ -1,18 +1,18 @@
 // summary.js — ทางอ่านโลกทางเดียวของ render / ui / บอท : buildRenderSnapshot · buildWorldSummary
 // Pure JS · import ได้เฉพาะใน src/sim · ไม่เปลี่ยนโลก · รูปของผลลัพธ์ตาม docs/settlers/DESIGN.md หัวข้อ 10
 import { BIOME_TILES, BUILDINGS, FARM, FARM_SOW, LIFE_STAGES, RESOURCES, SEASONS, STAGES, START, UNITS, WORK_ZONE } from './gameDb.js';
-import { ageOf, clockOf, lifeStageOf } from './state.js';
+import { ageOf, clockOf, isDark, lifeStageOf } from './state.js';
 import { foesOf } from './agents.js';
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList, zoneMask } from './wildlife.js';
 import { waterShort, weatherToday } from './hazards.js';
 import { farmTask, fieldKind, gardenAction, gardenKeepers, gardenView, hasGarden, paddyView } from './fields.js';
 import { appealOf } from './life.js';
 import { reachFromStart } from './map.js';
-import { blockedBy, canPlace, constructionWaits, CROP, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress } from './sites.js';
+import { blockedBy, canPlace, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress } from './sites.js';
 
 const publicClock = (w) => {
   const { year, season, day, minute, phase, light } = clockOf(w);
-  return { year, season, day, minute, phase, light };
+  return { year, season, day, minute, phase, light, dark: isDark(minute) };   // dark = ช่วงมืดของ sim (กองไฟติด คนถือคบ) ภาพใช้จุดไฟริมทางและไฟส่องสว่างของอาคารให้ตรงกัน
 };
 const hasCrossing = (w) => w.sites.some((s) => s.type === 'bridge' && isDone(s));
 
@@ -98,7 +98,7 @@ function bedsOf(w) {
 
 function fireOf(w) {
   const fires = w.sites.filter((s) => isDone(s) && s.type === 'campfire');
-  return { lit: fires.some((s) => s.lit), wood: fires.reduce((sum, s) => sum + (s.stock.wood || 0), 0) };
+  return { lit: fires.some((s) => s.lit), fuel: fires.some(fireHasFuel), wood: fires.reduce((sum, s) => sum + (s.stock.wood || 0), 0) };   // fuel = มีฟืนให้ติดคืนนี้ (กลางวันพักไฟ lit = false)
 }
 
 function revealedRatio(w) {
@@ -157,11 +157,11 @@ const COLD = 'cold', DROUGHT = 'drought';
 const seasonAhead = (w, n) => SEASONS[(clockOf(w).seasonIndex + n) % SEASONS.length];
 
 /** คำเตือนที่ยืนอยู่ตอนนี้ [{ kind, tile? }] · หายเองเมื่อเงื่อนไขหาย
- *  ไฟดับ : มีกองไฟที่เสร็จแล้วแต่ไม่ติดสักกอง · อาหาร < 2 วัน · คนไม่มีเตียงเมื่อฤดูถัดไปคือฤดูหนาว · โอ่งไม่พอเมื่อฤดูนี้หรือถัดไปคือฤดูแล้ง · ศัตรูอยู่ในช่องที่มองเห็น
+ *  ไฟดับ : มีกองไฟที่เสร็จแล้วแต่ไม่มีฟืนสักกอง (กลางวันพักไฟไม่นับ) · อาหาร < 2 วัน · คนไม่มีเตียงเมื่อฤดูถัดไปคือฤดูหนาว · โอ่งไม่พอเมื่อฤดูนี้หรือถัดไปคือฤดูแล้ง · ศัตรูอยู่ในช่องที่มองเห็น
  *  stalled : งานก่อสร้างรอของที่ไม่มีใครทำ { building, res, why, from } (ทีละแถวต่อ site) · short_hands : อาคารที่ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนั้น { roles } (ผู้ใหญ่ไม่พอ) */
 function warningsOf(w, foodDays) {
   const out = [], fires = w.sites.filter((s) => isDone(s) && !s.cancelled && s.type === 'campfire');
-  if (fires.length && !fires.some((s) => s.lit)) out.push({ kind: WARNING.fireOut, tile: fires[0].tile });
+  if (fires.length && !fires.some(fireHasFuel)) out.push({ kind: WARNING.fireOut, tile: fires[0].tile });
   if (w.people.length && foodDays < FOOD_WARN_DAYS) out.push({ kind: WARNING.foodLow });
   if (seasonAhead(w, 1).hazard === COLD && w.people.some((p) => p.home === null)) out.push({ kind: WARNING.noBed });
   const dry = [seasonAhead(w, 0), seasonAhead(w, 1)].find((s) => s.hazard === DROUGHT);
@@ -245,7 +245,7 @@ export function siteCard(w, id) {
     id: s.id, type: s.type, name: def.name, tile: s.tile, stage: s.stage, progress: stageProgress(s),
     cost: { ...def.cost }, need: stageNeed(s), stock: { ...s.stock }, coming: { ...s.coming },
     workers: s.workers.length, blocked: blockedBy(s), cancelled: s.cancelled, done: isDone(s),
-    lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
+    lit: isDone(s) && s.lit, fuel: s.type === 'campfire' && fireHasFuel(s), crop: isDone(s) ? s.crop : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
     zone: WORK_ZONE[s.type] ? [...(s.zone || [])] : [],   // เขตทำงาน (idx ช่อง) ของอาคารที่เลือกเขตได้ · ว่าง = ทั่วรัศมี
     waits: constructionWaits(w).filter((x) => x.site === s.id).map(({ res, n, why, building }) => ({ res, n, why, building })),   // ของที่งานก่อสร้างรอและเหตุ
     noHands: lacksHands(w, s),   // ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนี้ (ผู้ใหญ่ไม่พอ)

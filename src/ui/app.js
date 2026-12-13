@@ -205,10 +205,10 @@ function showNotices() {
   }
 }
 
-/** Esc ปิดทีละชั้น : หน้าต่างลอย → รายการนโยบาย → โหมดเลือกช่อง/ลิ้นชักสร้าง → การ์ดด้านขวา */
+/** Esc ปิดทีละชั้น : หน้าต่างลอย → รายการนโยบาย → เมนูหมู่บ้าน → โหมดเลือกช่อง/ลิ้นชักสร้าง → การ์ดด้านขวา */
 function onEscape() {
   if (S.modal.isOpen()) S.modal.close();
-  else if (!S.hud.closePolicy() && !S.menu.escape()) S.sheet.hide();
+  else if (!S.hud.escape() && !S.menu.escape()) S.sheet.hide();
 }
 
 /** แป้นลัด : เว้นวรรค = หยุด/เล่น · 1 2 3 4 = ความเร็ว (ตาม GAME_META.speeds ลำดับที่ 1..3) · B = ลิ้นชักสร้าง · Esc = ปิด */
