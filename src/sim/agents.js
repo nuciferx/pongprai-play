@@ -3,12 +3,12 @@
 // ฟิลด์ที่เพิ่มบนคน (สร้างเมื่ออ่านครั้งแรก · อยู่ใน JSON ปกติ) : goal (idx ปลายทางของเส้นทาง) · wanderGoal · wait · job
 // job : { kind:'build', site } | { kind:'operate'|'tend'|'craft', site } (คนประจำอาคารผลิต · sites.js) | { kind:'gather', res, tile, n, to, leg:0, work } (ครบเวลา → กลายเป็น haul leg 1 จาก from:null) | { kind:'haul', res, n, from, to, leg } | { kind:'guard', site, chase } (ยามที่ป้อม · ใบ E3) | { kind:'scout', site, tile, wait } | { kind:'gift', res, n, from, leg } (ของกำนัลคนป่า) · leg 0 = เดินไปรับ (held ที่ from) · leg 1 = แบกไปส่ง (coming ที่ to)
 import {
-  BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, RESOURCES, ROLE_GROUP, START, TORCH, UNITS,
+  BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, RESOURCES, ROLE_GROUP, STAFFING, START, TORCH, UNITS,
 } from './gameDb.js';
 import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, stepCost, workTile } from './map.js';
 import { CREATURE, ageOf, clockOf, isDark, lifeStageOf, randInt } from './state.js';
 import {
-  addWorker, available, deliver, foodUrgent, findSink, findSource, forageNeeds, gatherUnits, haulRequests, supplyReader, takeFromNature, isBuilding, isDone, isFireSite, labor, release, removeWorker, reserve, reserveRoom, roomFor,
+  addWorker, available, deliver, foodUrgent, findSink, findSource, forageNeeds, gatherUnits, haulRequests, haulStock, storeRoom, supplyReader, takeFromNature, isBuilding, isDone, isFireSite, labor, release, removeWorker, reserve, reserveRoom, roomFor,
   take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, tendStep, ledgerAdd, urgentRoles,
 } from './sites.js';
 import { inTribeLand } from './hazards.js';
@@ -212,21 +212,33 @@ const carryCapOf = (p) => (UNITS[p.role] || UNITS.carrier).carryCap;
 /** จำนวนหน่วยสูงสุดที่แบกได้ในเที่ยวเดียวของทรัพยากร res เมื่อ carryCap = carryCap */
 export const carryLimit = (res, carryCap) => HAUL.unitsPerCap[RESOURCES[res].weight >= HEAVY_WEIGHT ? 'heavy' : 'light'] * carryCap;
 
-/** ความต้องการจริงของเช้านี้ : open = ที่ว่างช่างทุก site ที่กำลังสร้าง · trips = จำนวนเที่ยวขนของที่ค้างอยู่ */
+/** ความต้องการจริงของเช้านี้ : open = ที่ว่างช่างทุก site ที่กำลังสร้าง · trips = จำนวนเที่ยวขนของที่ทำได้จริงตอนนี้ (ปลายทางมีที่รับ ต้นทางมีของให้หยิบ เดินถึงทั้งคู่ · คำขอที่ทำไม่ได้ไม่เรียกคนขนมายืนรอ · ใบ L1) + เที่ยวของกำนัลที่มีของให้แบก */
 function demandOf(w) {
-  const open = w.sites.filter(isBuilding).length * BUILD.maxBuilders;
-  const trips = haulRequests(w).reduce((sum, r) => sum + Math.ceil(r.n / carryLimit(r.res, UNITS.carrier.carryCap)), 0);
-  return { open, trips };
+  const open = w.sites.filter(isBuilding).length * BUILD.maxBuilders, left = new Map();
+  const tripsOf = (res, n) => Math.ceil(n / carryLimit(res, UNITS.carrier.carryCap));
+  const gift = giftOutstanding(w).reduce((sum, [res, n]) => sum + tripsOf(res, Math.min(n, haulStock(w, res))), 0);
+  return { open, trips: haulRequests(w).reduce((sum, r) => sum + tripsOf(r.res, haulable(w, r, left)), gift) };
+}
+/** หน่วยของคำขอขน r ที่ขนได้จริง : store = ไม่เกินที่ว่างรวมทุกคลัง · อื่น ๆ = ไม่เกินของที่หยิบได้ทั้งหมู่บ้าน · left = ที่เหลือหลังคำขอก่อนหน้า (ของชิ้นเดียวนับให้คำขอเดียว) */
+function haulable(w, r, left) {
+  const { src, dst } = endpointsOf(w, r), key = `${r.kind === 'store'}:${r.res}`;
+  if (!src || !dst) return 0;
+  const have = left.get(key) ?? (r.kind === 'store' ? storeRoom(w, r.res) : haulStock(w, r.res, r.to)), n = Math.min(r.n, have);
+  left.set(key, have - n);
+  return n;
 }
 
 /** คนที่ forager หนึ่งคนเลี้ยงได้ (วัดจากชุด long : ~2.6 นอกหน้าหนาว) · ชาวไร่หนึ่งคนแทน forager ได้ราว FARMER_AS_FORAGERS คน */
 const FORAGER_FEEDS = 2.5, FARMER_AS_FORAGERS = 2;
 /** อาชีพประจำที่ยังอยู่ตอนอาหารใกล้หมด (ผลิตอาหารหรือรักษาไฟ) */
 const FOOD_TIME_STAFF = Object.freeze(['farmer', 'herder', 'hunter', 'fisher', 'smoker', 'healer', 'woodcutter', 'forester']);   // woodcutter : แปลงต้องใช้ไม้ ไม่มีไม้ = อาหารไม่เพิ่ม
-/** นายพราน/คนตกปลาหนึ่งคนแทน forager ได้ราวกี่คน (คัมภีร์ 13 : เลี้ยงได้ 2.5–3 คน ≈ forager 1 คน) · สัดส่วนผู้ใหญ่ที่เว้นไว้ไม่ให้เป็นคนประจำอาคาร (ไว้ก่อสร้าง เก็บของ ขน · ปัดลง : ผู้ใหญ่ 2 คนไม่เว้น) */
-const HUNTER_AS_FORAGERS = 1, STAFF_SPARE_SHARE = 0.4;
-/** ผู้ใหญ่ที่เหลือไว้ให้ก่อสร้าง/ขนเสมอ แม้อาหารยังไม่ถึงเป้า */
-const FLOOR_LEAVES = 2;
+/** นายพราน/คนตกปลาหนึ่งคนแทน forager ได้ราวกี่คน (คัมภีร์ 13 : เลี้ยงได้ 2.5–3 คน ≈ forager 1 คน) */
+const HUNTER_AS_FORAGERS = 1;
+/** ผู้ใหญ่ที่เว้นไว้ไม่ให้เป็นคนประจำอาคาร (STAFFING) : { full = เพดานตามสัดส่วนผู้ใหญ่ · need = เท่าที่งานสร้าง ขน เก็บ ที่ทำได้จริงต้องใช้ (ไม่เกิน full) } */
+function spareHands(w, adults) {
+  const { open, trips } = demandOf(w), full = Math.floor(adults * STAFFING.spareShare);
+  return { full, need: Math.min(full, STAFFING.floorLeaves + open + Math.ceil((trips + forageNeeds(w).trips) / STAFFING.tripsPerHand)) };
+}
 /** forager ขั้นต่ำเมื่ออาหารยังไม่ถึงเป้า : พอเลี้ยงทั้งหมู่บ้าน หักส่วนที่ชาวไร่ประจำแปลงเลี้ยงอยู่แล้ว */
 function foragerFloor(w) {
   const farmers = w.people.filter((p) => p.role === 'farmer').length, catchers = w.people.filter((p) => p.role === 'hunter' || p.role === 'fisher').length;
@@ -239,7 +251,7 @@ function quotas(w, adults) {
   const tripW = Math.min(trips, adults);   // เที่ยวขนค้างเป็นร้อยก็ต้องการคนขนไม่เกินจำนวนผู้ใหญ่ที่มี : ไม่ปล่อยให้กลบช่างก่อสร้างจนได้ 0 คน
   const wBuild = open * wt[ROLE_GROUP[ROLE_BUILDER]], wForage = forage * wt[ROLE_GROUP[ROLE_FORAGER]], total = wBuild + wForage + tripW;
   if (total <= 0) return { [ROLE_BUILDER]: 0, [ROLE_FORAGER]: 0, [ROLE_CARRIER]: 0 };
-  const floor = Math.min(Math.max(0, adults - FLOOR_LEAVES), forage, need.foodShort ? foragerFloor(w) : 0);
+  const floor = Math.min(Math.max(0, adults - STAFFING.floorLeaves), forage, need.foodShort ? foragerFloor(w) : 0);
   const builder = Math.min(open, adults - floor, Math.round((adults * wBuild) / total));
   const forager = Math.max(floor, Math.min(forage, adults - builder, Math.round((adults * wForage) / total)));
   return { [ROLE_BUILDER]: builder, [ROLE_FORAGER]: forager, [ROLE_CARRIER]: Math.min(trips, adults - builder - forager) };
@@ -254,22 +266,22 @@ function fillRole(adults, taken, role, quota) {
   for (const p of [...keep, ...pool].slice(0, quota)) taken.set(p.id, role);
 }
 
-/** คนประจำอาคาร (staffNeeds : [[role, first, extra]]) : รอบแรกหนึ่งคนต่ออาชีพเร่ง (urgentRoles : ผลิตของที่งานก่อสร้างรอ · นักหาแร่ · กระท่อมคนตัดไม้ 4 หลังจึงไม่กินโควตาจนช่างฟอกหนังไม่ได้สักคน) รอบสองคนแรกของทุกอาคาร แล้วรอบสามเติม slots ที่เหลือ · ผู้ใหญ่ที่เป็นคนประจำได้ไม่เกิน budget · อาหารใกล้หมดเติมเฉพาะ FOOD_TIME_STAFF */
+/** คนประจำอาคาร (staffNeeds : [[role, first, extra]]) : รอบแรกหนึ่งคนต่ออาชีพเร่ง (urgentRoles : ผลิตของที่งานก่อสร้างรอ · นักหาแร่ · กระท่อมคนตัดไม้ 4 หลังจึงไม่กินโควตาจนช่างฟอกหนังไม่ได้สักคน) รอบสองคนแรกของทุกอาคาร แล้วรอบสามเติม slots ที่เหลือ · ผู้ใหญ่ที่เป็นคนประจำได้ไม่เกินจำนวนที่เหลือจาก spareHands (รอบแรกและรอบสองเว้นเท่าที่งานจริงต้องใช้ · รอบสามเว้นเต็มสัดส่วน) · อาหารใกล้หมดเติมเฉพาะ FOOD_TIME_STAFF */
 function fillStaff(w, adults, elders, taken) {
   const urgent = urgentRoles(w);   // อาชีพที่งานก่อสร้างรอของอยู่ : คนแรกยังทำแม้อาหารใกล้หมด (ไม่งั้นบ้านค้างรอดินตลอด)
   const tight = foodUrgent(w), foodTime = (role) => !tight || FOOD_TIME_STAFF.includes(role);
   const wt = POLICIES[w.policy].weights, weightOf = ([role]) => wt[ROLE_GROUP[role]] ?? 1;
   const needs = staffNeeds(w).filter(([role]) => foodTime(role) || urgent.includes(role)).sort((a, b) => weightOf(b) - weightOf(a));   // นโยบาย : อาชีพกลุ่มที่เน้นเติมก่อน
-  const budget = adults.length - Math.floor(adults.length * STAFF_SPARE_SHARE), focusBudget = Math.max(budget, adults.length - FLOOR_LEAVES);
-  const roomOf = (role) => (weightOf([role]) > 1 ? focusBudget : budget) - used();   // กลุ่มที่นโยบายเน้นใช้คนได้เกินส่วนประจำ เหลือคนว่างไว้ FLOOR_LEAVES
+  const n0 = adults.length, spare = spareHands(w, n0), focus = Math.min(spare.full, STAFFING.floorLeaves);
+  const roomOf = (role, pass) => n0 - (weightOf([role]) > 1 ? focus : pass < 2 ? spare.need : spare.full) - used();   // กลุ่มที่นโยบายเน้นใช้คนได้เกินส่วนประจำ เหลือคนว่างไว้ floorLeaves
   const used = () => adults.filter((p) => taken.has(p.id)).length;
   for (const pass of [0, 1, 2]) {
     for (const [role, first, extra] of needs) {
       if ((pass === 0 && !urgent.includes(role)) || (pass > 0 && !foodTime(role))) continue;
       const want = pass === 0 ? 1 : pass === 1 ? first : first + extra, have = [...taken.values()].filter((r) => r === role).length;
-      const n = role === ROLE_HEALER ? want - have : Math.min(want - have, roomOf(role));
+      const n = role === ROLE_HEALER ? want - have : Math.min(want - have, roomOf(role, pass));
       if (n <= 0) continue;
-      if (role === ROLE_HEALER) fillHealers(elders, adults, taken, n, roomOf(role)); else fillRole(adults, taken, role, n);
+      if (role === ROLE_HEALER) fillHealers(elders, adults, taken, n, roomOf(role, pass)); else fillRole(adults, taken, role, n);
     }
   }
 }
@@ -324,6 +336,7 @@ function pickBuild(w, p) {
 function pickStaff(w, p) {
   const reqs = workRequests(w).filter((r) => r.role === p.role && STAFF_KINDS.includes(r.kind));
   const best = nearestRequest(w, p, reqs, (r) => r.free);
+  if (best) p.work = best.site;   // ที่ทำงานล่าสุด : ครอบครัวเลือกบ้านใกล้ที่นี่ (life.js anchorOf · ใบ L4)
   return best ? { kind: best.kind, site: best.site } : null;
 }
 
@@ -756,6 +769,7 @@ function pickGuard(w, p) {
   const site = mine || posts.sort((a, b) => hexDist(tileOf(w, p.at), tileOf(w, a.tile)) - hexDist(tileOf(w, p.at), tileOf(w, b.tile)) || a.id - b.id).find((s) => findRoute(w, p.at, s.tile, p));
   if (!site) return null;
   p.post = site.id;
+  p.work = site.id;
   return { kind: 'guard', site: site.id, chase: null };
 }
 
@@ -780,6 +794,7 @@ function pickScout(w, p) {
   if (!posts.length) return null;
   const home = posts.find((s) => s.id === p.post) || posts[0], goal = fogEdgeGoal(w, p);
   p.post = home.id;
+  p.work = home.id;
   return { kind: 'scout', site: home.id, tile: goal === null ? home.tile : goal, wait: 0 };
 }
 
@@ -871,7 +886,10 @@ function considerCamp(w, p, ctx) {
   if (spot === null) return;
   const near = campsOf(w).find((c) => hexDist(w.map.tiles[c.tile], w.map.tiles[p.at]) <= CAMP.joinRadius);
   const camp = near || { id: w.nextId++, tile: spot, members: [] };
-  if (!near) { campsOf(w).push(camp); w.history.push({ tick: w.tick, type: 'camp', camp: camp.id, tile: spot }); }
+  if (!near) {
+    campsOf(w).push(camp);
+    if (!w.history.some((h) => h.type === 'camp' && w.tick - h.tick < GAME_META.ticksPerDay / 2)) w.history.push({ tick: w.tick, type: 'camp', camp: camp.id, tile: spot });   // พงศาวดารจดคืนละครั้ง (แคมป์แรกของคืน)
+  }
   camp.members.push(p.id);
   p.camp = camp.id;
   p.wanderGoal = null;

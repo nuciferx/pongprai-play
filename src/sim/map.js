@@ -284,18 +284,18 @@ export const mapKey = (seed) => String(seed);
 const ORE_SALT = 5000, ORE_SEED_SPACE = 100003;
 
 /** สายแร่ของแผนที่ : [{ tile, res, left, found: false }] · เลือกจากช่องชนิดที่แร่นั้นอยู่ (PROSPECT.oreTiles) เรียงตาม hash ของ seed + ช่อง แล้วเอาช่องที่ห่างสายที่เลือกแล้วอย่างน้อย minGap จนครบ deposits
- *  กำหนดจาก seed ล้วน ๆ (ไม่ใช้ rand(w)) · มีช่องชนิดนั้นในแผนที่ = ได้อย่างน้อย 1 สาย (ช่องแรกไม่มีสายให้ชน) */
+ *  กำหนดจาก seed ล้วน ๆ (ไม่ใช้ rand(w)) · มีช่องชนิดนั้นในแผนที่ = ได้อย่างน้อย 1 สาย (ช่องแรกไม่มีสายให้ชน) · หนึ่งช่องมีได้สายเดียว (แร่คนละชนิดไม่ซ้อนช่อง · ใบ L3) */
 export function pickOreVeins(map, seed) {
-  const out = [], mix = ((seed >>> 0) % ORE_SEED_SPACE) + 1, trail = new Set((map.trails || []).flatMap((t) => t.tiles));   // ช่องของทางธรรมชาติไม่มีสายแร่ (วางเหมืองทับไม่ได้)
+  const out = [], used = new Set(), mix = ((seed >>> 0) % ORE_SEED_SPACE) + 1, trail = new Set((map.trails || []).flatMap((t) => t.tiles));   // ช่องของทางธรรมชาติไม่มีสายแร่ (วางเหมืองทับไม่ได้)
   Object.entries(PROSPECT.oreTiles).forEach(([res, types], i) => {
     const salt = ORE_SALT + i * 97 + mix;
-    const cand = map.tiles.filter((t) => types.includes(t.type) && !trail.has(t.idx)).sort((a, b) => tileHash(a.x, a.y, salt) - tileHash(b.x, b.y, salt) || a.idx - b.idx);
+    const cand = map.tiles.filter((t) => types.includes(t.type) && !trail.has(t.idx) && !used.has(t.idx)).sort((a, b) => tileHash(a.x, a.y, salt) - tileHash(b.x, b.y, salt) || a.idx - b.idx);
     const picked = [];
     for (const t of cand) {
       if (picked.length >= PROSPECT.deposits[res]) break;
       if (picked.every((u) => hexDist(u, t) >= PROSPECT.minGap)) picked.push(t);
     }
-    for (const t of picked) out.push({ tile: t.idx, res, left: PROSPECT.units, found: false });
+    for (const t of picked) { used.add(t.idx); out.push({ tile: t.idx, res, left: PROSPECT.units, found: false }); }
   });
   return out;
 }

@@ -652,6 +652,7 @@ export function dailyThreats(w) {
 }
 
 // ---------- การสู้ ----------
+const PEN_LOSS_GAP = (THREATS.wildlife.penLossGapHours * 60) / GAME_META.minutesPerTick;
 const isWild = (a) => DEF_OF[a.type] === 'wildlife';
 const hostileAtk = (a) => UNITS[DEF_OF[a.type]].atk;
 function warriorDamage(p) {
@@ -662,7 +663,7 @@ function warriorDamage(p) {
 
 const adjacentPeople = (w, a) => w.people.filter((p) => awake(p) && distIdx(w, a.at, p.at) <= 1);
 
-/** ศัตรูตีคนที่ติดกัน 1 คน (เป้าเดิมก่อน ไม่งั้น hp ต่ำสุด) · สัตว์ป่าที่ติดคอกที่เป็นเป้า = กินสัตว์ในคอก 1 ตัวแล้วถอย */
+/** ศัตรูตีคนที่ติดกัน 1 คน (เป้าเดิมก่อน ไม่งั้น hp ต่ำสุด) · สัตว์ป่าที่ติดคอกที่เป็นเป้า = กินสัตว์ในคอก 1 ตัวแล้วถอย (คอกที่เพิ่งเสียสัตว์ในช่วง penLossGapHours : ถอยโดยไม่ได้กิน · s.lossAt = tick ที่เสียล่าสุด) */
 function hostileStrike(w, a) {
   if (a.mode === MODE.retreat || a.mode === MODE.flee) return;
   const near = adjacentPeople(w, a).sort((x, y) => (a.target && a.target.id === y.id) - (a.target && a.target.id === x.id) || x.hp - y.hp || x.id - y.id);
@@ -673,8 +674,10 @@ function hostileStrike(w, a) {
   }
   const pen = a.target && a.target.kind === 'site' && a.type !== CREATURE.bandit ? w.sites.find((s) => s.id === a.target.id) : null;
   if (!pen || pen.herd <= 0 || distIdx(w, a.at, pen.tile) > 1) return;
-  pen.herd -= 1;
   a.mode = MODE.retreat;
+  if (w.tick - (pen.lossAt ?? -Infinity) < PEN_LOSS_GAP) return;
+  pen.herd -= 1;
+  pen.lossAt = w.tick;
   w.history.push({ tick: w.tick, type: 'livestock_lost', site: pen.id });
 }
 

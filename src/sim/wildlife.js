@@ -739,9 +739,10 @@ export function oreToFind(w) {
   return Object.keys(PROSPECT.oreTiles).filter((res) => !ore.some((v) => v.res === res && v.found && v.left > 0) && ore.some((v) => v.res === res && !v.found));
 }
 
-/** ช่องในรัศมีกระท่อมที่ควรเคาะ : ชนิดช่องของแร่ที่ยังต้องหา · ยังไม่เคยเคาะ · เดินได้ · ไม่มีอาคาร */
+/** ช่องในรัศมีกระท่อมที่ควรเคาะ : ชนิดช่องของแร่ที่ยังต้องหา · ยังไม่เคยเคาะ (หรือเคาะแล้วแต่เซฟเก่ามีแร่ที่ต้องหาซ้อนอยู่ช่องเดียวกันและยังไม่เจอ) · เดินได้ · ไม่มีอาคาร */
 function prospectTiles(w, hut) {
-  const types = new Set(oreToFind(w).flatMap((res) => PROSPECT.oreTiles[res])), done = new Set(w.oreChecked || []);
+  const need = oreToFind(w), types = new Set(need.flatMap((res) => PROSPECT.oreTiles[res])), done = new Set(w.oreChecked || []);
+  for (const v of w.ore || []) if (!v.found && need.includes(v.res)) done.delete(v.tile);
   const reach = reachFromStart(w);
   return types.size ? tilesAround(w, hut, (t) => reach[t.idx] === 1 && types.has(t.type) && !done.has(t.idx) && isWalkable(w, t) && !hasSite(w, t), true) : [];
 }
@@ -764,14 +765,15 @@ function pickProspect(w, p, hut) {
   return tile === null ? null : { kind: 'prospect', site: hut.id, tile, aim: tile, work: 0 };
 }
 
-/** เคาะช่องเสร็จ : จดว่าเคาะแล้ว · ช่องที่มีสายแร่ = เจอ (found) จดลง history */
+/** เคาะช่องเสร็จ : จดว่าเคาะแล้ว · สายแร่ทุกสายที่ช่องนั้น = เจอ (found) จดลง history */
 function tapTile(w, tile) {
-  (w.oreChecked ||= []).push(tile);
-  const vein = (w.ore || []).find((v) => v.tile === tile && !v.found);
-  if (!vein) return;
-  vein.found = true;
-  w.history.push({ tick: w.tick, type: 'ore_found', res: vein.res, tile });
-  w.rev.nature += 1;
+  w.oreChecked ||= [];
+  if (!w.oreChecked.includes(tile)) w.oreChecked.push(tile);
+  for (const vein of (w.ore || []).filter((v) => v.tile === tile && !v.found)) {
+    vein.found = true;
+    w.history.push({ tick: w.tick, type: 'ore_found', res: vein.res, tile });
+    w.rev.nature += 1;
+  }
 }
 
 /** ส่องประเมินจากตีนผา foot เสร็จ : ปักป้าย w.oreSigns { tile, res } = ชนิดแร่ (เรียงตามชื่อ) ของสายที่ยังไม่เจอ บนช่องที่ยังเดินไม่ถึง ในระยะ PROSPECT.surveyRadius · res ว่าง = ไม่มีแร่ข้างบน
@@ -812,10 +814,10 @@ export function faceFor(w, def, t) {
   return { reason: rises.length && def.faces.needsVein ? 'no_vein' : 'no_rise' };
 }
 
-/** สายแร่ที่เหมืองนี้ขุด : ช่องผนังที่หันเข้า (face) หรือช่องของเหมืองเองถ้าเป็นเหมืองปล่อง (face = null) · ไม่มีหรือหมด = null */
+/** สายแร่ที่เหมืองนี้ขุด : ช่องผนังที่หันเข้า (face) หรือช่องของเหมืองเองถ้าเป็นเหมืองปล่อง (face = null) · ไม่มีหรือหมด = null · เซฟเก่าที่มีสองสายซ้อนช่องเดียว = สายที่หมู่บ้านยังขาดมากกว่า */
 export function mineVein(w, s) {
-  const idx = s.face === null ? s.tile : neighbor(w.map, w.map.tiles[s.tile], s.face)?.idx;
-  return idx === undefined ? null : veinAt(w, idx);
+  const idx = s.face === null ? s.tile : neighbor(w.map, w.map.tiles[s.tile], s.face)?.idx, veins = foundVeins(w).filter((v) => v.tile === idx);
+  return (veins.length > 1 ? veins.sort((a, b) => rawWanted(w, b.res) - rawWanted(w, a.res)) : veins)[0] || null;
 }
 /** เหมืองนี้ไม่มีแร่ให้ขุดอีกแล้ว (สายหมด) */
 export const mineExhausted = (w, s) => mineVein(w, s) === null;
@@ -823,7 +825,7 @@ export const mineExhausted = (w, s) => mineVein(w, s) === null;
 export function mineView(w, s) {
   if (!BUILDINGS[s.type].mines) return {};
   const idx = s.face === null ? s.tile : neighbor(w.map, w.map.tiles[s.tile], s.face)?.idx;
-  const v = (w.ore || []).find((x) => x.tile === idx && x.found) || null;
+  const v = mineVein(w, s) || (w.ore || []).find((x) => x.tile === idx && x.found) || null;
   return { vein: v ? { res: v.res, left: v.left } : null, exhausted: !v || v.left <= 0 };
 }
 /** เหมืองขุดแร่ได้ 1 หน่วยตอนจบรอบ : หักจาก left ของสาย · แร่เข้ากองของเหมือง (ledger.gathered) */

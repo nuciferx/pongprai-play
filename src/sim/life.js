@@ -55,17 +55,14 @@ function ownHome(w, family) {
 const tileAt = (w, idx) => w.map.tiles[idx];
 const live = (s) => !!s && isDone(s) && !s.cancelled;
 
-/** ที่ทำงานของคน (idx ช่อง) : ผู้ใหญ่ที่อาชีพมีอาคารประจำ = p.work (อาชีพป่าและน้ำ) ถ้ายังเป็นอาคารของอาชีพนี้ ไม่งั้นอาคารของอาชีพนี้ที่ใกล้จุดรวมที่สุด (เสมอกัน id ต่ำ) · นอกนั้น (เด็ก ผู้สูงอายุ ช่าง คนเก็บของป่า คนขนส่ง ว่างงาน) = จุดรวม */
+/** ที่ทำงานของคน (idx ช่อง) : ผู้ใหญ่ที่อาชีพมีอาคารประจำ = p.work (ที่ทำงานล่าสุด) ถ้ายังเป็นอาคารของอาชีพนี้ ไม่งั้นอาคารของอาชีพนี้ที่มีคนประจำน้อยสุด แล้วใกล้จุดรวมที่สุด (เสมอกัน id ต่ำ) · นอกนั้น (เด็ก ผู้สูงอายุ ช่าง คนเก็บของป่า คนขนส่ง ว่างงาน) = จุดรวม */
 function anchorOf(w, p, spot) {
   if (lifeStageOf(w, p) !== STAGE.adult || !p.role) return spot;
   const own = p.work == null ? null : siteById(w, p.work);
   if (live(own) && BUILDINGS[own.type].role === p.role) return own.tile;
-  let best = null, bestD = Infinity;
-  for (const s of w.sites) {
-    const d = live(s) && BUILDINGS[s.type].role === p.role ? hexDist(tileAt(w, s.tile), tileAt(w, spot)) : Infinity;
-    if (d < bestD) { best = s; bestD = d; }
-  }
-  return best ? best.tile : spot;
+  const crew = (s) => w.people.filter((q) => q !== p && q.role === p.role && q.work === s.id).length, far = (s) => hexDist(tileAt(w, s.tile), tileAt(w, spot));
+  const best = w.sites.filter((s) => live(s) && BUILDINGS[s.type].role === p.role).map((s) => ({ s, n: crew(s), d: far(s) })).sort((a, b) => a.n - b.n || a.d - b.d || a.s.id - b.s.id)[0];
+  return best ? best.s.tile : spot;
 }
 
 /** ที่ทำงานของทุกคนเช้านี้ : Map id → idx ช่อง */
@@ -298,8 +295,8 @@ function finishMoves(w) {
 
 
 // ====================== ชีวิต : โต แก่ เกิด ย้ายเข้า (ใบ E2 · DESIGN 9 "ชีวิต") ======================
-/** ค่าที่ไม่อยู่ใน gameDb (ตั้งโดย E2 · จูนใน E5) : ลองสุ่มช่องขอบแผนที่กี่ครั้งเมื่อหาช่องที่เดินเข้าหมู่บ้านได้ · ผู้ใหญ่ในกลุ่มคนย้ายเข้า (คู่ ส่วนที่เหลือเป็นเด็ก) · วัยของทารก (ปี) */
-const EDGE_TRIES = 6, MIGRANT_ADULTS = 2, NEWBORN_AGE = 0;
+/** ค่าที่ไม่อยู่ใน gameDb (ตั้งโดย E2 · จูนใน E5) : ลองสุ่มช่องขอบแผนที่กี่ครั้งเมื่อหาช่องที่เดินเข้าหมู่บ้านได้ · ผู้ใหญ่ในกลุ่มคนย้ายเข้า (คู่ชายหญิง ส่วนที่เหลือเป็นเด็ก) · วัยของทารก (ปี) */
+const EDGE_TRIES = 6, MIGRANT_PAIR = ['m', 'f'], NEWBORN_AGE = 0;
 const STAGE = Object.freeze({ child: 'child', adult: 'adult', elder: 'elder' });
 
 /** โอกาสต่อฤดูของ gameDb → โอกาสต่อวัน (ผลรวมทั้งฤดูเท่าเดิม) */
@@ -379,14 +376,16 @@ export function pickEdge(w, stream = 'rs') {
   return null;
 }
 
-/** กลุ่มคนย้ายเข้าขนาด size ที่ช่อง at : คู่ผู้ใหญ่ + ที่เหลือเป็นเด็ก · ครอบครัวใหม่ · ยังไม่มีเตียง (assignHomes จัดให้ต่อ) */
+/** กลุ่มคนย้ายเข้าขนาด size ที่ช่อง at : คู่ผู้ใหญ่ชายหญิง + ที่เหลือเป็นเด็ก · ครอบครัวใหม่ · ยังไม่มีเตียงและอาชีพ : ขอจัดบ้านและแบ่งอาชีพใหม่ใน tick ถัดไป (มากลางวัน เช่นผูกมิตรคนป่า ไม่ต้องรอเช้า) */
 export function spawnMigrants(w, size, at) {
   const family = Math.max(0, ...w.people.map((p) => p.family)) + 1;
   for (let i = 0; i < size; i++) {
-    const p = makePerson(w, i < MIGRANT_ADULTS ? STAGE.adult : STAGE.child, at);
+    const p = makePerson(w, i < MIGRANT_PAIR.length ? STAGE.adult : STAGE.child, at, undefined, MIGRANT_PAIR[i] ?? null);
     p.family = family;
     w.people.push(p);
   }
+  w.homesDirty = true;
+  w.rolesDirty = true;
   w.history.push({ tick: w.tick, type: 'migrate', size, family, tile: at });
 }
 

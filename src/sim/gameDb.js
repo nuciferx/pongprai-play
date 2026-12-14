@@ -61,7 +61,7 @@ export const LIFE_STAGES = {
   adult: {
     id: 'adult', name: 'ผู้ใหญ่', ageRange: [15, 54],
     laborMult: 1.0, mealsPerDay: 1.0, moveSpeed: 1.0, hp: 20,
-    canWorkRoles: ['carrier', 'builder', 'forager', 'potter', 'farmer', 'herder', 'healer', 'scout', 'smith', 'hauler', 'warrior', 'woodcutter', 'forester', 'digger', 'hunter', 'fisher', 'smoker', 'salter'],
+    canWorkRoles: ['carrier', 'builder', 'forager', 'potter', 'farmer', 'herder', 'healer', 'scout', 'smith', 'hauler', 'warrior', 'woodcutter', 'forester', 'digger', 'hunter', 'fisher', 'smoker', 'salter', 'tanner', 'charburner', 'prospector', 'miner'],
     learnsAtCampfire: false,
   },
   elder: {
@@ -98,7 +98,7 @@ export const UNITS = {
   pack_animal: { id: 'pack_animal', name: 'สัตว์ลากเกวียน',           faction: 'animal', stage: 3, assignedBy: 'pen',              carryBonus: 3, speedMult: 1.35 },
   wildlife:    { id: 'wildlife',    name: 'สัตว์ป่า (หมาป่า/หมูป่า)',   faction: 'hostile_nature', stage: 1, spawnBiomes: ['forest', 'cliff_cave'], activeAt: ['night', 'winter'], hp: 18, atk: 5, avoidsFireRadius: true, targets: ['pen', 'forager'], lootOnDefeat: { food: 3, hide: 2 } },
   wild_tribe:  { id: 'wild_tribe',  name: 'คนป่า (เผ่าพื้นเมือง)',     faction: 'neutral',        stage: 2, spawnBiomes: ['forest', 'upland'], hp: 26, atk: 5, territoryRadius: 4, provokedBy: ['cut_in_territory', 'outpost_near'], befriendCost: { pottery: 3, salt: 2 }, befriendReward: { migrants: 3, revealRadius: 5 } },
-  bandits:     { id: 'bandits',     name: 'โจรปล้นสะดม',             faction: 'hostile_raider', stage: 3, spawnCondition: { minWealthScore: 45, minYear: 3 }, hp: 32, atk: 7, stealAmount: 3, targets: ['storehouse', 'townhall', 'kiln', 'smelter', 'hauler'] },
+  bandits:     { id: 'bandits',     name: 'โจรปล้นสะดม',             faction: 'hostile_raider', stage: 3, spawnCondition: { minWealthScore: 45, minYear: 3 }, hp: 32, atk: 7, stealAmount: 3, targets: ['storehouse', 'camp_pile', 'kiln', 'smelter', 'hauler'] },
 };
 
 /** เวลาสร้าง (H16) : workTime × BUILD.hoursPerWorkTime = ชั่วโมงเกมของแรงงานช่าง 1 คน (ฝีมือเริ่ม ~1.1 เท่า) นับเฉพาะตอนของครบที่ไซต์ · เวลาขนของไม่รวม
@@ -196,7 +196,8 @@ export const STAGES = [
 /** แคมป์กลาง (กองของติดตัว) 4 ระดับ · HOUSING ข้อ 2 (ส่วนที่เก็บของ · รวมกองไฟและทาวน์ฮอลล์เข้าแคมป์ = K8 ส่วนที่เหลือ)
  *  levels[i] = ระดับ i+1 : cap = ที่เก็บของ · up = ชนิด site ขยาย (BUILDINGS · ชาวบ้านสร้างที่ช่องเดิม ระหว่างสร้างยังเก็บของได้)
  *  autoUpgrade = ชาวบ้านขยายเองเมื่อของในคลังทั้งหมดถึง upgradeAt ของที่เก็บ · warnAt = เตือนคลังใกล้เต็ม
- *  foodKeep = ที่ในคลังแต่ละหลังที่กันไว้ให้อาหาร (ของอื่นวางทับไม่ได้ · ไม่เกินหนึ่งในสามของที่เก็บ) */
+ *  foodKeep = ที่ในคลังแต่ละหลังที่กันไว้ให้อาหาร (ของอื่นวางทับไม่ได้ · ไม่เกินหนึ่งในสามของที่เก็บ)
+ *  goodsShare = ส่วนของคลังแต่ละหลังที่กันไว้ให้ของที่ไม่ใช่อาหาร (อาหารวางทับไม่ได้ · ใบ L2) */
 export const HUB = {
   levels: [
     { name: 'แคมป์ไฟ', cap: 60 },
@@ -204,7 +205,7 @@ export const HUB = {
     { name: 'ลานกลาง', cap: 200, up: 'camp_up3' },
     { name: 'ทาวน์ฮอลล์', cap: 300, up: 'camp_up4', vision: 4 },
   ],
-  autoUpgrade: true, upgradeAt: 0.75, warnAt: 0.9, foodKeep: 20,
+  autoUpgrade: true, upgradeAt: 0.75, warnAt: 0.9, foodKeep: 20, goodsShare: 0.25,
 };
 
 export const HOMES = {
@@ -325,6 +326,14 @@ export const FISHING = { castMin: 5, waitMin: [80, 200], pullMin: 5, hit: [0.5, 
 /** ของที่คนประจำบ่อดิน ลานหิน และกระท่อมคนตัดไม้ ผลิตไว้ล่วงหน้าเกินความต้องการของไซต์และเตา (หน่วยรวมทั้งหมู่บ้าน) · ถึงแล้วหยุดทำ ไม่ให้คลังเต็มไปด้วยไม้ ดิน หิน */
 export const STOCKPILE = { wood: 24, clay: 12, stone: 12 };
 
+/** อาหารในคลังคิดเป็นวัน (อาหาร ÷ จำนวนคน) : urgentDays = ต่ำกว่านี้รีบหาอาหารก่อนทุกอย่าง · targetDays = เป้าที่คนเก็บของป่าเก็บถึง · rainDays = เป้าในฤดูฝน (ตุนก่อนหนาวที่ของป่าได้ครึ่งเดียว)
+ *  surplusDays = เกินเป้าของฤดูไปอีกเท่านี้ถือว่าอาหารล้น : พักนายพรานและคนตกปลา (ใบ L2) · คลังเต็มถึง HUB.warnAt และอาหารถึงเป้าแล้วก็นับว่าล้น */
+export const FOOD_STOCK = { urgentDays: 2, targetDays: 5, rainDays: 9, surplusDays: 3 };
+
+/** แบ่งคนประจำอาคาร (ใบ L1) : คนว่างที่เว้นไว้ให้ก่อสร้าง เก็บของ ขน = floorLeaves + ที่ว่างช่าง + เที่ยวขนและเก็บที่ทำได้จริง ÷ tripsPerHand (เที่ยวต่อคนต่อวัน) แต่ไม่เกิน spareShare ของผู้ใหญ่ (ปัดลง : ผู้ใหญ่ 2 คนไม่เว้น)
+ *  ส่วนที่ขยายเกินเพดาน spareShare ใช้กับคนแรกของแต่ละอาคารเท่านั้น · คนที่สองขึ้นไปยังติดเพดานเดิม */
+export const STAFFING = { spareShare: 0.4, floorLeaves: 2, tripsPerHand: 4 };
+
 /** กองไฟ : ติดเฉพาะช่วงมืด (ช่วงเดียวกับ TORCH) · กลางวันพักไฟ ไม่ไหม้ ไม่กินฟืน ท่อนที่ไหม้ค้างเก็บไว้ต่อคืนถัดไป
  *  burnPerDay = ท่อนที่ไหม้ต่อ 24 ชม. ของเวลาที่ไฟติด (คืนหนึ่งมืด 10 ชม. จึงใช้ราว 0.42 เท่าของค่านี้) */
 export const FIRE = { keep: 3, capacity: 8, burnPerDay: { spring: 2, summer: 1, rain: 2, winter: 4 } };
@@ -387,7 +396,7 @@ export const VISION = { building: 2, person: 2 };
 export const CREATURE_MODE = Object.freeze({ idle: 'idle', approach: 'approach', retreat: 'retreat', steal: 'steal', flee: 'flee', wander: 'wander' });
 export const COMBAT = { roundMin: 30, unarmedMult: 0.5, fleeRadius: 4 };
 export const THREATS = {
-  wildlife: { nightChance: 0.15, pack: [1, 3] },
+  wildlife: { nightChance: 0.15, pack: [1, 3], penLossGapHours: 12 },   // penLossGapHours = คอกเดียวกันเสียสัตว์ได้ 1 ตัวต่อช่วงเวลานี้ (คืนละตัว · ตัวอื่นในฝูงที่มาถึงคอกถอยไป)
   bandits: { raidChancePerSeason: 0.25, party: [2, 4] },
   wealth: { pottery: 1, bronze: 4, hide: 1, leather: 2, salt: 2, foodPer10: 1 },
 };

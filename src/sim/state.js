@@ -246,7 +246,14 @@ export function deserialize(data) {
   for (const [k, Type] of Object.entries(TYPED)) w[k] = Type.from(src[k] || new Array(src.trees.length).fill(0));   // บันทึกเก่าไม่มี oldTier/oldTrees = ทุกต้นชั้น 0
   migrateAges(w);
   migrateCamp(w);
+  migrateL4(w);
   return w;
+}
+
+/** เซฟก่อนใบ L4 : ผู้ใหญ่ได้ฝีมือเริ่มของอาชีพที่เพิ่งเพิ่มใน canWorkRoles · ล้างธงน้ำท่วมของอาคารที่ซ่อมเสร็จแล้ว */
+function migrateL4(w) {
+  for (const p of w.people) for (const role of LIFE_STAGES[lifeStageOf(w, p)].canWorkRoles) p.skill[role] ??= p.taught ? LIFE.skill.taught : LIFE.skill.start;
+  for (const s of w.sites) if (s.wrecked && s.stage === 'done') delete s.wrecked;
 }
 
 /** เซฟก่อน K8 : กองไฟแยกและทาวน์ฮอลล์เลิกเป็นอาคาร · รื้อ (cancelled : ของที่เหลือถูกขนเข้าคลังที่ใกล้สุดตามปกติ)
