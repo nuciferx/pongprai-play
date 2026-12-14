@@ -1,0 +1,98 @@
+newmtl stone
+Kd 0.5490 0.5647 0.5922
+
+newmtl stoneLight
+Kd 0.6627 0.6784 0.7020
+
+newmtl timberDark
+Kd 0.4314 0.2706 0.1490
+
+newmtl timber
+Kd 0.5451 0.3529 0.1961
+
+newmtl crate
+Kd 0.6510 0.4314 0.2353
+
+newmtl plankLight
+Kd 0.7647 0.5725 0.3451
+
+newmtl plank
+Kd 0.6588 0.4549 0.2471
+
+newmtl pane
+Kd 0.1804 0.1647 0.1647
+
+newmtl woodDark
+Kd 0.3529 0.2431 0.1490
+
+newmtl woodEnd
+Kd 0.8510 0.6980 0.4784
+
+newmtl door
+Kd 0.5412 0.3529 0.1882
+
+newmtl logEnd
+Kd 0.8235 0.6471 0.4275
+
+newmtl thatchDark
+Kd 0.7098 0.5882 0.2902
+
+newmtl thatchLight
+Kd 0.8863 0.7804 0.4667
+
+newmtl thatch
+Kd 0.8235 0.6980 0.3686
+
+newmtl clayLight
+Kd 0.7529 0.4196 0.2824
+
+newmtl clayDark
+Kd 0.5412 0.2627 0.1725
+
+newmtl terracotta
+Kd 0.7098 0.4078 0.2471
+
+newmtl lamp
+Kd 1.0000 0.8157 0.4392
+
+newmtl dirt
+Kd 0.6902 0.5451 0.3686
+
+newmtl stoneDark
+Kd 0.4314 0.4471 0.4706
+
+newmtl ash
+Kd 0.2314 0.2039 0.1961
+
+newmtl iron
+Kd 0.2275 0.2275 0.2510
+
+newmtl hoop
+Kd 0.2902 0.2902 0.3137
+
+newmtl ember
+Kd 0.8784 0.4392 0.1804
+
+newmtl flame
+Kd 0.9608 0.5412 0.1647
+
+newmtl logBark
+Kd 0.4784 0.2902 0.1647
+
+newmtl pot
+Kd 0.7216 0.3608 0.2196
+
+newmtl potBand
+Kd 0.5569 0.2471 0.1490
+
+newmtl water
+Kd 0.2431 0.4863 0.5490
+
+newmtl basket
+Kd 0.7686 0.6039 0.3529
+
+newmtl basketDark
+Kd 0.6039 0.4549 0.2510
+
+newmtl rice
+Kd 0.8863 0.7020 0.2275

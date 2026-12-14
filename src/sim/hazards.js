@@ -5,7 +5,7 @@ import { BIOME_TILES, BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASE
 import { addStep, canStep, clearRouteCache, findRouteAvoiding, hasSite, hexDist, isWalkable, neighbor, revealAround, stepCost } from './map.js';
 import { CREATURE, THREAT_STREAM, clockOf, lifeStageOf, makeCreature, rand, randInt } from './state.js';
 import { behaviorOf, foesOf, removePerson } from './agents.js';
-import { available, bump, consumeAt, consumeStored, deliver, findSink, isDone, isFireSite, ledgerAdd, natureOf, retireIfEmpty, roomFor, storedOf } from './sites.js';
+import { PATIENT_BELOW, available, bump, consumeAt, consumeStored, deliver, findSink, isDone, isFireSite, ledgerAdd, natureOf, retireIfEmpty, roomFor, storedOf } from './sites.js';
 
 import { bedSites, perDay, pickEdge, spawnMigrants } from './life.js';
 export { assignHomes, birthsToday, dailyLife, demolishHome, migrationToday, moveHome, planCamp, planHomes, upgradeCamp, setExpand, stepTeaching } from './life.js';   // ผู้ใช้เดิม import จาก hazards.js ได้ต่อ
@@ -15,8 +15,8 @@ const FOOD = 'food', HERB = 'herb', HIDE = 'hide', POTTERY = 'pottery', WINTER =
 const HAZARD = Object.freeze({ drought: 'drought', flood: 'flood', cold: 'cold' });
 const WAKE_MIN = DAILY_PHASES.find((p) => p.behavior === 'HOME').from;
 const BEHAVIOR_HOME = 'HOME', POSE_SIT = 'sit', POSE_WALK = 'walk';
-/** ค่าที่ไม่อยู่ใน gameDb : คนไข้คือคนที่ hp ต่ำกว่าสัดส่วนนี้ของ hp เต็ม · หมอยาหนึ่งคนรักษาได้กี่คนต่อเช้า · ระยะ (ช่อง) จากจุดรวมที่ถือว่านั่งล้อมกองไฟ */
-const PATIENT_BELOW = 0.5, PATIENTS_PER_HEALER = 2, CIRCLE_RADIUS = 1;
+/** ค่าที่ไม่อยู่ใน gameDb : หมอยาหนึ่งคนรักษาได้กี่คนต่อเช้า · ระยะ (ช่อง) จากจุดรวมที่ถือว่านั่งล้อมกองไฟ */
+const PATIENTS_PER_HEALER = 2, CIRCLE_RADIUS = 1;
 const ROLE_HEALER = 'healer';
 export const DEATH_CAUSE = Object.freeze({ hunger: 'hunger', cold: 'cold', thirst: 'thirst', age: 'age', illness: 'illness', wildlife: 'wildlife', tribe: 'tribe', bandit: 'bandit' });
 

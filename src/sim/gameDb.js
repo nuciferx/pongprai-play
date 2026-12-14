@@ -219,7 +219,7 @@ export const OPENING = { shelterFirst: false, openStage: 1, alwaysOpen: ['tent']
 export const START = {
   // ผู้ใหญ่ตอนเริ่ม = สามีภรรยา couples คู่ (ชาย 1 หญิง 1 ต่อครอบครัว) อายุสุ่มใน coupleAge ปี · adults ต้องเท่ากับ couples × 2
   couples: 3, coupleAge: [18, 40], adults: 6, children: 2, elders: 1, hub: 'camp_pile',
-  stock: { food: 24, wood: 4, herb: 2 },
+  stock: { food: 24, wood: 7, herb: 2 },
   visionRadius: 6,
 };
 

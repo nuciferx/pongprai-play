@@ -1,14 +1,15 @@
 // sites.js — อาคารและการก่อสร้าง (DESIGN 7) : วางและยกเลิก site · เครื่องสถานะของขั้น · stock/held/coming · คำขอให้ agents
 // Pure JS : 0 DOM · ตัวเลขมาจาก gameDb.js · ไม่สุ่ม · ไม่ import นอก src/sim
 // ฟังก์ชัน deliver/take/labor/addWorker ใช้ตรง ๆ ได้ (เทสเรียกแทนคน) · agents.js (ticket C2) เรียกชุดเดียวกัน
-import { BIOME_TILES, BUILD, BUILDINGS, FARM, FIRE, FORAGE_RESERVE, GAME_META, GATHER, HAUL, HUB, LICK, NATURE, OPENING, PEN, RECIPES, START, STOCKPILE } from './gameDb.js';
+import { BIOME_TILES, BUILD, BUILDINGS, FARM, FIRE, FORAGE_RESERVE, GAME_META, GATHER, HAUL, HUB, LICK, LIFE_STAGES, NATURE, OPENING, PEN, RECIPES, START, STOCKPILE } from './gameDb.js';
 import { clearRouteCache, cliffFace, findRoute, hexDist, neighbor, isRim, isWalkable, reachFromStart, siteSpan, workTile } from './map.js';
-import { clockOf, isDark, makeSite } from './state.js';
+import { WAKE_MINUTE, clockOf, isDark, lifeStageOf, makeSite, tickOfMinute } from './state.js';
 import { cropAction, farmStep, growCrop, growGarden } from './fields.js';
 import { addStump, dropFromZones, dropTree, faceFor, mineCycle, mineVein, oreToFind, prospectWanted, treesNear, zoneRoom } from './wildlife.js';
 
 const MIN_PER_HOUR = 60;
 const EPS = 1e-9;
+export const PATIENT_BELOW = 0.5;
 const STAGE_PLANNED = BUILD.stages[0], STAGE_CLEARING = BUILD.stages[1];
 const STAGE_FRAMING = BUILD.stages[2], STAGE_FINISHING = BUILD.stages[3], STAGE_DONE = BUILD.stages[4];
 const COVER_GRASS = 0, COVER_BARE = 1;
@@ -312,8 +313,10 @@ export function removeWorker(site, personId) {
 }
 
 // ====================== วัสดุ : stock / held / coming ======================
-/** ของที่จองให้คนมารับได้ = stock − held */
-export const available = (site, res) => Math.max(0, (site.stock[res] || 0) - (site.held[res] || 0) - (res === FIRE_FUEL && site.type === START.hub ? FIRE.keep : 0));   // ฟืนคืนนี้ของกองไฟแคมป์ : ห้ามหยิบไปใช้อย่างอื่น
+/** ฟืนคืนนี้ของแคมป์กลาง : ห้ามหยิบจากแคมป์ไปใช้ก่อสร้างหรือผลิต */
+const fireKeep = (s, res) => (res === FIRE_FUEL && s.type === START.hub && !s.cancelled ? FIRE.keep : 0);
+/** ของที่จองให้คนมารับได้ = stock − held (หักฟืนคืนนี้ที่แคมป์กลาง) */
+export const available = (site, res) => Math.max(0, (site.stock[res] || 0) - (site.held[res] || 0) - fireKeep(site, res));
 
 /** จองของที่ต้นทางให้คนที่กำลังเดินมารับ · ของชิ้นเดียวจองได้ครั้งเดียว · คืน true เมื่อจองได้ครบ n */
 export function reserve(site, res, n) {
@@ -483,15 +486,19 @@ function storeRequests(s) {
 
 /** ขนวัตถุดิบ/ฟืนเข้าอาคารผลิตที่เสร็จแล้ว : campfire = fire · อื่น ๆ = input */
 function inputRequests(w, s) {
-  if (s.type === START.hub && isDone(s)) return hubFuelRequest(s);
+  if (s.type === START.hub && isDone(s)) return hubFuelRequest(w, s);
   if (!isDone(s) || s.cancelled || BUILDINGS[s.type].storageCap) return [];
   const room = (res) => (isTannery(s, res) ? Math.min(roomFor(s, res), hideSpare(w) - (s.coming[res] || 0)) : roomFor(s, res));
   const kindOf = (res) => (s.type !== 'campfire' ? 'input' : res === FOOD ? MEAL_KIND : FIRE_KIND);
   return targetRes(s).map((res) => ({ kind: kindOf(res), res, to: s.id, n: room(res) })).filter((r) => r.n > 0);
 }
 
+/** มีไม้ในคลังอื่น หรือค้างที่ site ยกเลิก / กระท่อมคนตัดไม้ ให้ขนมาเติมแคมป์ไหม */
+const hasOtherWood = (w, hubId) => w.sites.some((x) => x.id !== hubId && ((isStorage(x) || x.cancelled) ? available(x, FIRE_FUEL) > 0 : spareAt(x, FIRE_FUEL) > 0));
+
 /** กองไฟของแคมป์กลาง (K8) : ฟืนในแคมป์เองไม่ถึง FIRE.capacity = ขนจากคลังอื่นมาเติม (findSource ไม่หยิบจากแคมป์เอง) */
-function hubFuelRequest(s) {
+function hubFuelRequest(w, s) {
+  if (!hasOtherWood(w, s.id)) return [];
   const n = Math.min(FIRE.capacity - (s.stock[FIRE_FUEL] || 0) - (s.coming[FIRE_FUEL] || 0), roomFor(s, FIRE_FUEL));
   return n > 0 ? [{ kind: FIRE_KIND, res: FIRE_FUEL, to: s.id, n }] : [];
 }
@@ -637,6 +644,8 @@ export function campInfo(w) {
   return { hub, level, next: HUB.levels[level] || null, upgrading, cap, held, fill: cap > 0 ? held / cap : 1 };
 }
 export const storedOf = (w, res) => storages(w).reduce((n, s) => n + (s.stock[res] || 0), 0);
+const fireKeepOf = (w, res) => storages(w).reduce((n, s) => n + fireKeep(s, res), 0);
+const usableStoredOf = (w, res) => storages(w).reduce((n, s) => n + Math.max(0, (s.stock[res] || 0) - fireKeep(s, res)), 0);
 
 /** หยิบของ res ออกจาก site ที่ไม่ถูกจอง (stock − held) ได้ไม่เกิน n แล้วลง ledger[key] (eaten | used) · คืนจำนวนที่ได้ (ใบ D3) */
 export function consumeAt(w, site, res, n, key) {
@@ -665,8 +674,8 @@ function siteShortage(w, res) {
   return sum + productionShortage(w, res);
 }
 
-/** ของ res ที่ยังต้องผลิตเพิ่ม (ไซต์และเตาขาด + STOCKPILE − ในคลัง − ค้างตามที่ทำงาน − กำลังแบกมา) · คนตัดไม้ บ่อดิน ลานหินทำเฉพาะตอน > 0 */
-export const rawWanted = (w, res) => Math.max(0, siteShortage(w, res) + (STOCKPILE[res] || 0) - storedOf(w, res) - spareOf(w, res) - inflightOf(w, res));
+/** ของ res ที่ยังต้องผลิตเพิ่ม (ไซต์และเตาขาด + ฟืนกันคืนนี้ + STOCKPILE − ในคลัง − ค้างตามที่ทำงาน − กำลังแบกมา) · คนตัดไม้ บ่อดิน ลานหินทำเฉพาะตอน > 0 */
+export const rawWanted = (w, res) => Math.max(0, siteShortage(w, res) + fireKeepOf(w, res) + (STOCKPILE[res] || 0) - storedOf(w, res) - spareOf(w, res) - inflightOf(w, res));
 /** อาคารผลิตนี้ควรทำต่อไหม : บ่อดิน ลานหิน (gathers) = หมู่บ้านยังต้องการของ (rawWanted) · มี keep (เตาเผา) = ของในคลัง + ค้างที่ทำงานยังไม่ถึง keep · อื่น ๆ = ทำเสมอ */
 const gathersWanted = (w, s) => {
   const def = BUILDINGS[s.type];
@@ -682,7 +691,7 @@ export const foodUrgent = (w) => (storedOf(w, FOOD) + inflightOf(w, FOOD)) / Mat
  *  ความขาด = ที่ต้องมี − ของในคลัง − ที่กำลังเก็บ · trips = จำนวนเที่ยวที่ยังต้องเก็บ (ไม่เกินที่ว่างในคลัง) ใช้ตั้งโควตาอาชีพ */
 export function forageNeeds(w) {
   const pop = Math.max(1, w.people.length), extra = { ...RESERVE, [FOOD]: pop * foodTargetDays(w) };
-  const deficit = (res, more = 0) => siteShortage(w, res) + more - storedOf(w, res) - spareOf(w, res) - inflightOf(w, res);
+  const deficit = (res, more = 0) => siteShortage(w, res) + fireKeepOf(w, res) + more - storedOf(w, res) - spareOf(w, res) - inflightOf(w, res);
   const sites = SITE_RES.filter((r) => deficit(r) > 0).sort((a, b) => deficit(b) - deficit(a) || SITE_RES.indexOf(a) - SITE_RES.indexOf(b));
   const urgent = foodUrgent(w) ? [FOOD] : [];
   const all = [...urgent, ...sites, FOOD, ...Object.keys(RESERVE).filter((r) => r !== SALT || saltReachable(w))];
@@ -838,10 +847,10 @@ export function dailyProduction(w) {
 // ====================== คนประจำอาคาร ======================
 /** วัตถุดิบของเตานี้หาได้ครบในหมู่บ้านไหม (ในกอง + กำลังมา + ในคลัง) */
 function inputsReachable(w, s) {
-  return Object.entries(BUILDINGS[s.type].inputs).every(([res, n]) => (s.stock[res] || 0) + (s.coming[res] || 0) + (isTannery(s, res) ? hideSpare(w) : storedOf(w, res)) >= n);
+  return Object.entries(BUILDINGS[s.type].inputs).every(([res, n]) => (s.stock[res] || 0) + (s.coming[res] || 0) + (isTannery(s, res) ? hideSpare(w) : usableStoredOf(w, res)) >= n);
 }
 
-/** อาคารนี้ต้องมีคนประจำวันนี้ไหม : กองไฟ แปลง = เสมอ · คอก = มีสัตว์ · เตา = ผลผลิตยังไม่ค้างเต็มและหาวัตถุดิบได้ครบ (บ่อดิน ลานหิน = หมู่บ้านยังต้องการของ)
+/** อาคารนี้ต้องมีคนประจำวันนี้ไหม : กองไฟ = มีผู้สูงอายุหรือมีคนป่วย · แปลง = เสมอ · คอก = มีสัตว์ · เตา = ผลผลิตยังไม่ค้างเต็มและหาวัตถุดิบได้ครบ (บ่อดิน ลานหิน = หมู่บ้านยังต้องการของ)
  *  ที่ทำงานที่แบกของกลับมาวาง (yields) = ยังมีที่วาง (คนตัดไม้ : หมู่บ้านยังต้องการไม้) · โรงตีอาวุธ = เฉพาะใบสั่ง (นับในใบสั่งแล้ว) */
 function needsStaff(w, s) {
   const def = BUILDINGS[s.type];
@@ -850,6 +859,7 @@ function needsStaff(w, s) {
   if (def.keepTrees) return treesNear(w, s) < def.keepTrees || zoneRoom(w, s);
   if (def.prospects) return prospectWanted(w, s);
   if (def.yields) return def.yields.some((res) => roomFor(s, res) > 0) && def.yields.some((res) => !(res in STOCKPILE) || rawWanted(w, res) > 0);
+  if (isFireSite(s)) return w.people.some((p) => lifeStageOf(w, p) === 'elder' || p.hp < LIFE_STAGES[lifeStageOf(w, p)].hp * PATIENT_BELOW);
   return s.type === 'pen' ? s.herd > 0 : true;
 }
 
@@ -879,7 +889,7 @@ export function constructionWaits(w) {
     const past = BUILD.stages.indexOf(s.stage) > BUILD.stages.indexOf(STAGE_FRAMING);
     for (const [res, cost] of Object.entries(BUILDINGS[s.type].cost)) {
       const n = Math.max(0, cost - (past ? Math.ceil(cost * BUILD.frameShare) : 0) - (s.stock[res] || 0) - (s.coming[res] || 0));
-      if (n > 0 && storedOf(w, res) < n) out.push({ site: s.id, res, n, ...waitReason(w, res) });
+      if (n > 0 && usableStoredOf(w, res) < n) out.push({ site: s.id, res, n, ...waitReason(w, res) });
     }
   }
   return out;
@@ -893,6 +903,7 @@ function waitReason(w, res) {
 
 /** อาคารที่ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนั้นเลย (ผู้ใหญ่ไม่พอ) : [{ role, site }] หนึ่งแถวต่ออาชีพ · site = หลังแรก */
 export function unstaffedSites(w) {
+  if (w.tick <= tickOfMinute(WAKE_MINUTE) && w.people.every((p) => p.role === null)) return [];
   const out = new Map();
   for (const s of w.sites) {
     const def = BUILDINGS[s.type];

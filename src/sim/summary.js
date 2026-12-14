@@ -53,6 +53,7 @@ export function buildRenderSnapshot(w) {
     animals: w.animals.filter((a) => w.vis[a.at] === 1 || w.vis[a.to] === 1).map((a) => ({ id: a.id, type: a.type, look: a.look, at: a.at, to: a.to, t: a.moveT, pose: a.state, carry: !!a.carry })),
     sites: w.sites.filter((s) => !s.cancelled).map((s) => ({
       id: s.id, type: s.type, tile: s.tile, face: s.face ?? null, level: s.type === START.hub ? s.level || 1 : 0, stage: s.stage, progress: progressOf(s),
+      occupied: w.people.some((p) => p.home === s.id),
       need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked, garden: gardenView(s),
     })),
     wildlife: wildlifeSnapshot(w),

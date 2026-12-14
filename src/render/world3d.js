@@ -5,7 +5,7 @@ import { AdditiveBlending, BufferGeometry, Color, DoubleSide, Float32BufferAttri
 import { BUILDINGS, GAME_META, WEAR } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, edgeIndex, hexDist, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
-import { FLAME_WHEN, MODELS_URL, isVillageFire, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields } from './buildings3d.js';
+import { FLAME_WHEN, MODELS_URL, isVillageFire, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createSowField, createWorkGear, gardenStand, isFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields, windowGeometry } from './buildings3d.js';
 import { MODEL_SCALE, POSE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
 import { createMist } from './textures3d.js';
 import { createCampfire, createFlames, createWeather3d } from './weather3d.js';
@@ -218,6 +218,11 @@ export function createWorld3dView(canvas) {
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.updateMatrixWorld();
     mesh.userData = { key, tile: site.tile, flames: model ? [] : siteFlames(site, st.models).map((f) => ({ ...f, at: mesh.localToWorld(f.at) })) };
+    const panes = windowGeometry(site, st.models);
+    if (panes) {
+      mesh.userData.windows = panes.applyMatrix4(mesh.matrixWorld).attributes.position.array;
+      panes.dispose();
+    }
     view.scene.add(mesh);
     st.meshes.set(site.id, mesh);
   }
@@ -551,9 +556,28 @@ export function createWorld3dView(canvas) {
     firePools.mesh.frustumCulled = false;
     view.scene.add(firePools.mesh);
   }
+  /** หน้าต่างสว่างรวมเป็น mesh เดียว · ในฉากตัวอย่างที่ไม่มีคนมีบ้านให้เปิดทุกหลัง */
+  const windows = { sig: '', mesh: null, mat: new MeshBasicMaterial({ color: '#FFBE5C' }) };
+  function syncWindows(snap, dark) {
+    const anyHoused = dark && snap.sites.some((s) => s.occupied);
+    const lit = dark ? snap.sites.filter((s) => s.occupied || !anyHoused)
+      .map((s) => st.meshes.get(s.id)).filter((m) => m?.userData.windows) : [];
+    // putMesh เปลี่ยน mesh เมื่อ siteKey เปลี่ยน รวมถึงตอนโหลดโมเดลเสร็จ
+    const sig = lit.map((m) => m.id).join(',');
+    if (sig === windows.sig) return;
+    windows.sig = sig;
+    if (windows.mesh) { view.scene.remove(windows.mesh); windows.mesh.geometry.dispose(); windows.mesh = null; }
+    if (!lit.length) return;
+    const pos = [], g = new BufferGeometry();
+    for (const m of lit) pos.push(...m.userData.windows);
+    g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    windows.mesh = new Mesh(g, windows.mat);
+    view.scene.add(windows.mesh);
+  }
   function lightLamps(snap) {
     const lit = !!snap.clock.dark;
     lightSites(snap, lit);
+    syncWindows(snap, lit);
     if (lamps.pool) lamps.pool.visible = lit;
     if (lit) for (const s of lamps.spots) flames.put('lamp' + s.t.idx, s.x, s.y + LAMP.post[1] + LAMP.cup[1], s.z, LAMP.flame);
   }

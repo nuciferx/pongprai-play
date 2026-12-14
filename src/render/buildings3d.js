@@ -15,7 +15,7 @@ import { CHOP_T, FISH_T, HAND, HUNT_T, MODEL_SCALE, PLANT_T, boundsOf, buildRig,
 export const MODEL_OF = Object.freeze({
   stone_wall: 'bldg_09_stone_wall', bridge: 'bldg_10_bridge', monument: 'bldg_11_monument', cliff_scaffold: 'bldg_15_cliff_scaffold', salt_lick: 'bldg_16_salt_lick',
   camp_up2: 'bldg_23_camp_lv2', camp_up3: 'bldg_24_camp_lv3', camp_up4: 'bldg_25_camp_lv4',
-  storehouse: 'bldg_26_storehouse_fire', townhall: 'bldg_25_camp_lv4', tent: 'bldg_27_home_tent', gable_house: 'bldg_28_home_cottage_a', family_house: 'bldg_30_home_house_a',
+  storehouse: 'bldg_26_storehouse_fire', townhall: 'bldg_25_camp_lv4', tent: 'bldg_27_home_tent', gable_house: 'bldg_54_river_cottage_a', family_house: 'bldg_56_river_house_a',
   woodcutter: 'bldg_32_woodcutter_hut', nursery: 'bldg_33_nursery', hunter: 'bldg_34_hunter_lodge', fisher: 'bldg_35_fishing_shack', kiln: 'bldg_36_kiln',
   watchtower: 'bldg_37_watchtower', farmstead: 'bldg_38_farmstead', tannery: 'bldg_39_tannery', smokehouse: 'bldg_40_smokehouse', salt_works: 'bldg_41_salt_works',
   prospector: 'bldg_42_prospector_hut', outpost: 'bldg_43_outpost', smelter: 'bldg_44_smelter', forge: 'bldg_45_forge', pen: 'bldg_46_pen',
@@ -104,7 +104,7 @@ const mixHex = (c, hex, t) => { const k = new Color(hex); c.r += (k.r - c.r) * t
 export function modelGeometry(model, { yScale = 1, timber, damaged, skip, place }) {
   const pos = [], col = [], c = new Color();
   for (const [name, part] of Object.entries(model.parts)) {
-    if (skip && skip.test(name)) continue;
+    if (name === WINDOW_GLOW || skip?.test(name)) continue;
     for (const fit of place ? place(name) : [null]) addPart(part, fit, yScale, timber, pos, col, c);
   }
   const g = new BufferGeometry();
@@ -161,9 +161,8 @@ export const isVillageFire = (site) => isFire(site) || (site.type === 'camp_pile
 const CAMP_MODEL = 'bldg_53_tent_camp';
 /** เหมืองปล่อง : เหมืองที่ไม่มีผนังให้หันเข้า (site.face == null · วางทับสายแร่กลางที่สูง) ใช้โมเดลกว้านเหนือปล่องแทน */
 const SHAFT_MODEL = 'bldg_50_mine_shaft';
-/** กระท่อมไม้มีสองหน้าตา (a = จั่วหันหน้า · b = สันขวาง) เลือกจากเลขช่องแบบกำหนดผลได้ · sim ไม่รู้จัก */
 /** บ้านหน้าตาแบบ b (สันขวาง) : เลือกจากเลขช่องแบบกำหนดผลได้ · ภาพอย่างเดียว sim ไม่รู้จัก */
-const HOUSE_B = Object.freeze({ gable_house: 'bldg_29_home_cottage_b', family_house: 'bldg_31_home_house_b' }), HOUSE_B_SALT = 11;
+const HOUSE_B = Object.freeze({ gable_house: 'bldg_55_river_cottage_b', family_house: 'bldg_57_river_house_b' }), HOUSE_B_SALT = 11;
 /** แคมป์กลาง 4 ระดับ (HUB · site.level) : โมเดลที่ปั้นไว้ bldg_22–25 (HOUSING ข้อ 9) */
 const CAMP_LEVEL_MODEL = Object.freeze([null, 'bldg_22_camp_lv1', 'bldg_23_camp_lv2', 'bldg_24_camp_lv3', 'bldg_25_camp_lv4']);
 function modelNameOf(site) {
@@ -172,7 +171,18 @@ function modelNameOf(site) {
   if (HOUSE_B[site.type] && tileHash(site.tile ?? 0, 0, HOUSE_B_SALT) >= 0.5) return HOUSE_B[site.type];
   return MODEL_OF[site.type];
 }
-const GLOW = /^fire_glow/, LAMP_GLOW = /^lamp_glow/;
+const GLOW = /^fire_glow/, LAMP_GLOW = /^lamp_glow/, WINDOW_GLOW = 'win_glow';
+
+/** เฉพาะหน้าต่างของบ้านที่พร้อมอยู่ พิกัดเทียบกับฐานอาคาร หน่วยโลก */
+export function windowGeometry(site, models) {
+  if (!models || site.stage !== STAGE.done || site.damaged) return null;
+  const part = models[modelNameOf(site)]?.parts[WINDOW_GLOW];
+  if (!part?.pos.length) return null;
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(part.pos, 3));
+  return g.scale(MODEL_SCALE, MODEL_SCALE, MODEL_SCALE);
+}
+
 /** เปลวของอาคาร (เปลวแบบกองไฟ วาดโดย world3d ผ่าน createFlames) : ชิ้นของโมเดลที่ชื่อตรง part ได้เปลวหนึ่งจุด กว้าง = ความกว้างชิ้น × grow
  *  when : night = ไฟส่องสว่าง จุดตอนมืด · work = ไฟงาน ติดเมื่อมีคนทำงานอยู่ที่ช่องนั้น · front = ปากเตา (เปลวอยู่หน้าชิ้นด้าน +z ไม่จมผนัง) */
 export const FLAME_WHEN = Object.freeze({ night: 'night', work: 'work' });
