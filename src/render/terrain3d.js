@@ -1,18 +1,21 @@
 // terrain3d.js — ฉากพื้น 3D pixel-art (R0) ตาม docs/settlers/VISUAL_SPEC_3D_PIXEL.md ข้อ 2 : ก้อนหกเหลี่ยมยกระดับ · ผาหิน · แม่น้ำ · ต้นไม้ · หิน · ยอดเขา · หมอก
-// รวม geometry ทั้งผืนเป็น mesh เดียว (vertex color) · ต้นไม้/หินเป็น InstancedMesh (ยอดเขาเป็นชั้นเส้นระดับในผืนพื้นเอง) · อ่านแค่ snapshot (map, vis, trees, rocks, rev)
+// แบ่งพื้นและ InstancedMesh ต้นไม้/หินตาม Chunk 8×8 (ยอดเขาเป็นชั้นเส้นระดับในผืนพื้นเอง) · อ่านแค่ snapshot (map, vis, trees, rocks, rev)
 // import จาก sim ได้เฉพาะ map.js (neighbor) ตาม DESIGN I5 · พิกัดโลก : x = px·√3, z = py·√3 (รัศมีหกเหลี่ยม 1 = ระยะช่องติดกัน √3)
 import {
-  AmbientLight, BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute,
+  AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute,
   HemisphereLight, IcosahedronGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, NoToneMapping,
   PCFShadowMap, Quaternion, Scene, Vector3, WebGLRenderer,
 } from '../../vendor/three.module.js';
-import { neighbor } from '../sim/map.js';
-import { CAM, createCameraRig } from './camera3d.js';
+import { neighbor, tileAtPoint } from '../sim/map.js';
+import { createCameraRig, resizeViewport, viewRadius } from './camera3d.js';
 import { CELL, CELL_BASE, MODE, TEX, addSightFade, createTerrainMaterial } from './textures3d.js';
 
 // ====================== ค่าคงที่ภาพ (ที่เดียวของไฟล์) ======================
 const S3 = Math.sqrt(3);
-/** y ของผิวบนต่อระดับ 0..4 (สเปก 2.2) : 0 ร่องน้ำ · 1 ที่ราบ · 2 เนินป่า · 3 ผาหิน · 4 ฐานเทือกเขา · baseY = ก้นผืนแผ่นดินนอกขอบแผนที่ */
+export const CHUNK_SIZE = 8;
+const CHUNKS_PER_FRAME = 2, BUILD_MS = 6, LOD = Object.freeze({ near: 24, shadow: 36, zoom: 0.55 });
+const MOUNTAIN = Object.freeze({ regular: [5.88, 10.36, 14.84, 19.14], tall: [7.5, 14.5, 22, 30] });
+/** y ของผิวบนต่อระดับ 0..7 (โลกเดิม) : 0 ร่องน้ำ · 1 ที่ราบ · 2 เนินป่า · 3 ผาหิน · 4 ฐานเทือกเขา · baseY = ก้นผืนแผ่นดินนอกขอบแผนที่ */
 export const TIER = Object.freeze({ y: Object.freeze([-0.35, 0.18, 0.96, 1.88, 2.95, 4.15, 5.35, 6.5]), baseY: -2.6, peakH: 4, patchH: 5, snowH: 6 });
 /** hexR = รัศมีหกเหลี่ยม · topGrow = ฝาบนขยายให้ทับรอยต่อ (สเปก) · typeBias = ยกฝาตามชนิดช่องกันฝาซ้อนกระพริบ */
 const HEX = Object.freeze({ hexR: 1, topGrow: 1.006, typeBias: 0.002, wallSplit: 0.42, wallJitter: 0.05, eps: 0.001 });
@@ -26,7 +29,7 @@ const WALL_COLOR = Object.freeze({ soil: ['#8C6038', '#5B3E26'], rock: ['#8E949B
 const FOG_LOOK = Object.freeze({ y: 0.5, top: '#1E2A34', wall: '#141C23', edgeMix: 0.5, edgeTo: '#26323C' });
 const SCENE = Object.freeze({
   background: '#2D4452', sun: '#FFE9C4', sunPower: 2.6, sunDir: [-0.55, 0.85, 0.5], sunDist: 120, hemiSky: '#CFE6FF', hemiGround: '#6B5B45', hemiPower: 1.15,
-  shadowMap: 2048, shadowBias: -0.0004, shadowNormal: 0.03, shadowPad: 1.1, roughness: 0.9, metalness: 0.04,
+  shadowBias: -0.0004, shadowNormal: 0.03, shadowPad: 1.1, roughness: 0.9, metalness: 0.04,
 });
 /** ตารางเวลา→แสง (ชั่วโมงในวัน 0–24 · ไล่ต่อเนื่องแบบ smoothstep ระหว่างแถว · ท้ายตารางวนกลับแถว 0)
  *  dir = ทิศไปหาดวงอาทิตย์/จันทร์ · sunI/hemiI/amb = ความแรง · bg = สีพื้นหลัง · fire = ความแรง PointLight กองไฟ (ตัวคูณ) · glow = แสงเรืองของเปลว
@@ -73,13 +76,11 @@ const ROUND = Object.freeze({ segs: 6, handle: 0.55 });
  *  dark = ลานลึกสุดเข้มลงเท่านี้ · scan = ระยะห่างตัวอย่างบนรังสี · edgeSegs = จุดต่อขอบหกเหลี่ยม · fineReach = ขอบใกล้โค้งขั้นเท่านี้ใช้จุดถี่ */
 const TERRACE = Object.freeze({
   soil: Object.freeze({ riser: 0.34, ledge: 0.3, max: 3 }), rock: Object.freeze({ riser: 0.62, ledge: 0.2, max: 3 }), bank: Object.freeze({ riser: 0.3, ledge: 0.24, max: 2 }), trail: Object.freeze({ riser: 0.15, ledge: 0.2, max: 6 }), peak: Object.freeze({ riser: 0.21, ledge: 0.2, max: 5 }),
+  mountain: Object.freeze({ riser: 0.94, ledge: 0.115, max: 8 }),
   dark: 0.18, bankEps: 0.02, scan: 0.04, edgeSegs: 8, fineReach: 1.2,
 });
 const GRID = Object.freeze({ color: '#FFFFFF', opacity: 0.4, lift: 0.04 });
-/** โหมดความละเอียด : pixel = ครึ่งหนึ่งของจอ pixelRatio 1 · crisp = เต็มจอ DPR ≤ maxDpr */
-const RES = Object.freeze({ pixelDiv: 2, maxDpr: 2 });
 const CORNERS = Array.from({ length: 6 }, (_, i) => [Math.cos(((60 * i - 30) * Math.PI) / 180), Math.sin(((60 * i - 30) * Math.PI) / 180)]);
-
 /** ช่องเทกเจอร์ของผิวบนตามชนิดช่อง (ที่ราบสูงระดับ ≥ 2 ใช้หญ้าเนิน) */
 const TOP_CELL = Object.freeze({ stream: CELL.water, lowland: CELL.mud, plain: CELL.grass, upland: CELL.upland, forest: CELL.forest, marsh: CELL.marsh, salt_flat: CELL.salt, cave: CELL.rockTop, peak: CELL.snow });
 /** ช่องเทกเจอร์ของผนัง [บน, ล่าง] ต่อชนิด */
@@ -93,22 +94,31 @@ const rgb = (hex) => { const c = new Color(hex); return [c.r, c.g, c.b]; };
 const shade = (c, k) => c.map((v) => Math.min(1, v * k));
 const centerOf = (t) => [t.px * S3, t.py * S3];
 
-/** ผิวบนของช่อง : ยังไม่เห็น (vis 0) = ระนาบหมอกแบน · นอกนั้นตามระดับ h (peak = 4) */
-const topY = (t, vis) => (vis === 0 ? FOG_LOOK.y : TIER.y[Math.min(TIER.y.length - 1, t.h)]);
+export function tileTopY(t, vis, map) {
+  if (vis === 0) return FOG_LOOK.y;
+  const h = Math.min(TIER.y.length - 1, t.h);
+  if (map?.mapV >= 2 && h >= TIER.peakH) return (t.tall ? MOUNTAIN.tall : MOUNTAIN.regular)[h - TIER.peakH];
+  return TIER.y[h];
+}
+
+const fullVision = new WeakMap();
+function effectiveVis(map, vis, pickingCamp) {
+  if (!pickingCamp) return vis;
+  if (!fullVision.has(map)) fullVision.set(map, new Uint8Array(map.tiles.length).fill(1));
+  return fullVision.get(map);
+}
 const isRock = (t) => ROCK_TYPES.includes(t.type);
 
 function topHex(t) {
   const entry = TOP_COLOR[t.type === 'peak' && t.h < TIER.snowH ? 'cave' : t.type] || TOP_COLOR.plain;
-  return Array.isArray(entry) ? entry[t.h] : entry;
+  return Array.isArray(entry) ? entry[Math.min(t.h, entry.length - 1)] : entry;
 }
 const topCell = (t) => (t.type === 'plain' && t.h >= 2 ? CELL.upland : t.type === 'peak' && t.h < TIER.snowH ? (t.h >= TIER.patchH ? CELL.rockSnow : CELL.rockTop) : TOP_CELL[t.type] ?? CELL.grass);
-
 /** tint = สีเดิมของช่อง ÷ สีฐานของเทกเจอร์ (ให้โทนรวมคงเดิม) */
 function topTint(t) {
   const base = rgb(CELL_BASE[topCell(t)]), want = rgb(topHex(t));
   return want.map((v, i) => Math.min(1.3, v / base[i]));
 }
-
 /** สีหมอกที่ผสมทับเทกเจอร์ [r,g,b,สัดส่วน] : vis 0 = หมอกเต็ม · vis 2 = ขอบจาง · vis 1 = ไม่ผสม */
 function fogMix(vis, fullHex) {
   if (vis === 0) return [...rgb(fullHex), 1];
@@ -116,8 +126,7 @@ function fogMix(vis, fullHex) {
 }
 
 // ====================== ตัวสร้าง geometry (สามเหลี่ยมสีล้วน) ======================
-function makeBuilder() { return { pos: [], col: [], wuv: [], tex: [], fog: [] }; }
-
+function makeBuilder() { return { pos: [], col: [], wuv: [], tex: [], fog: [], offsets: [0] }; }
 /** สามเหลี่ยม a b c (จุด [x,y,z]) สี c · พลิกลำดับให้ด้านหน้าหันตาม ref (ทิศออกนอก) · meta = { uv(v), tex:[cell,mode], fog:[r,g,b,k], shore?(v) → aTex.z } (ไม่ใส่ = สีล้วน) */
 function pushTri(b, p, q, r, color, ref, meta) {
   const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
@@ -144,15 +153,14 @@ const ARCS = CORNERS.map((v, i) => {
   });
 });
 
-const levelAt = (vis, n) => (n ? topY(n, vis[n.idx]) : TIER.baseY);
+const levelAt = (map, vis, n) => (n ? tileTopY(n, vis[n.idx], map) : TIER.baseY);
 const biasOf = (type) => (TYPE_RANK[type] || 0) * HEX.typeBias;
 const topUv = (v) => [v[0] / TEX.units, v[2] / TEX.units];
 const UP = [0, 1, 0];
 const EPS = HEX.eps;
-
 /** ชนิดของมุม i : { kind: drop|fill|blend, level, src } หรือ null (มุมแหลมเดิม) */
 function cornerKind(map, vis, t, lt, i) {
-  const a = neighbor(map, t, (i + 5) % 6), b = neighbor(map, t, i), la = levelAt(vis, a), lb = levelAt(vis, b), e = HEX.eps;
+  const a = neighbor(map, t, (i + 5) % 6), b = neighbor(map, t, i), la = levelAt(map, vis, a), lb = levelAt(map, vis, b), e = HEX.eps;
   if (la < lt - e && lb < lt - e) return { kind: 'drop', level: Math.max(la, lb), src: la >= lb ? a : b };
   if (la > lt + e && lb > lt + e) return { kind: 'fill', level: Math.min(la, lb), src: la <= lb ? a : b };
   const lone = a && b && Math.abs(la - lt) < e && Math.abs(lb - lt) < e && topCell(a) === topCell(b) && topCell(a) !== topCell(t);
@@ -161,14 +169,12 @@ function cornerKind(map, vis, t, lt, i) {
 
 const wallLook = (tc, style, owner) => ({ cells: WALL_CELL[style], fog: fogMix(tc.vis[owner.idx], FOG_LOOK.wall) });
 const wallStyle = (owner, bottom) => (bottom <= TIER.baseY + HEX.eps ? 'edge' : isRock(owner) ? 'rock' : 'soil');
-
 /** ความใกล้ตลิ่งของจุดบนผิวน้ำช่อง t : 0 = กลางลำน้ำ · 1 = ชิดช่องบก (ไล่ตามระยะถึงขอบที่ติดบก) → aTex.z · weather3d เผยท้องน้ำริมตลิ่งตอนน้ำลด */
 function shoreOf(map, t) {
   const [cx, cz] = centerOf(t), land = [];
   CORNERS.forEach((p, e) => { const n = neighbor(map, t, e), q = CORNERS[(e + 1) % 6]; if (n && n.type !== t.type) land.push([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]); });
   return (v) => land.reduce((s, m) => Math.max(s, Math.min(1, ((v[0] - cx) * m[0] + (v[2] - cz) * m[1]) / (m[0] * m[0] + m[1] * m[1]))), 0);
 }
-
 /** ลายผิวบน (meta + tint) ของฝา/แผ่นที่ใช้ชนิดของช่อง src */
 function topLook(ctx, src) {
   const vs = ctx.vis[src.idx], cell = topCell(src), water = cell === CELL.water;
@@ -179,16 +185,16 @@ function topLook(ctx, src) {
 // รอยต่างระดับ = โค้ง drop (อยู่ในช่องสูง) กับโค้ง fill (อยู่ในช่องต่ำ) · แต่ละโค้ง c มี hi/lo (ระดับสองข้างของผนัง) · n ขั้น กว้างขั้นละ w
 // ความสูงของจุด p บนที่ราบระดับ L = min(L, min_c stair_c(ระยะถึงโค้ง c)) เฉพาะโค้งที่ hi = L (ที่ราบเดียวกัน) · stair = lo + (hi-lo)/n · max(1, ceil(d/w))
 // ฝาบน/แผ่นมุมทุกชิ้นใช้ฟังก์ชันเดียวกันจึงต่อกันข้ามช่องเอง · mesh แบบรังสีจากศูนย์กลาง : ทุกจุดที่ความสูงเปลี่ยนบนรังสี = ขอบลาน + ผนังเตี้ย
-
 /** ระยะจากจุด p ถึงเส้นหัก pts (พิกัดโลก [x,z]) */
 function polyDist(pts, p) {
   let best = Infinity;
   for (let k = 0; k + 1 < pts.length; k++) {
     const ax = pts[k][0], az = pts[k][1], dx = pts[k + 1][0] - ax, dz = pts[k + 1][1] - az, len2 = dx * dx + dz * dz;
     const u = len2 ? Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - az) * dz) / len2)) : 0;
-    best = Math.min(best, Math.hypot(p[0] - ax - dx * u, p[1] - az - dz * u));
+    const x = p[0] - ax - dx * u, z = p[1] - az - dz * u;
+    best = Math.min(best, x * x + z * z);
   }
-  return best;
+  return Math.sqrt(best);
 }
 
 const trailSets = new WeakMap(), PAIR = 65536;
@@ -203,22 +209,24 @@ function trailEdges(map) {
 }
 /** มุมที่ช่องทั้งสาม (ช่องนี้กับเพื่อนบ้านสองช่อง) มีคู่ที่เป็นขอบทางธรรมชาติ : โค้งผนังของมุมนี้แกะเป็นขั้นเส้นระดับลาด */
 const onTrail = (map, three) => { const set = trailEdges(map), ts = three.filter(Boolean); return set.size > 0 && ts.some((a) => ts.some((b) => set.has(a.idx * PAIR + b.idx))); };
-
 /** บันไดของผนัง hi → lo : { style, n, w } (n = 1 คือผนังตรง · ผนังขอบเกาะไม่ทำขั้น) */
-function stairSpec(owner, hi, lo, trail) {
+function stairSpec(map, owner, hi, lo, trail) {
+  if (map.mapV >= 2 && owner.h >= TIER.peakH && lo > TIER.baseY && hi - lo > 2) {
+    const { max, riser, ledge } = TERRACE.mountain;
+    return { style: 'rock', n: Math.min(max, Math.ceil((hi - lo) / riser) + (trail ? 2 : 0)), w: ledge };
+  }
   const style = wallStyle(owner, lo), kind = trail ? 'trail' : style === 'rock' ? (owner.type === 'peak' ? 'peak' : 'rock') : lo <= TIER.y[0] + TERRACE.bankEps ? 'bank' : 'soil', spec = TERRACE[kind];
   return { style, n: style === 'edge' ? 1 : Math.max(1, Math.min(spec.max, Math.round((hi - lo) / spec.riser))), w: spec.ledge };
 }
-
 /** ข้อมูลช่อง U (จำไว้ใน G.memo) : ระดับ · ชนิดมุม · โค้งผนังของแต่ละมุม (null ถ้าไม่มี) */
 function tileData(G, U) {
   const hit = G.memo.get(U.idx);
   if (hit) return hit;
-  const y = topY(U, G.vis[U.idx]), [cx, cz] = centerOf(U), kinds = CORNERS.map((_, i) => cornerKind(G.map, G.vis, U, y, i));
+  const y = tileTopY(U, G.vis[U.idx], G.map), [cx, cz] = centerOf(U), kinds = CORNERS.map((_, i) => cornerKind(G.map, G.vis, U, y, i));
   const arcs = kinds.map((k, i) => {
     if (!k || k.kind === 'blend') return null;
     const drop = k.kind === 'drop', hi = drop ? y : k.level, lo = drop ? k.level : y, owner = drop ? U : k.src;
-    const pts = ARCS[i].map((p) => [cx + p[0], cz + p[1]]), spec = stairSpec(owner, hi, lo, onTrail(G.map, [U, neighbor(G.map, U, (i + 5) % 6), neighbor(G.map, U, i)])), pad = (spec.n - 1) * spec.w + EPS, xs = pts.map((q) => q[0]), zs = pts.map((q) => q[1]);
+    const pts = ARCS[i].map((p) => [cx + p[0], cz + p[1]]), spec = stairSpec(G.map, owner, hi, lo, onTrail(G.map, [U, neighbor(G.map, U, (i + 5) % 6), neighbor(G.map, U, i)])), pad = (spec.n - 1) * spec.w + EPS, xs = pts.map((q) => q[0]), zs = pts.map((q) => q[1]);
     return { pts, hi, lo, owner, ...spec, box: [Math.min(...xs) - pad, Math.min(...zs) - pad, Math.max(...xs) + pad, Math.max(...zs) + pad] };
   });
   const d = { y, kinds, arcs };
@@ -227,7 +235,6 @@ function tileData(G, U) {
 }
 
 const around = (map, t) => [0, 1, 2, 3, 4, 5].map((d) => neighbor(map, t, d)).filter(Boolean);
-
 /** โค้งที่มีขั้น (n ≥ 2) ของช่อง t และช่องในระยะ 2 วงรอบ */
 function nearArcs(G, t) {
   const hit = G.near.get(t.idx);
@@ -238,7 +245,6 @@ function nearArcs(G, t) {
   G.near.set(t.idx, near);
   return near;
 }
-
 /** ความสูงดิบ (ไม่รวม bias) ของจุด p บนที่ราบระดับ L */
 function fieldH(near, p, L) {
   let h = L;
@@ -256,9 +262,11 @@ function bisect(at, sOut, sIn, hOut) {
   }
   return (sOut + sIn) / 2;
 }
-
 /** จุดที่ความสูงเปลี่ยนบนรังสี o → b (s = 1 ที่ b · 0 ที่ o) : { h0 ความสูงที่ b, stops: [{ s, to }] จากขอบเข้าใน } */
 function rayStops(rel, L, o, b) {
+  const minX = Math.min(o[0], b[0]), maxX = Math.max(o[0], b[0]), minZ = Math.min(o[1], b[1]), maxZ = Math.max(o[1], b[1]);
+  rel = rel.filter(({ box }) => maxX >= box[0] && maxZ >= box[1] && minX <= box[2] && minZ <= box[3]);
+  if (!rel.length) return { h0: L, stops: [] };
   const at = (s) => fieldH(rel, [o[0] + (b[0] - o[0]) * s, o[1] + (b[1] - o[1]) * s], L), stops = [];
   const ns = Math.max(4, Math.ceil(Math.hypot(b[0] - o[0], b[1] - o[1]) / TERRACE.scan)), h0 = at(1);
   let sPrev = 1, hPrev = h0;
@@ -269,7 +277,6 @@ function rayStops(rel, L, o, b) {
   }
   return { h0, stops };
 }
-
 /** ทำให้ทุกรังสีมี R+1 วง : วงที่เกินไปยุบอยู่ที่จุดขอบ (ความกว้างลาน 0 ความสูงผนัง 0) */
 function padRay(r, b, o, R) {
   const pad = R - r.stops.length, P = [], lv = [];
@@ -283,7 +290,6 @@ function padRay(r, b, o, R) {
 
 // ---- ปล่อยสามเหลี่ยมของ 1 ชิ้น (region = ฝาบน หรือแผ่นมุม) ----
 const vert = (ctx, reg, p, h) => { const q = ctx.grow(p); return [q[0], h + reg.bias, q[1]]; };
-
 /** ผนังตั้งระหว่าง a กับ b ({ p ถิ่นโลก, top, bot, u }) · แบ่งบน/ล่างตามเทกเจอร์ผนังเดิม · face = +1 หันออกจาก ref */
 function wallEdge(ctx, a, b, look, tint, ref) {
   if (a.top - a.bot < EPS && b.top - b.bot < EPS) return;
@@ -303,7 +309,6 @@ function emitTreads(ctx, reg, ring, r) {
     else pushQuad(ctx.b, V(A, j, j), V(A, j + 1, j), V(B, j + 1, j), V(B, j, j), tint, UP, reg.look.meta);
   }
 }
-
 /** ผนังเตี้ยของขั้นภายในชิ้น : วงที่ j ระหว่างรังสี r กับถัดไป */
 function emitRisers(ctx, reg, ring, r, bu) {
   const n = ring.rays.length, A = ring.rays[r], B = ring.rays[(r + 1) % n];
@@ -314,7 +319,6 @@ function emitRisers(ctx, reg, ring, r, bu) {
     wallEdge(ctx, end(A, bu[r]), end(B, bu[r + 1]), reg.riser, reg.wallTint, [m[0] * face, 0, m[2] * face]);
   }
 }
-
 /** ผนังรอบนอกของชิ้นตามส่วนของขอบ (โค้ง drop/fill · ขอบเกาะ) : จากความสูงขอบของชิ้นลงถึงความสูงฝั่งตรงข้าม */
 function emitWall(ctx, reg, ring, r, bu) {
   const pc = reg.B[r].piece;
@@ -333,7 +337,6 @@ const boundaryRuns = (B, start) => {
   B.forEach((q, i) => bu.push(bu[i] + Math.hypot(B[(i + 1) % B.length].p[0] - q.p[0], B[(i + 1) % B.length].p[1] - q.p[1])));
   return bu;
 };
-
 /** ชิ้น reg = { o: จุดศูนย์รังสี, B: [{ p, piece }] ขอบปิด, L: ระดับดิบ, bias, src: ช่องที่ให้เทกเจอร์, salt } */
 function meshRegion(ctx, reg) {
   const rel = ctx.near.filter((c) => Math.abs(c.hi - reg.L) <= EPS), n = reg.B.length;
@@ -353,16 +356,13 @@ const FLAT = Object.freeze({ wall: false });
 const HALF = TERRACE.edgeSegs / 2, range = (a, b) => Array.from({ length: b - a }, (_, k) => a + k);
 const FRAC = Object.freeze({ inFine: range(HALF, 2 * HALF), inCoarse: [HALF], outFine: range(1, HALF), outCoarse: [] });
 const lerpPt = (a, c, f) => [a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f];
-
 /** จุดบนขอบ e (มุม e → e+1) ที่ f/edgeSegs · ใช้ชุดเศษส่วนเดียวกันทั้งสองช่องที่ใช้ขอบร่วม */
 const edgePt = (e, f) => lerpPt(CORNERS[e], CORNERS[(e + 1) % 6], f / TERRACE.edgeSegs);
-
 /** ขอบ e ถี่ (มีโค้งขั้นอยู่ใกล้) หรือไม่ · ตัดสินจากโค้งรอบช่องทั้งคู่ที่ใช้ขอบร่วม จึงตรงกันทั้งสองฝั่ง */
 const edgeFine = (near, t, e) => {
   const [cx, cz] = centerOf(t), a = edgePt(e, TERRACE.edgeSegs / 2), mid = [cx + a[0], cz + a[1]];
   return near.some((c) => polyDist(c.pts, mid) < TERRACE.fineReach);
 };
-
 /** จุดของครึ่งขอบ (ปลายกลางขอบ → มุม i → กลางขอบถัดไป ไม่รวมกลางขอบถัดไป) พร้อมชนิดส่วนของขอบ */
 function cornerEdgePts(ctx, i, fine) {
   const e0 = (i + 5) % 6, W = ctx.world, pc = (e) => (ctx.map && neighbor(ctx.map, ctx.t, e) ? FLAT : ctx.island), out = [];
@@ -371,7 +371,6 @@ function cornerEdgePts(ctx, i, fine) {
   (fine[i] ? FRAC.outFine : FRAC.outCoarse).forEach((f) => out.push({ p: W(edgePt(i, f)), piece: pc(i) }));
   return out;
 }
-
 /** ขอบฝาบน : มุมที่โค้ง = จุดโค้ง (ผนังตามชนิด drop/fill) · มุมแหลม = ครึ่งขอบ + ยอดมุม */
 function capBoundary(ctx, d, fine) {
   const B = [];
@@ -382,7 +381,6 @@ function capBoundary(ctx, d, fine) {
   });
   return B;
 }
-
 /** แผ่นมุม i : ครึ่งขอบ → มุม → ครึ่งขอบ → กลับตามโค้ง */
 function plateBoundary(ctx, i, fine) {
   const B = cornerEdgePts(ctx, i, fine), arc = ARCS[i];
@@ -402,6 +400,7 @@ function addTile(G, t) {
     const apex = ctx.world(lerpPt(CORNERS[i], ARCS[i][ROUND.segs / 2], 0.5));
     meshRegion(ctx, { o: apex, B: plateBoundary(ctx, i, fine), L: k.level, bias: biasOf(k.src.type), src: k.src, salt: 1 + i });
   });
+  G.b.offsets.push(G.b.pos.length / 3);
 }
 
 function toGeometry(b) {
@@ -417,12 +416,72 @@ function toGeometry(b) {
   return g;
 }
 
+const sampleFields = new WeakMap();
+function sampleField(snap) {
+  const { map, rev } = snap, vis = effectiveVis(map, snap.vis, snap.pickingCamp);
+  if (!rev) return terrainField(map, vis);
+  let G = sampleFields.get(map);
+  if (G?.vis === vis && G.revision === rev.vis) return G;
+  G = { ...terrainField(map, vis), revision: rev.vis };
+  sampleFields.set(map, G);
+  return G;
+}
+const terrainField = (map, vis) => ({ map, vis, memo: new Map(), near: new Map() });
+const chunkCols = (map) => Math.ceil(map.w / CHUNK_SIZE);
+const chunkId = (map, t) => Math.floor(t.y / CHUNK_SIZE) * chunkCols(map) + Math.floor(t.x / CHUNK_SIZE);
+
+function chunkTiles(map, id) {
+  const x = (id % chunkCols(map)) * CHUNK_SIZE, y = Math.floor(id / chunkCols(map)) * CHUNK_SIZE, out = [];
+  for (let j = y; j < Math.min(y + CHUNK_SIZE, map.h); j++) {
+    const start = j * map.w + x;
+    out.push(...map.tiles.slice(start, start + Math.min(CHUNK_SIZE, map.w - x)));
+  }
+  return out;
+}
+
+/** เก็บช่วง vertex ต่อช่อง เพื่อคัดลอกส่วนที่อยู่นอก 3 วงจาก geometry เดิมได้ตรงตัว */
+function joinTiles(b, old, tiles, dirty) {
+  const patch = toGeometry(b), geo = new BufferGeometry(), offsets = [0];
+  let j = 0;
+  const parts = tiles.map((t, i) => {
+    const fresh = dirty.has(t.idx), src = fresh ? b.offsets : old.userData.offsets, k = fresh ? j++ : i;
+    offsets.push(offsets[i] + src[k + 1] - src[k]);
+    return { attrs: fresh ? patch.attributes : old.attributes, from: src[k], to: src[k + 1] };
+  });
+  for (const [key, { itemSize: size }] of Object.entries(old.attributes)) {
+    const data = new Float32Array(size * offsets.at(-1));
+    parts.forEach(({ attrs, from, to }, i) => data.set(attrs[key].array.subarray(from * size, to * size), offsets[i] * size));
+    geo.setAttribute(key, new BufferAttribute(data, size));
+  }
+  geo.userData.offsets = offsets;
+  return geo;
+}
+
+function finishChunk(geo, offsets = geo.userData.offsets) {
+  geo.userData.offsets = offsets;
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+/** คืน Mesh เรียงตามแถวของ Chunk โดยใช้สนามความสูงร่วมกันทั้งโลก */
+export function buildTerrainChunks(map, vis, opts = {}) {
+  const G = terrainField(map, effectiveVis(map, vis, opts.pickingCamp));
+  const material = opts.material ?? new MeshStandardMaterial({ vertexColors: true });
+  return Array.from({ length: chunkCols(map) * Math.ceil(map.h / CHUNK_SIZE) }, (_, id) => {
+    G.b = makeBuilder();
+    for (const t of chunkTiles(map, id)) addTile(G, t);
+    const mesh = new Mesh(finishChunk(toGeometry(G.b), G.b.offsets), material);
+    mesh.frustumCulled = mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.chunk = id;
+    return mesh;
+  });
+}
+
 export function buildTerrainGeometry(map, vis) {
-  const G = { b: makeBuilder(), map, vis, memo: new Map(), near: new Map() };
+  const G = { ...terrainField(map, vis), b: makeBuilder() };
   for (const t of map.tiles) addTile(G, t);
   return toGeometry(G.b);
 }
-
 /** เส้นขอบหกเหลี่ยมของช่องที่เห็นแล้ว (ตารางซ่อน)
  *  opts.colorOf(t) → [r, g, b] | null : ใส่สีต่อช่อง (null = ข้ามช่องนั้น) · opts.inset = ย่อขอบเข้าหากลางช่อง (ช่องติดกันไม่ทับเส้นกัน) · opts.lift = ยกเส้นพ้นพื้น */
 export function buildGridGeometry(map, vis, opts = {}) {
@@ -430,7 +489,7 @@ export function buildGridGeometry(map, vis, opts = {}) {
   for (const t of map.tiles) {
     const c = opts.colorOf ? opts.colorOf(t) : WHITE;
     if (vis[t.idx] === 0 || !c) continue;
-    const [cx, cz] = centerOf(t), y = topY(t, vis[t.idx]) + (TYPE_RANK[t.type] || 0) * HEX.typeBias + lift;
+    const [cx, cz] = centerOf(t), y = tileTopY(t, vis[t.idx], map) + (TYPE_RANK[t.type] || 0) * HEX.typeBias + lift;
     for (let i = 0; i < 6; i++) {
       const a = CORNERS[i], b = CORNERS[(i + 1) % 6];
       pos.push(cx + a[0] * inset, y, cz + a[1] * inset, cx + b[0] * inset, y, cz + b[1] * inset);
@@ -462,6 +521,11 @@ const treeGeometry = () => mergeGeoms([
   paint(new CylinderGeometry(0.07, 0.1, 0.4, 5), PROPS.trunk, 0.2),
   paint(new ConeGeometry(0.5, 0.9, 6), PROPS.treeLeaf, 0.75), paint(new ConeGeometry(0.38, 0.8, 6), PROPS.treeLeaf, 1.2), paint(new ConeGeometry(0.24, 0.7, 6), PROPS.treeLeaf, 1.6),
 ]);
+const broadLowGeometry = () => mergeGeoms([
+  paint(new CylinderGeometry(...BROAD.trunk, 4, 1, true), PROPS.trunk, BROAD.trunk[2] / 2),
+  paint(new IcosahedronGeometry(0.68).scale(1, BROAD.squash, 1), BROAD.leaf, 1.47),
+  paint(new IcosahedronGeometry(0.43).scale(1, BROAD.squash, 1).translate(-0.08, 0, 0.04), BROAD.leafLight, 1.74),
+]);
 const broadGeometry = () => {
   const B = BROAD, [r0, r1, h] = B.trunk, [fw, fh, fd] = B.fin, parts = [paint(new CylinderGeometry(r0, r1, h, 6), PROPS.trunk, h / 2)];
   for (let k = 0; k < B.fins; k++) parts.push(paint(new BoxGeometry(fw, fh, fd).translate(0, 0, fd / 2 + r1 * 0.4).rotateY((k / B.fins) * Math.PI * 2), PROPS.trunk, fh / 2));
@@ -477,13 +541,13 @@ const rockGeometry = () => {
   g.scale(1, PROPS.rockSquash, 1);
   return mergeGeoms([paint(g, PROPS.rock, PROPS.rockRadius * PROPS.rockSquash * 0.6)]);
 };
-
 /** รายการ instance : { x, y, z, s, rot, sy, color? } จากช่องที่เห็นเต็ม (vis 1) */
-export function collectProps(snap) {
-  const out = { trees: [[], []], rocks: [], slot: new Map() }, { map, vis, trees, rocks } = snap, G = { map, vis, memo: new Map(), near: new Map() };
-  for (const t of map.tiles) {
-    if (vis[t.idx] !== 1) continue;
-    const [cx, cz] = centerOf(t), y = topY(t, 1), near = nearArcs(G, t).filter((c) => Math.abs(c.hi - y) <= EPS), at = [cx, y, cz];
+export function collectProps(snap, tiles = snap.map.tiles) {
+  const out = { trees: [[], []], rocks: [], slot: new Map() }, { map, trees, rocks } = snap;
+  const vis = effectiveVis(map, snap.vis, snap.pickingCamp), G = terrainField(map, vis);
+  for (const t of tiles) {
+    if (vis[t.idx] !== 1 || (!trees[t.idx] && !rocks[t.idx])) continue;
+    const [cx, cz] = centerOf(t), y = tileTopY(t, 1, map), near = nearArcs(G, t).filter((c) => Math.abs(c.hi - y) <= EPS), at = [cx, y, cz];
     for (let i = 0; i < trees[t.idx]; i++) {
       const tier = tierOf(snap, t.idx, i), list = out.trees[kindOf(tier)], p = placeOnCap(near, t, at, PROPS.treeSpread, PROPS.treeScale, 20 + i);
       out.slot.set(t.idx + ':' + i, [kindOf(tier), list.length]);
@@ -493,26 +557,25 @@ export function collectProps(snap) {
   }
   return out;
 }
-
 /** ความสูงพื้นที่จุดโลก (x, z) : { y ผิวบนจริง, tile ช่องที่ใกล้สุด, flat อยู่บนฝาเต็มระดับ (ไม่ใช่ลาน/ขั้น), dist ระยะถึงกลางช่อง } · ใช้วางตัวละครให้เท้าแตะพื้น */
 export function groundAt(snap, x, z) {
-  let tile = snap.map.tiles[0], dist = Infinity;
-  for (const u of snap.map.tiles) {
-    const [cx, cz] = centerOf(u), d = Math.hypot(cx - x, cz - z);
-    if (d < dist) { dist = d; tile = u; }
+  const { map } = snap, px = x / S3, py = z / S3;
+  const row = Math.max(0, Math.min(map.h - 1, Math.round(z / 1.5)));
+  const col = Math.max(0, Math.min(map.w - 1, Math.round(px - (row & 1) / 2)));
+  const center = tileAtPoint(map, px, py) ?? map.tiles[row * map.w + col];
+  let tile = center, dist = Infinity;
+  for (const u of [center, ...around(map, center)]) {
+    const d = Math.hypot(u.px * S3 - x, u.py * S3 - z);
+    if (d < dist || (d === dist && u.idx < tile.idx)) { dist = d; tile = u; }
   }
   return { ...groundOn(snap, tile, x, z), tile, dist };
 }
-
 /** ความสูงพื้นที่จุด (x, z) เมื่อรู้แล้วว่าอยู่บนช่อง tile (ไม่ต้องไล่หาช่องที่ใกล้สุด) : { y, flat } */
 export function groundOn(snap, tile, x, z) {
-  const G = { map: snap.map, vis: snap.vis, memo: new Map(), near: new Map() };
-  const y = topY(tile, snap.vis[tile.idx]), near = nearArcs(G, tile).filter((c) => Math.abs(c.hi - y) <= EPS), h = fieldH(near, [x, z], y);
+  const G = sampleField(snap);
+  const y = tileTopY(tile, G.vis[tile.idx], snap.map), near = nearArcs(G, tile).filter((c) => Math.abs(c.hi - y) <= EPS), h = fieldH(near, [x, z], y);
   return { y: h + biasOf(tile.type), flat: h >= y - EPS };
 }
-
-
-
 /** วางต้นไม้/หินบนฝาบนที่ยังเต็มระดับ (ไม่ลอยเหนือขั้น) : สุ่มใหม่ถ้าตกบนลาน · ไม่ได้จริงวางกลางช่อง */
 function placeOnCap(near, t, [cx, y, cz], spread, scaleRange, salt) {
   for (let a = 0; a < 8; a++) {
@@ -526,9 +589,8 @@ function propAt(t, cx, y, cz, spread, scaleRange, salt) {
   const ang = hash(t.x, t.y, salt) * Math.PI * 2, rad = Math.sqrt(hash(t.x, t.y, salt + 1)) * spread;
   return { x: cx + Math.cos(ang) * rad, y, z: cz + Math.sin(ang) * rad, s: lerp(scaleRange, hash(t.x, t.y, salt + 2)), rot: hash(t.x, t.y, salt + 3) * Math.PI * 2, k: hash(t.x, t.y, salt + 4) };
 }
-
 /** items : { x, y, z, s, sy?, rot | q (ควอเทอร์เนียนทับ rot), color? ([r,g,b] คูณสีเวอร์เท็กซ์) } */
-function makeInstances(geometry, material, items, tint) {
+function makeInstances(geometry, material, items) {
   const mesh = new InstancedMesh(geometry, material, Math.max(1, items.length)), m = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0), c = new Color();
   mesh.count = items.length;
   items.forEach((p, i) => {
@@ -540,7 +602,9 @@ function makeInstances(geometry, material, items, tint) {
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.castShadow = mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  mesh.frustumCulled = true;
+  mesh.computeBoundingBox();
+  mesh.computeBoundingSphere();
   return mesh;
 }
 
@@ -562,27 +626,23 @@ const stumpGeometry = () => mergeGeoms([
 ]);
 const logGeometry = () => mergeGeoms([paint(new CylinderGeometry(FOREST.log.r[0], FOREST.log.r[1], FOREST.log.len, 5), FOREST.log.color, FOREST.log.len / 2)]);
 const pileLogGeometry = () => mergeGeoms([paint(new CylinderGeometry(FOREST.pile.r, FOREST.pile.r, FOREST.pile.len, 6).rotateZ(HALF_PI), FOREST.pile.color)]);
-
 /** ต้นไม้ดัชนี i ของช่อง : { x, y, z, s, rot, fall } (ใช้สูตรเดียวกับ collectProps จึงตรงกับต้นยืน) · แคชใน st.placed */
 function treePlace(ctx, snap, tileIdx, i) {
   const key = tileIdx + ':' + i, hit = ctx.st.placed.get(key);
   if (hit) return hit;
-  const t = snap.map.tiles[tileIdx], G = { map: snap.map, vis: snap.vis, memo: new Map(), near: new Map() }, [cx, cz] = centerOf(t), y = topY(t, 1);
+  const t = snap.map.tiles[tileIdx], G = sampleField(snap), [cx, cz] = centerOf(t), y = tileTopY(t, 1, snap.map);
   const near = nearArcs(G, t).filter((c) => Math.abs(c.hi - y) <= EPS);
   const p = { ...placeOnCap(near, t, [cx, y, cz], PROPS.treeSpread, PROPS.treeScale, 20 + i), fall: hash(t.x, t.y, FOREST.fall.dirSalt + i) * Math.PI * 2 };
   ctx.st.placed.set(key, p);
   return p;
 }
-
 /** ต้นดัชนี i พร้อมขนาดตามระดับป่าเก่า : { ...treePlace, s, tier, dur (วินาทีล้ม) } */
 function treeView(ctx, snap, tileIdx, i) {
   const tier = tierOf(snap, tileIdx, i), p = treePlace(ctx, snap, tileIdx, i);
   return { ...p, s: p.s * GROWTH.scale[tier], tier, dur: GROWTH.fallDur[tier] };
 }
-
 /** ต้นนอน : หมุนล้มไปทาง fall (แกน x ของตัวเองหลังหมุน y) */
 const lying = (p, angle = HALF_PI) => new Quaternion().setFromEuler(new Euler(angle, p.fall, 0, 'YXZ'));
-
 /** กองท่อนไม้ซ้อนชั้น : แถวล่างยาวสุดไล่ขึ้น · n ท่อน (ไม่เกินจำนวนช่องในผัง) */
 function pileLogs(center, n, rot) {
   const P = FOREST.pile, out = [], c = Math.cos(rot), sn = Math.sin(rot);
@@ -594,7 +654,6 @@ function pileLogs(center, n, rot) {
   });
   return out;
 }
-
 /** รายการ instance ของป่า : { stumps, fallen (ยังมีกิ่ง), logs (ลิดกิ่งแล้ว), young, pile } */
 function forestItems(ctx, snap) {
   const out = { stumps: [], fallen: [[], []], logs: [], young: [], pile: [] }, F = FOREST, limbed = ctx.st.limbed;
@@ -619,7 +678,6 @@ function rebuildForest(ctx, snap) {
   st.forest = sets.filter(([, list]) => list.length).map(([g, list]) => makeInstances(g, propMat, list));
   if (st.forest.length) scene.add(...st.forest);
 }
-
 /** ต้นไม้ล้ม (ช่วง fell_fall) : มุมเอียงตามอายุ · เร่งขึ้นเรื่อย ๆ แล้วเด้งนิดตอนกระแทกพื้น */
 function fallAngle(age, dur = FOREST.fall.dur) {
   const F = FOREST.fall, k = age / dur;
@@ -627,22 +685,20 @@ function fallAngle(age, dur = FOREST.fall.dur) {
   const b = (age - dur) / F.bounce;
   return b < 1 ? HALF_PI - F.amp * Math.sin(Math.PI * b) * (1 - b) : HALF_PI;
 }
-
 /** คืนต้นยืนที่ซ่อนไว้ (ที่ไม่อยู่ใน keep หรือ mesh ถูกสร้างใหม่แล้ว) */
 function restoreFelled(st, keep) {
   st.hidden = st.hidden.filter((h) => {
-    if (!st.treeMeshes.includes(h.mesh)) return false;
+    if (!st.props.has(h.mesh)) return false;
     if (keep.has(h.key)) return true;
     h.mesh.setMatrixAt(h.index, h.matrix);
     h.mesh.instanceMatrix.needsUpdate = true;
     return false;
   });
 }
-
-/** ซ่อนต้นยืนที่ slot = [ชนิด mesh, ดัชนี] (เก็บเมทริกซ์เดิมไว้คืน) */
+/** ซ่อนต้นยืนที่ slot = [mesh ของ Chunk, ดัชนี] (เก็บเมทริกซ์เดิมไว้คืน) */
 function hideStanding(st, key, slot) {
   if (!slot) return;
-  const [kind, index] = slot, mesh = st.treeMeshes[kind];
+  const [mesh, index] = slot;
   if (!mesh || index < 0 || index >= mesh.count || st.hidden.some((h) => h.key === key)) return;
   const m = new Matrix4();
   mesh.getMatrixAt(index, m);
@@ -650,7 +706,6 @@ function hideStanding(st, key, slot) {
   mesh.setMatrixAt(index, new Matrix4().makeScale(0, 0, 0));
   mesh.instanceMatrix.needsUpdate = true;
 }
-
 /** list = [{ tile, age }] ต้นที่กำลังล้มตอนนี้ (age = วินาทีนับจากเริ่มล้ม) · ต้นที่ล้มคือต้นสุดท้ายของช่อง */
 function applyFelling(ctx, list) {
   const { st, scene, propMat, geos } = ctx, snap = st.snap, keep = new Set(list.map((e) => e.tile));
@@ -659,11 +714,13 @@ function applyFelling(ctx, list) {
   for (const { tile, age } of list) {
     const i = snap.trees[tile] - 1;
     if (i < 0) continue;
-    const p = treeView(ctx, snap, tile, i), geo = geos[TREE_KIND[kindOf(p.tier)]];
-    hideStanding(st, tile, st.slot.get(tile + ':' + i));
+    const p = treeView(ctx, snap, tile, i), slot = st.slot.get(tile + ':' + i);
+    const standing = slot?.[0], geo = standing?.geometry ?? geos[TREE_KIND[kindOf(p.tier)]];
+    hideStanding(st, tile, slot);
     let m = st.falling.get(tile);
-    if (!m) { m = new Mesh(geo, propMat); m.castShadow = true; m.rotation.order = 'YXZ'; scene.add(m); st.falling.set(tile, m); }
+    if (!m) { m = new Mesh(geo, propMat); m.rotation.order = 'YXZ'; scene.add(m); st.falling.set(tile, m); }
     m.geometry = geo;
+    m.castShadow = standing?.castShadow ?? true;
     m.position.set(p.x, p.y, p.z);
     m.scale.setScalar(p.s);
     m.rotation.set(fallAngle(age, p.dur), p.fall, 0);
@@ -674,7 +731,6 @@ function applyFelling(ctx, list) {
 function makeLights(scene) {
   const sun = new DirectionalLight(SCENE.sun, SCENE.sunPower);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(SCENE.shadowMap, SCENE.shadowMap);
   sun.shadow.bias = SCENE.shadowBias;
   sun.shadow.normalBias = SCENE.shadowNormal;
   const hemi = new HemisphereLight(SCENE.hemiSky, SCENE.hemiGround, SCENE.hemiPower), amb = new AmbientLight('#FFFFFF', 0.12);
@@ -686,7 +742,6 @@ function makeLights(scene) {
 const mixN = (a, b, t) => a + (b - a) * t;
 const smooth = (t) => t * t * (3 - 2 * t);
 const colorOf = (hex) => new Color(hex);
-
 /** ผสมสองแถวของ DAY ที่สัดส่วน t : สีผสมใน Color, เวกเตอร์ทิศ normalize */
 function mixKeys(a, b, t) {
   const col = (k) => colorOf(a[k]).lerp(colorOf(b[k]), t);
@@ -697,7 +752,6 @@ function mixKeys(a, b, t) {
     fire: mixN(a.fire, b.fire, t), glow: mixN(a.glow, b.glow, t), smoke: a.smoke.map((v, i) => mixN(v, b.smoke[i], t)),
   };
 }
-
 /** แสงของเวลา (นาทีของวัน 0–1440) : คืนค่าที่ผสมแล้ว · night = แบบกลางคืนใน NIGHT_KINDS */
 export function daylightAt(minute, night = NIGHT_DEFAULT) {
   const DAY = DAY_BY_NIGHT[night] || DAY_BY_NIGHT[NIGHT_DEFAULT];
@@ -707,7 +761,6 @@ export function daylightAt(minute, night = NIGHT_DEFAULT) {
   while (DAY[i + 1].h <= h) i += 1;
   return mixKeys(DAY[i], DAY[i + 1], smooth((h - DAY[i].h) / (DAY[i + 1].h - DAY[i].h)));
 }
-
 /** ตั้งแสง/สีพื้นหลังตามเวลา : คืน look (fire/glow/smoke ให้ระบบกองไฟใช้) */
 function applyDaylight(ctx, minute) {
   const L = daylightAt(minute, ctx.st.night), l = ctx.lights;
@@ -717,15 +770,14 @@ function applyDaylight(ctx, minute) {
   ctx.st.look = { fire: L.fire, glow: L.glow, smoke: L.smoke, minute };
   return ctx.st.look;
 }
-
 /** วางแสงอาทิตย์ตามโฟกัสกล้อง และคลุมเงาเฉพาะส่วนที่เห็น */
 function aimSun(lights, rig, aspect) {
   const st = rig.state, d = lights.dir, len = Math.hypot(...d), sun = lights.sun;
-  const half = (CAM.viewHalf / st.zoom) * Math.hypot(aspect, 1 / Math.sin((st.tilt * Math.PI) / 180)) * SCENE.shadowPad;
-  sun.target.position.set(st.fx, 0, st.fz);
-  sun.position.set(st.fx + (d[0] / len) * SCENE.sunDist, (d[1] / len) * SCENE.sunDist, st.fz + (d[2] / len) * SCENE.sunDist);
+  const half = viewRadius(st, aspect) * SCENE.shadowPad, dist = Math.max(SCENE.sunDist, half + 2);
+  sun.target.position.set(st.fx, st.fy, st.fz);
+  sun.position.set(...d).multiplyScalar(dist / len).add(sun.target.position);
   const sc = sun.shadow.camera;
-  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = 1; sc.far = SCENE.sunDist * 2.4;
+  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = dist - half; sc.far = dist + half;
   sc.updateProjectionMatrix();
   sun.target.updateMatrixWorld();
 }
@@ -737,88 +789,167 @@ function makeRenderer(canvas) {
   renderer.shadowMap.type = PCFShadowMap;   // r187 ไม่มี PCFSoftShadowMap แล้ว (PCFShadowMap คือแบบนุ่มตัวเดียวกัน)
   return renderer;
 }
-
-/** ขนาดบัฟเฟอร์ตามโหมด : pixel = ครึ่งจอ pixelRatio 1 ยืดแบบ pixelated · crisp = เต็มจอ DPR ≤ maxDpr */
-function applySize(ctx) {
-  const { canvas, renderer, st } = ctx, w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
-  const dpr = st.crisp ? Math.min(window.devicePixelRatio || 1, RES.maxDpr) : 1, div = st.crisp ? 1 : RES.pixelDiv;
-  renderer.setPixelRatio(dpr);
-  renderer.setSize(Math.floor(w / div), Math.floor(h / div), false);
-  canvas.style.imageRendering = st.crisp ? 'auto' : 'pixelated';
-  st.aspect = w / h;
+function applySize({ st, canvas, renderer, lights }) {
+  st.aspect = resizeViewport(canvas, renderer, lights.sun.shadow, st.crisp);
 }
 
-/** ต้นไม้ที่บังแนวสายตากล้อง → จุดที่มอง จางลง (textures3d addSightFade) · หาความสูงพื้นที่จุดมองใหม่เมื่อกล้องเลื่อนเกิน SIGHT_MOVE */
-const SIGHT_MOVE = 0.3;
-function aimSight(ctx) {
-  const { st, rig, sight } = ctx, { fx, fz } = rig.state, f = st.fade;
-  if (!st.snap) return;
-  if (!f || Math.hypot(f.fx - fx, f.fz - fz) > SIGHT_MOVE) st.fade = { fx, fz, y: groundAt(st.snap, fx, fz).y };
+function aimSight({ rig, sight }) {
   sight.uEye.value.copy(rig.camera.position);
-  sight.uFocus.value.set(fx, st.fade.y, fz);
+  sight.uFocus.value.set(rig.state.fx, rig.state.fy, rig.state.fz);
+}
+function clearProps({ scene, st }, chunk) {
+  for (const mesh of chunk.userData.props || []) {
+    scene.remove(mesh); mesh.dispose(); st.props.delete(mesh);
+  }
+  for (const key of chunk.userData.keys || []) st.slot.delete(key);
 }
 
-/** วางของใหม่แทนที่ st[key] (ทิ้ง geometry เก่า) */
-function swap(ctx, key, next) {
-  const { scene, st } = ctx;
-  if (st[key]) { scene.remove(st[key]); st[key].geometry.dispose(); }
-  st[key] = next;
-  if (next) scene.add(next);
+function rebuildProps(ctx, chunk, tiles) {
+  const { scene, st, geos } = ctx, p = collectProps(st.snap, tiles);
+  clearProps(ctx, chunk);
+  const batch = [...p.trees, p.rocks].map((items, i) => {
+    if (!items.length) return null;
+    const kind = TREE_KIND[i] ?? 'rock';
+    const m = makeInstances(geos[kind], kind === 'rock' ? ctx.propMat : ctx.treeMat, items);
+    m.userData = { kind, chunk: chunk.userData.chunk };
+    st.props.add(m); scene.add(m);
+    return m;
+  });
+  chunk.userData.props = batch.filter(Boolean);
+  chunk.userData.keys = [...p.slot.keys()];
+  for (const [key, [kind, index]] of p.slot) st.slot.set(key, [batch[kind], index]);
 }
 
-function rebuildProps(ctx, snap) {
-  const { scene, st, propMat: material, geos } = ctx, p = collectProps(snap);
-  for (const m of st.props) { scene.remove(m); m.dispose(); }
-  st.treeMeshes = TREE_KIND.map((k, i) => makeInstances(geos[k], ctx.treeMat, p.trees[i]));
-  st.props = [...st.treeMeshes, makeInstances(geos.rock, material, p.rocks)];
-  st.slot = p.slot;
-  scene.add(...st.props);
-  rebuildForest(ctx, snap);
+function includeLowBounds({ broad, broadLow }) {
+  for (const geo of [broad, broadLow]) { geo.computeBoundingBox(); geo.computeBoundingSphere(); }
+  broad.boundingBox.union(broadLow.boundingBox);
+  broad.boundingSphere.union(broadLow.boundingSphere);
 }
 
-function rebuildGrid(ctx) {
-  const lines = new LineSegments(buildGridGeometry(ctx.st.snap.map, ctx.st.snap.vis), ctx.gridMat);
-  lines.frustumCulled = false;
-  swap(ctx, 'gridMesh', lines);
+function updateLOD({ st, rig, geos }) {
+  const { fx, fz, zoom } = rig.state;
+  for (const m of st.props) {
+    const sphere = m.boundingSphere, d = Math.hypot(sphere.center.x - fx, sphere.center.z - fz) - sphere.radius;
+    m.castShadow = d < LOD.shadow && zoom >= LOD.zoom;
+    if (m.userData.kind === 'broad') m.geometry = d < LOD.near && zoom >= LOD.zoom ? geos.broad : geos.broadLow;
+  }
+}
+
+function rebuildGrid({ st, scene, gridMat }) {
+  if (st.gridMesh) { scene.remove(st.gridMesh); st.gridMesh.geometry.dispose(); st.gridMesh = null; }
+  if (!st.grid || !st.snap) return;
+  st.gridMesh = new LineSegments(buildGridGeometry(st.snap.map, st.snap.vis), gridMat);
+  scene.add(st.gridMesh);
+}
+/** มุมขึ้นกับเพื่อนบ้าน 1 วง และสนามบันไดอ่านมุมอีก 2 วง */
+function queueChanges(st, vis) {
+  const { map, lastVis } = st, changed = new Set();
+  for (let i = 0; i < vis.length; i++) if (vis[i] !== lastVis[i]) changed.add(map.tiles[i]);
+  lastVis.set(vis);
+  let ring = [...changed];
+  for (let i = 0; i < 3 && ring.length; i++) {
+    const next = new Set(ring.flatMap((t) => around(map, t)).filter((t) => !changed.has(t)));
+    ring = [...next];
+    for (const t of ring) changed.add(t);
+  }
+  for (const t of changed) {
+    const id = chunkId(map, t);
+    if (st.job?.id === id) st.job = null;
+    if (!st.pending.has(id)) st.pending.set(id, new Set());
+    st.pending.get(id).add(t.idx);
+  }
+}
+
+function nextChunk(st, { fx, fz }) {
+  let id, best = Infinity;
+  for (const key of st.pending.keys()) {
+    const c = st.terrainChunks[key].geometry.boundingSphere.center;
+    const d = (c.x - fx) ** 2 + (c.z - fz) ** 2;
+    if (d < best) { best = d; id = key; }
+  }
+  const G = terrainField(st.map, st.lastVis);
+  G.b = makeBuilder();
+  return { id, G, tiles: chunkTiles(st.map, id), index: 0 };
+}
+
+/** ผาสูงอาจใช้หลายเฟรม เก็บงานที่ทำไปแล้วไว้และเปลี่ยนทั้งก้อนเมื่อเสร็จเท่านั้น */
+function flushChunks(ctx) {
+  const { st, rig } = ctx;
+  if (!st.pending.size) return;
+  const until = performance.now() + BUILD_MS;
+  for (let n = 0; n < CHUNKS_PER_FRAME && st.pending.size; n++) {
+    const job = (st.job ??= nextChunk(st, rig.state));
+    const { id, G, tiles } = job, dirty = st.pending.get(id);
+    while (job.index < tiles.length) {
+      const t = tiles[job.index++];
+      if (dirty.has(t.idx)) addTile(G, t);
+      if (performance.now() >= until) return;
+    }
+    const mesh = st.terrainChunks[id], geo = finishChunk(joinTiles(G.b, mesh.geometry, tiles, dirty));
+    mesh.geometry.dispose();
+    mesh.geometry = geo;
+    rebuildProps(ctx, mesh, tiles);
+    st.pending.delete(id);
+    st.job = null;
+    if (performance.now() >= until) return;
+  }
 }
 
 function rebuildAll(ctx, snap) {
-  ctx.st.placed = new Map();
-  const terrain = new Mesh(buildTerrainGeometry(snap.map, snap.vis), ctx.terrainTex.material);
-  terrain.castShadow = terrain.receiveShadow = true;
-  swap(ctx, 'terrain', terrain);
-  rebuildProps(ctx, snap);
-  if (ctx.st.grid) rebuildGrid(ctx);
+  const { st, scene, rig } = ctx, { map, vis } = snap;
+  for (const m of st.terrainChunks) { clearProps(ctx, m); scene.remove(m); m.geometry.dispose(); }
+  st.job = null; st.pending.clear();
+  st.lastVis = Uint8Array.from(vis);
+  st.map = map;
+  const [maxX, maxZ] = centerOf(map.tiles[map.tiles.length - 1]);
+  rig.setBounds({ minX: 0, maxX, minZ: 0, maxZ, minY: TIER.baseY, maxY: map.mapV >= 2 ? MOUNTAIN.tall.at(-1) : TIER.y.at(-1) });
+  st.terrainChunks = buildTerrainChunks(map, vis, { material: ctx.terrainTex.material });
+  scene.add(...st.terrainChunks);
 }
 
-/** ส่ง snapshot ใหม่ : สร้างพื้นใหม่เมื่อแผนที่/หมอกเปลี่ยน · สร้างต้นไม้หินใหม่เมื่อธรรมชาติเปลี่ยน */
-function applySnapshot(ctx, snap) {
-  const { st, rig } = ctx, first = st.map !== snap.map;
-  st.snap = snap;
-  if (first) {
-    const [mx, mz] = centerOf(snap.map.tiles[snap.map.tiles.length - 1]);
-    st.map = snap.map;
-    rig.setBounds({ minX: 0, maxX: mx, minZ: 0, maxZ: mz });
+function syncNature(ctx, reset) {
+  const { st } = ctx, { trees, rocks, oldTrees, oldTier } = st.snap, changed = new Set();
+  if (reset) st.nature = new Uint32Array(trees.length);
+  for (let i = 0; i < trees.length; i++) {
+    const value = trees[i] | (rocks[i] << 8) | (oldTrees?.[i] << 16) | (oldTier?.[i] << 24);
+    if (value !== st.nature[i]) changed.add(chunkId(st.map, st.map.tiles[i]));
+    st.nature[i] = value;
   }
-  if (first || st.revVis !== snap.rev.vis) rebuildAll(ctx, snap);
-  else if (st.revNature !== snap.rev.nature) rebuildProps(ctx, snap);
-  st.revVis = snap.rev.vis;
-  st.revNature = snap.rev.nature;
+  for (const id of changed) rebuildProps(ctx, st.terrainChunks[id], chunkTiles(st.map, id));
 }
-
+function applySnapshot(ctx, snap) {
+  const { st } = ctx, first = st.map !== snap.map, reset = first || st.pickingCamp !== !!snap.pickingCamp;
+  st.pickingCamp = !!snap.pickingCamp;
+  const vis = effectiveVis(snap.map, snap.vis, snap.pickingCamp);
+  st.snap = vis === snap.vis ? snap : { ...snap, vis };
+  const fog = reset || st.revVis !== snap.rev.vis, nature = reset || st.revNature !== snap.rev.nature;
+  if (first) { applyFelling(ctx, []); st.limbed.clear(); }
+  if (reset) rebuildAll(ctx, st.snap);
+  else if (fog) queueChanges(st, vis);
+  if (fog) st.placed.clear();
+  if (nature) syncNature(ctx, reset);
+  if (nature || fog) rebuildForest(ctx, st.snap);
+  if (fog && st.grid) rebuildGrid(ctx);
+  st.revVis = snap.rev.vis; st.revNature = snap.rev.nature;
+  return st.snap;
+}
 /** สร้างตัววาดพื้น 3D บน canvas · opts: { tilt, yaw, zoom, crisp, grid } */
 export function createTerrain3d(canvas, opts = {}) {
-  const scene = new Scene(), renderer = makeRenderer(canvas), lights = makeLights(scene), rig = createCameraRig(canvas, opts);
+  const scene = new Scene(), renderer = makeRenderer(canvas), lights = makeLights(scene), rig = createCameraRig(canvas, {
+    ...opts, heightAt: (x, z) => st.snap ? groundAt(st.snap, x, z).y : 0,
+  });
   scene.background = new Color(SCENE.background);
   const ctx = {
     canvas, renderer, scene, rig, lights,
     terrainTex: createTerrainMaterial(SCENE.roughness, SCENE.metalness),
     propMat: new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: SCENE.roughness, metalness: SCENE.metalness }),
     gridMat: new LineBasicMaterial({ color: GRID.color, transparent: true, opacity: GRID.opacity }),
-    geos: { tree: treeGeometry(), broad: broadGeometry(), rock: rockGeometry(), stump: stumpGeometry(), log: logGeometry(), pileLog: pileLogGeometry() },
-    st: { crisp: !!opts.crisp, grid: !!opts.grid, map: null, snap: null, revVis: -1, revNature: -1, clock: 0, night: NIGHT_KINDS[opts.night] ? opts.night : NIGHT_DEFAULT, terrain: null, props: [], forest: [], placed: new Map(), slot: new Map(), treeMeshes: [], fade: null, hidden: [], falling: new Map(), limbed: new Set(), gridMesh: null, aspect: 1, look: null },
+    geos: { tree: treeGeometry(), broad: broadGeometry(), broadLow: broadLowGeometry(), rock: rockGeometry(), stump: stumpGeometry(), log: logGeometry(), pileLog: pileLogGeometry() },
+    st: { crisp: !!opts.crisp, grid: !!opts.grid, map: null, snap: null, revVis: -1, revNature: -1, clock: 0, night: NIGHT_KINDS[opts.night] ? opts.night : NIGHT_DEFAULT, terrainChunks: [], pending: new Map(), props: new Set(), forest: [], placed: new Map(), slot: new Map(), hidden: [], falling: new Map(), limbed: new Set(), gridMesh: null, aspect: 1, look: null },
   };
-  const st = ctx.st;
+  const { st } = ctx;
+  includeLowBounds(ctx.geos);
+  applySize(ctx);
   ctx.treeMat = ctx.propMat.clone();
   ctx.sight = addSightFade(ctx.treeMat);
   applyDaylight(ctx, DAY_START * 60);
@@ -831,6 +962,7 @@ export function createTerrain3d(canvas, opts = {}) {
     getLook: () => st.look,
     fireLight: FIRE_LIGHT,
     snapshot: () => st.snap,
+    get terrainChunks() { return st.terrainChunks; },
     treeAt: (tile, i) => treeView(ctx, st.snap, tile, i),
     setFelling: (list) => applyFelling(ctx, list),
     markLimbed(tile) { if (!st.limbed.has(tile)) { st.limbed.add(tile); rebuildForest(ctx, st.snap); } },
@@ -838,15 +970,15 @@ export function createTerrain3d(canvas, opts = {}) {
     setSnapshot: (snap) => applySnapshot(ctx, snap),
     setCrisp(on) { st.crisp = on; applySize(ctx); },
     isCrisp: () => st.crisp,
-    setGrid(on) {
-      st.grid = on;
-      if (on && st.snap) rebuildGrid(ctx); else swap(ctx, 'gridMesh', null);
-    },
+    setGrid(on) { st.grid = on; rebuildGrid(ctx); },
     isGrid: () => st.grid,
-    render(dt) {
+    render(dt, beforeDraw) {
       rig.update(dt, st.aspect);
       st.clock += dt;
       ctx.terrainTex.setTime(st.clock);
+      flushChunks(ctx);
+      updateLOD(ctx);
+      beforeDraw?.();
       aimSun(lights, rig, st.aspect);
       aimSight(ctx);
       renderer.render(scene, rig.camera);

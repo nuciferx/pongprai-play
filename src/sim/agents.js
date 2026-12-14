@@ -5,7 +5,7 @@
 import {
   BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, RESOURCES, ROLE_GROUP, STAFFING, START, TORCH, UNITS,
 } from './gameDb.js';
-import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, stepCost, workTile } from './map.js';
+import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, reachFromStart, stepCost, workTile } from './map.js';
 import { CREATURE, ageOf, clockOf, isDark, lifeStageOf, randInt } from './state.js';
 import {
   addWorker, available, deliver, foodUrgent, findSink, findSource, forageNeeds, gatherUnits, haulRequests, haulStock, storeRoom, supplyReader, takeFromNature, isBuilding, isDone, isFireSite, labor, release, removeWorker, reserve, reserveRoom, roomFor,
@@ -382,9 +382,9 @@ function pickHaul(w, p, near = null) {
 }
 
 // ====================== เก็บของจากธรรมชาติ ======================
-/** ช่องที่เก็บ res ได้และไม่ถูกคนอื่นจองจนหมด (หน่วยที่เหลือ − หน่วยที่คนอื่นกำลังไปเก็บที่ช่องนั้น ≥ n) เรียงตามระยะเส้นตรงจากคน */
+/** ช่องที่เก็บ res ได้และไม่ถูกคนอื่นจองจนหมด (หน่วยที่เหลือ − หน่วยที่คนอื่นกำลังไปเก็บที่ช่องนั้น ≥ n) เรียงตามระยะเส้นตรงจากคน · คนอยู่ในผืนที่เดินถึงจากจุดเริ่ม = ตัดช่องนอกผืน (อีกฝั่งน้ำ บนผา) ออกตั้งแต่ตรงนี้ */
 function gatherCandidates(w, p, res, n, alone, near) {
-  const claimed = new Map(), occ = new Set(w.sites.map((s) => s.tile)), from = w.map.tiles[p.at], supply = supplyReader(w, res);
+  const claimed = new Map(), occ = new Set(w.sites.map((s) => s.tile)), from = w.map.tiles[p.at], supply = supplyReader(w, res), reach = reachFromStart(w), inside = reach[p.at] === 1;
   for (const q of w.people) {
     if (q === p || !q.job || q.job.kind !== 'gather') continue;
     if (alone) occ.add(q.job.tile);   // คนละช่อง : ช่องที่มีคนเก็บอยู่แล้ว (ของชนิดใดก็ตาม) ข้าม
@@ -392,7 +392,7 @@ function gatherCandidates(w, p, res, n, alone, near) {
   }
   const ranked = [];
   for (const t of w.map.tiles) {
-    if (n > 0 && w.vis[t.idx] !== 1) continue;   // ช่องในหมอกเก็บไม่ได้ (supply = 0) · n ≤ 0 ไม่ข้าม เพื่อให้ผลเท่าเดิม
+    if ((n > 0 && w.vis[t.idx] !== 1) || (inside && !reach[t.idx])) continue;   // ช่องในหมอกเก็บไม่ได้ (supply = 0) · n ≤ 0 ไม่ข้าม เพื่อให้ผลเท่าเดิม
     if (res === 'wood' && inTribeLand(w, t.idx)) continue;   // ตัดต้นไม้ในถิ่นคนป่าที่ยังไม่เป็นมิตร = ยั่วยุ (คนตัดไม้ก็เลี่ยงเหมือนกัน)
     if (!occ.has(t.idx) && (!near || near(t.idx)) && supply(t) - (claimed.get(t.idx) || 0) >= n) ranked.push({ idx: t.idx, d: hexDist(from, t) });
   }

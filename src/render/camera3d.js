@@ -4,9 +4,11 @@ import { OrthographicCamera } from '../../vendor/three.module.js';
 
 /** viewHalf = ครึ่งความสูงจอ (หน่วยโลก) ที่ zoom 1 · zoomDefault = ซูมเริ่มต้น (ให้ px ต่อหน่วยบนจอใกล้เกม 2D) · dist = ระยะกล้องจากโฟกัส · tilts = มุมก้มที่สลับได้ (องศา) */
 export const CAM = Object.freeze({
-  viewHalf: 13, zoomDefault: 1.2, dist: 160, near: 1, far: 420, zoomMin: 0.45, zoomMax: 4, wheelStep: 1.1,
+  viewHalf: 13, zoomDefault: 1.2, dist: 240, near: 1, far: 700, zoomMin: 0.035, zoomMax: 4, wheelStep: 1.1,
+  overviewPad: 1.12, flightSpeed: 6, riseSpeed: 9,
   tilts: Object.freeze([40, 64]), tiltSpeed: 7, yawDragDeg: 0.35, yawKeyDeg: 90, panKey: 16, yawDefault: 0,
 });
+const RES = Object.freeze({ pixelDiv: 2, maxDpr: 2, shadowPixel: 1024, shadowCrisp: 2048 });
 const RAD = Math.PI / 180;
 const KEYS = Object.freeze({ yawL: 'KeyQ', yawR: 'KeyE', up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', tilt: 'KeyT' });
 
@@ -14,6 +16,8 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /** เลื่อนโฟกัสบนพื้นตามทิศกล้อง : right/forward เป็นหน่วยโลก */
 function panBy(st, right, forward) {
+  st.overview = false;
+  st.flight = null;
   const s = Math.sin(st.yaw * RAD), c = Math.cos(st.yaw * RAD);
   st.fx = clamp(st.fx + right * c - forward * s, st.bounds.minX, st.bounds.maxX);
   st.fz = clamp(st.fz - right * s - forward * c, st.bounds.minZ, st.bounds.maxZ);
@@ -22,9 +26,62 @@ function panBy(st, right, forward) {
 function applyCamera(cam, st, aspect) {
   const half = CAM.viewHalf / st.zoom, t = st.tilt * RAD, y = st.yaw * RAD;
   cam.left = -half * aspect; cam.right = half * aspect; cam.top = half; cam.bottom = -half;
-  cam.position.set(st.fx + Math.sin(y) * Math.cos(t) * CAM.dist, Math.sin(t) * CAM.dist, st.fz + Math.cos(y) * Math.cos(t) * CAM.dist);
-  cam.lookAt(st.fx, 0, st.fz);
+  cam.position.set(st.fx + Math.sin(y) * Math.cos(t) * CAM.dist, st.fy + Math.sin(t) * CAM.dist, st.fz + Math.cos(y) * Math.cos(t) * CAM.dist);
+  cam.lookAt(st.fx, st.fy, st.fz);
   cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+}
+
+/** ขนาดฉายของกล่องโลกตามมุมกล้องจริง รวมยอดเขาและขอบช่องรอบนอก */
+function fitValley(st, aspect) {
+  const { minX, minZ, maxX, maxZ, minY = 0, maxY = 0 } = st.bounds;
+  const w = maxX - minX + 2, d = maxZ - minZ + 2;
+  const s = Math.abs(Math.sin(st.yaw * RAD)), c = Math.abs(Math.cos(st.yaw * RAD)), tilt = st.tilt * RAD;
+  const width = w * c + d * s, height = (w * s + d * c) * Math.sin(tilt) + (maxY - minY) * Math.cos(tilt);
+  st.fx = (minX + maxX) / 2;
+  st.fz = (minZ + maxZ) / 2;
+  st.fy = (minY + maxY) / 2;
+  st.zoom = Math.min(CAM.zoomMax, 2 * CAM.viewHalf / (st.padding * Math.max(width / aspect, height)));
+}
+
+function stepFocus(st, dt, aspect) {
+  if (st.overview) return fitValley(st, aspect);
+  const f = st.flight;
+  if (f) {
+    const k = 1 - Math.exp(-CAM.flightSpeed * dt);
+    st.fx += (f.x - st.fx) * k;
+    st.fz += (f.z - st.fz) * k;
+    st.zoom *= (f.zoom / st.zoom) ** k;
+    if (Math.hypot(f.x - st.fx, f.z - st.fz, f.zoom - st.zoom) < 0.001) {
+      st.fx = f.x; st.fz = f.z; st.zoom = f.zoom; st.flight = null;
+    }
+  }
+  const y = st.heightAt(st.fx, st.fz);
+  st.fy += (y - st.fy) * (1 - Math.exp(-CAM.riseSpeed * dt));
+}
+
+/** รัศมีโลกที่อาจอยู่ในจอ รวมส่วนที่ยื่นเข้ามาจากด้านบนเมื่อมองเฉียง */
+export function viewRadius(st, aspect) {
+  const half = CAM.viewHalf / st.zoom, tilt = st.tilt * RAD, b = st.bounds;
+  const rise = Math.max(Math.abs((b.maxY ?? 0) - st.fy), Math.abs((b.minY ?? 0) - st.fy));
+  const width = Math.max(st.fx - b.minX, b.maxX - st.fx) + 2, depth = Math.max(st.fz - b.minZ, b.maxZ - st.fz) + 2;
+  const screen = Math.hypot(half * aspect, half / Math.sin(tilt) + rise / Math.tan(tilt), rise);
+  return Math.min(screen, Math.hypot(width, depth, rise));
+}
+
+/** ปรับบัฟเฟอร์และเงาตามโหมดภาพ แล้วคืนสัดส่วนจอให้กล้อง */
+export function resizeViewport(canvas, renderer, shadow, crisp) {
+  const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, div = crisp ? 1 : RES.pixelDiv;
+  renderer.setPixelRatio(crisp ? Math.min(window.devicePixelRatio || 1, RES.maxDpr) : 1);
+  renderer.setSize(Math.max(1, Math.floor(w / div)), Math.max(1, Math.floor(h / div)), false);
+  canvas.style.imageRendering = crisp ? 'auto' : 'pixelated';
+  const size = crisp ? RES.shadowCrisp : RES.shadowPixel;
+  if (shadow.mapSize.x !== size) {
+    shadow.mapSize.set(size, size);
+    shadow.map?.dispose();
+    shadow.map = null;
+  }
+  return w / h;
 }
 
 /** เลื่อนตามการลากบนจอ dx,dy พิกเซล */
@@ -48,6 +105,8 @@ function bindMouse(el, st) {
   });
   el.addEventListener('wheel', (e) => {
     e.preventDefault();
+    st.flight = null;
+    st.overview = false;
     st.zoom = clamp(st.zoom * (e.deltaY < 0 ? CAM.wheelStep : 1 / CAM.wheelStep), CAM.zoomMin, CAM.zoomMax);
   }, { passive: false });
 }
@@ -113,7 +172,8 @@ export function createCameraRig(element, opts = {}) {
   const camera = new OrthographicCamera(-1, 1, 1, -1, CAM.near, CAM.far), held = new Set();
   const tiltIdx = Math.max(0, CAM.tilts.indexOf(opts.tilt ?? CAM.tilts[0]));
   const st = {
-    fx: 0, fz: 0, yaw: opts.yaw ?? CAM.yawDefault, tilt: CAM.tilts[tiltIdx], tiltIdx, zoom: opts.zoom ?? CAM.zoomDefault,
+    fx: 0, fy: 0, fz: 0, yaw: opts.yaw ?? CAM.yawDefault, tilt: CAM.tilts[tiltIdx], tiltIdx, zoom: opts.zoom ?? CAM.zoomDefault,
+    heightAt: opts.heightAt ?? (() => 0), flight: null, overview: false, padding: CAM.overviewPad,
     bounds: { minX: -1e4, maxX: 1e4, minZ: -1e4, maxZ: 1e4 },
   };
   element.style.touchAction = 'none';
@@ -122,8 +182,20 @@ export function createCameraRig(element, opts = {}) {
   bindKeys(st, held);
   return {
     camera, state: st,
-    update(dt, aspect) { stepKeys(st, held, dt); applyCamera(camera, st, aspect); },
+    update(dt, aspect) { stepKeys(st, held, dt); stepFocus(st, dt, aspect); applyCamera(camera, st, aspect); },
     setBounds(b) { st.bounds = b; },
-    focus(x, z) { st.fx = x; st.fz = z; },
+    focus(x, z) {
+      st.overview = false; st.flight = null;
+      st.fx = x; st.fz = z; st.fy = st.heightAt(x, z);
+    },
+    setOverview(on, { padding = CAM.overviewPad } = {}) {
+      if (on) { st.padding = padding; st.flight = null; }
+      else if (st.overview) st.flight = { x: st.fx, z: st.fz, zoom: opts.zoom ?? CAM.zoomDefault };
+      st.overview = !!on;
+    },
+    flyTo(x, z, zoom = st.zoom) {
+      st.overview = false;
+      st.flight = { x, z, zoom: clamp(zoom, CAM.zoomMin, CAM.zoomMax) };
+    },
   };
 }

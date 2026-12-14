@@ -1,12 +1,13 @@
 // buildMenu.js — ลิ้นชักสร้างด้านล่าง (แบบ ข) + โหมดเลือกช่อง : แท็บ 7 หมวด · การ์ดอาคารพร้อมราคาและ "ใช้ทำอะไร" · อาคารที่ยังล็อกแสดงจางพร้อมเงื่อนไขปลด
 // อ่านโลกผ่าน buildWorldSummary / placementMask · เปลี่ยนโลกผ่าน deps.run(command) เท่านั้น · ไฮไลต์ช่อง วงรัศมี และเงาอาคารวาดโดย render ผ่าน deps.setOverlay (2D หรือ 3D)
+// createCampPicker = แถบเลือกจุดตั้งแคมป์ของหุบเขาใหญ่ (ก่อนโลกเริ่มเดิน) ใช้ชั้นไฮไลต์และการแตะซ้ำแบบเดียวกัน
 // เลือกช่อง : แตะช่องเขียวครั้งแรก = เลือก (ทอง + วงรัศมี) · แตะช่องเดิมซ้ำ = วาง · Esc หรือคลิกขวา = ยกเลิก
 import { BUILDINGS, RESOURCES, START, WORK_ZONE } from '../sim/gameDb.js';
-import { buildWorldSummary, homeMoveMask, placementBlock, placementMask, siteCard, zoneMask } from '../sim/summary.js';
+import { buildWorldSummary, campSight, campStartMask, homeMoveMask, placementBlock, placementMask, siteCard, zoneMask } from '../sim/summary.js';
 import { neighbor } from '../sim/map.js';
 import { buildingIconUrl, icon } from '../../assets/icons/icons.js';
 import { el, zoneLabel } from './modal.js';
-import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, PLACE_BLOCK, REASON_TEXT, REASON_UNKNOWN } from './strings.js';
+import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, CAMP_PICK_UI, PLACE_BLOCK, REASON_TEXT, REASON_UNKNOWN } from './strings.js';
 
 /** หมวดของอาคารแต่ละชนิดในลิ้นชัก (คัมภีร์หัวข้อ 13 รอบ 3) · ที่เดียวของโปรเจกต์ · ไม่อยู่ในตาราง = หมวดส่วนกลาง
  *  รายการการ์ดอ่านจาก BUILDINGS ของ sim : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
@@ -167,7 +168,7 @@ export function createBuildMenu(root, deps) {
   }
 
   function render() {
-    launcher.hidden = S.open;
+    launcher.hidden = S.open || deps.getWorld().pickingCamp;   // ยังไม่มีหมู่บ้าน : ยังสร้างอะไรไม่ได้
     drawer.hidden = !S.open;
     document.body.classList.toggle(DRAWER_CLASS, S.open);
     showHint();
@@ -282,4 +283,57 @@ export function createBuildMenu(root, deps) {
   zoneCancel.addEventListener('click', () => exitZone(''));
   render();
   return { tick, handleTile, cancelPlacing, toggle, escape, preview, focus, editZone, moveHome, isPlacing: () => !!S.sel || !!S.edit };
+}
+
+// ====================== เลือกจุดตั้งแคมป์ (โลกที่ w.pickingCamp) ======================
+/** ของในระยะเห็นของช่องที่เลือก + คำเตือนเมื่อขาดป่าหรือดินเหนียว */
+function sightText(w, idx) {
+  const { forest, clay } = campSight(w, idx);
+  return [CAMP_PICK_UI.sight(forest, clay), !forest && CAMP_PICK_UI.noForest, !clay && CAMP_PICK_UI.noClay].filter(Boolean).join(' · ');
+}
+
+/** createCampPicker(root, { getWorld(), run(cmd) → result, setOverlay(o), goTo(idx), overview(on), onSettled(idx) }) → { start(), handleTile(tile), clear() }
+ *  start = เปิดแถบและไฮไลต์ช่องที่ตั้งได้ · แตะช่องเขียว = เลือก · แตะซ้ำหรือกดปุ่ม = settle_camp แล้วปิดแถบ · clear = ยกเลิกช่องที่เลือก */
+export function createCampPicker(root, deps) {
+  const S = { sel: -1, mask: null }, bar = el('div', 'place-hint panel'), text = el('div'), spots = el('div', 'row'), acts = el('div', 'row');
+  const button = (cls, label, onClick) => { const b = el('button', cls, label); b.type = 'button'; b.addEventListener('click', onClick); return b; };
+  const settleBtn = button('btn primary', CAMP_PICK_UI.settle, settle);
+  bar.hidden = true;
+  acts.append(button('btn', CAMP_PICK_UI.overview, () => deps.overview(true)), settleBtn);
+  for (const row of [spots, acts]) Object.assign(row.style, { justifyContent: 'center', flexWrap: 'wrap', marginTop: '6px' });
+  bar.append(text, spots, acts);
+  root.append(bar);
+
+  function paint(msg) {
+    text.textContent = msg || (S.sel >= 0 ? sightText(deps.getWorld(), S.sel) : CAMP_PICK_UI.head);
+    settleBtn.hidden = S.sel < 0;
+    deps.setOverlay({ building: START.hub, mask: S.mask, sel: S.sel, radii: [START.visionRadius] });
+  }
+
+  function select(idx) { S.sel = idx; paint(); }
+
+  function settle() {
+    const tile = S.sel, r = deps.run({ type: 'settle_camp', tile });
+    if (!r.ok) return paint(REASON_TEXT[r.reason] || REASON_UNKNOWN);
+    bar.remove();
+    deps.setOverlay();
+    deps.onSettled(tile);
+  }
+
+  function start() {
+    const w = deps.getWorld();
+    S.mask = campStartMask(w);
+    spots.replaceChildren(...buildWorldSummary(w).campSpots.map((s) => button('btn', CAMP_PICK_UI.spots[s.kind] || s.kind, () => { select(s.tile); deps.goTo(s.tile); })));
+    bar.hidden = false;
+    paint();
+  }
+
+  function handleTile(tile) {
+    if (tile.idx < 0) return;
+    if (!S.mask[tile.idx]) paint(REASON_TEXT.bad_camp);
+    else if (tile.idx === S.sel) settle();
+    else select(tile.idx);
+  }
+
+  return { start, handleTile, clear: () => select(-1) };
 }

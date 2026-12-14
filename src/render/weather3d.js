@@ -3,14 +3,14 @@
 // ค่าฤดูไล่ต่อเนื่องตามวันและนาทีของฤดู (ไม่กระโดดตอนขึ้นฤดูใหม่) → uniform ของ shader พื้น/อาคาร/ต้นไม้ (แปะต่อจาก shader เดิม) · อนุภาคเป็น Points ชุดเดียว คำนวณตำแหน่งใน shader
 // ผิวน้ำแม่น้ำเป็นระนาบเดียวยกขึ้นลง (พื้นที่สูงกว่าบังเองจึงได้แนวตลิ่งตามจริง) · น้ำท่วมสร้าง geometry ใหม่เฉพาะเมื่อรายการช่องท่วมเปลี่ยน (วันละครั้ง) แล้วขยับเฉพาะ y ระหว่างน้ำขึ้น/ลง
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, Euler, Float32BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry,
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, Euler, Float32BufferAttribute, Frustum, InstancedBufferAttribute, InstancedBufferGeometry,
   Matrix4, Mesh, MeshStandardMaterial, NormalBlending, PointLight, Points, Quaternion, ShaderMaterial, Vector3,
 } from '../../vendor/three.module.js';
 import { GAME_META, SEASONS } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, neighbor, tileHash } from '../sim/map.js';
 import { CAM } from './camera3d.js';
 import { mulberry32 } from './rig3d.js';
-import { TIER } from './terrain3d.js';
+import { TIER, tileTopY } from './terrain3d.js';
 import { CELL, TERRAIN_HOOK, TEX, WIND_HOOK, fieldMaterial } from './textures3d.js';
 
 // ====================== ค่าคงที่ภาพ (ที่เดียวของไฟล์) ======================
@@ -78,7 +78,7 @@ const num = (v) => v.toFixed(4);
 const vec3Hex = (hex) => { const c = new Color(hex); return `vec3(${num(c.r)}, ${num(c.g)}, ${num(c.b)})`; };
 const vec3Of = (a) => `vec3(${a.map(num).join(', ')})`;
 const centerOf = (t) => [t.px * S3, t.py * S3];
-const groundY = (t) => TIER.y[Math.min(TIER.y.length - 1, t.h)];
+const groundY = (t, map) => tileTopY(t, 1, map);
 const RIVER_Y = TIER.y[0];
 const CORNER = Array.from({ length: 6 }, (_, i) => { const a = ((60 * i - 30) * Math.PI) / 180; return [Math.cos(a), Math.sin(a)]; });
 
@@ -331,8 +331,8 @@ const rimPoint = (t, c) => { const [cx, cz] = centerOf(t); return { x: cx + c[0]
 /** จุดของผิวน้ำท่วมช่อง t (slot s) : กลางช่อง + มุม 6 + กลางขอบ 6 · ขอบเปียก (ติดช่องท่วมพื้นระดับเดียวกัน หรือติดลำน้ำ) = ยกเต็ม · ขอบแห้ง = ยกน้อย (edgeGain / cornerGain)
  *  จุดที่ใช้ร่วมกับช่องท่วมข้างเคียงใช้ระดับน้ำเฉลี่ยของทุกช่องที่แตะจุดนั้น (ผิวน้ำต่อกันสนิทแม้น้ำขึ้นไม่พร้อมกัน) */
 function floodPoints(map, t, s, slotOf) {
-  const [cx, cz] = centerOf(t), g = groundY(t), near = CORNER.map((_, e) => neighbor(map, t, e));
-  const joined = near.map((n) => (n && slotOf.has(n.idx) && groundY(n) === g ? slotOf.get(n.idx) : -1));
+  const [cx, cz] = centerOf(t), g = groundY(t, map), near = CORNER.map((_, e) => neighbor(map, t, e));
+  const joined = near.map((n) => (n && slotOf.has(n.idx) && groundY(n, map) === g ? slotOf.get(n.idx) : -1));
   const river = near.map((n) => !!n && n.type === TILE_TYPE.stream), wet = near.map((_, e) => joined[e] >= 0 || river[e]);
   const corner = CORNER.map((c, i) => { const a = (i + 5) % 6; return { x: cx + c[0], z: cz + c[1], gain: wet[a] && wet[i] ? 1 : WATER.flood.cornerGain, slots: [s, joined[a], joined[i]] }; });
   const mid = CORNER.map((c, e) => { const q = CORNER[(e + 1) % 6]; return { x: cx + (c[0] + q[0]) / 2, z: cz + (c[1] + q[1]) / 2, gain: wet[e] ? 1 : WATER.flood.edgeGain, slots: [s, joined[e], -1] }; });
@@ -415,7 +415,7 @@ function precipShaders() {
   const [r, s, d] = KINDS.map(glslKind);
   const vertex = `
 attribute vec4 aSeed; attribute float aKind;
-uniform float uTime; uniform vec3 uCenter; uniform float uHalf; uniform vec3 uAmt; uniform float uPx;
+uniform float uTime; uniform vec3 uCenter; uniform float uPeak; uniform float uHalf; uniform vec3 uAmt; uniform float uPx;
 varying float vKind; varying float vArt; varying float vAlpha; varying vec3 vTint;
 vec4 pick(vec4 a, vec4 b, vec4 c, float k) { return k < 0.5 ? a : k < 1.5 ? b : c; }
 void main() {
@@ -424,9 +424,12 @@ void main() {
   vKind = aKind; vArt = sz.x; vAlpha = sz.z; vTint = aKind < 0.5 ? ${r.c} : aKind < 1.5 ? ${s.c} : ${d.c};
   if (aSeed.w >= amt) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
   float span = 2.0 * uHalf, sp = 0.75 + 0.5 * fract(aSeed.x * 7.13 + aSeed.y * 3.1);
-  float y = sz.w + sz.y * fract(aSeed.z - uTime * m.x * sp / sz.y);
+  float height = sz.y + (aKind < 1.5 ? uPeak : 0.0);
+  float y = sz.w + height * fract(aSeed.z - uTime * m.x * sp / height);
   vec2 xz = aSeed.xy * span + m.yz * uTime * sp + m.w * vec2(sin(uTime * 1.3 + aSeed.x * 40.0), cos(uTime * 1.1 + aSeed.y * 40.0));
-  xz = uCenter.xz + (fract((xz - uCenter.xz) / span + 0.5) - 0.5) * span;
+  vec2 eye = vec2(viewMatrix[0][2], viewMatrix[2][2]) / max(viewMatrix[1][2], 0.01);
+  vec2 center = uCenter.xz + (y - uCenter.y) * eye;
+  xz = center + (fract((xz - center) / span + 0.5) - 0.5) * span;
   gl_Position = projectionMatrix * viewMatrix * vec4(xz.x, y, xz.y, 1.0);
   gl_PointSize = sz.x * uPx;
 }`;
@@ -456,13 +459,25 @@ function createPrecip(scene) {
   g.setAttribute('position', new Float32BufferAttribute(new Float32Array(total * 3), 3));
   g.setAttribute('aSeed', new Float32BufferAttribute(seed, 4));
   g.setAttribute('aKind', new Float32BufferAttribute(kind, 1));
-  const uni = { uTime: { value: 0 }, uCenter: { value: new Vector3() }, uHalf: { value: 1 }, uAmt: { value: new Vector3() }, uPx: { value: 1 }, uLit: { value: 1 } };
+  const uni = { uTime: { value: 0 }, uCenter: { value: new Vector3() }, uPeak: { value: 0 }, uHalf: { value: 1 }, uAmt: { value: new Vector3() }, uPx: { value: 1 }, uLit: { value: 1 } };
   const { vertex, fragment } = precipShaders();
   const pts = new Points(g, new ShaderMaterial({ uniforms: uni, vertexShader: vertex, fragmentShader: fragment, transparent: true, depthWrite: false }));
   pts.frustumCulled = false;
   pts.renderOrder = PARTICLE.order;
   scene.add(pts);
-  return { pts, uni };
+  return { pts, uni, projection: new Matrix4(), frustum: new Frustum() };
+}
+
+/** หายอดสูงสุดจากกล่อง Chunk ที่ตัดกับจอ กล้องอาจมองเห็นเขาสูงแม้โฟกัสอยู่ที่ราบ */
+function precipPeak(pr, view) {
+  const { camera, state } = view.rig;
+  pr.frustum.setFromProjectionMatrix(pr.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  let peak = Math.max(0, state.fy);
+  for (const mesh of view.terrainChunks) {
+    const box = mesh.geometry.boundingBox;
+    if (mesh.visible && box.max.y > peak && pr.frustum.intersectsBox(box)) peak = box.max.y;
+  }
+  return peak;
 }
 
 /** วางกล่องอนุภาครอบจุดมอง (ขนาดตามซูม) · uPx = พิกเซลบัฟเฟอร์ต่อพิกเซลภาพ (โหมด pixel = 1 · crisp = DPR × 2) */
@@ -472,7 +487,8 @@ function aimPrecip(pr, view, ch, time) {
   pr.pts.visible = on;
   if (!on) return;
   u.uTime.value = time;
-  u.uCenter.value.set(st.fx, 0, st.fz);
+  u.uCenter.value.set(st.fx, st.fy, st.fz);
+  u.uPeak.value = precipPeak(pr, view);
   u.uHalf.value = (CAM.viewHalf / st.zoom) * Math.hypot(aspect, 1 / Math.sin((st.tilt * Math.PI) / 180)) * PARTICLE.box;
   u.uAmt.value.set(ch.rainfall, ch.snowfall, ch.dust * PARTICLE.dustShare);
   u.uPx.value = Math.max(1, Math.round((el.height / cssH) * 2));

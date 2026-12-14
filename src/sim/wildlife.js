@@ -5,7 +5,7 @@
 // w.forest = { young: { [tile]: [วันโต] } (กล้า ต้นเล็ก ต้นรุ่น) · stumps: { [tile]: [วันที่ตัด] } · fallen: { [tile]: [{ units, tier }] } (ต้นที่ล้มแล้วยังไม่ตัดท่อน) · ground: { [tile]: { res: n } } (ท่อนไม้ ซากกวาง ยังไม่มีคนแบก) }
 // กวาง ต้นไม้ และของที่นอนบนพื้นยังเป็นธรรมชาติ ไม่นับใน ledger : ledger.gathered นับตอนคนหยิบขึ้นบ่า
 import { FISHING, FORESTRY, GAME_META, HUNT, LICK, NATURE, OLD_GROWTH, PROSPECT, SEASONS, START, UNITS, WILDLIFE, BUILDINGS, WORK_ZONE } from './gameDb.js';
-import { canStep, cliffFace, findRoute, hasSite, hexDist, isRim, isWalkable, neighbor, reachFromStart } from './map.js';
+import { canStep, cliffFace, findRoute, hasSite, hexDist, isRim, isWalkable, neighbor, reachFromStart, tilesWithin } from './map.js';
 import { clockOf, rand, randInt } from './state.js';
 import { consumeAt, isDone, ledgerAdd, natureOf, rawWanted, release, reserveRoom, roomFor } from './sites.js';
 import { fieldAt } from './fields.js';
@@ -425,17 +425,14 @@ const inZone = (site, idx) => !(site.zone && site.zone.length) || site.zone.incl
 
 /** ช่องในรัศมีงานของอาคาร (เห็นแล้ว · ผ่าน keep) · zoned = ตัดช่องนอกเขตทำงานของอาคารออก (inZone) */
 function tilesAround(w, site, keep, zoned = false) {
-  const c = w.map.tiles[site.tile], r = BUILDINGS[site.type].workRadius, out = [];
-  for (const t of w.map.tiles) if (w.vis[t.idx] === 1 && hexDist(t, c) <= r && (!zoned || inZone(site, t.idx)) && keep(t)) out.push(t.idx);
-  return out;
+  const near = tilesWithin(w.map, w.map.tiles[site.tile], BUILDINGS[site.type].workRadius);
+  return near.filter((t) => w.vis[t.idx] === 1 && (!zoned || inZone(site, t.idx)) && keep(t)).map((t) => t.idx);
 }
 
 /** ต้นไม้โตเต็มและกล้าในรัศมีงานของอาคาร s (นับทุกช่อง ไม่ดูหมอก) */
 export function treesNear(w, s) {
-  const c = w.map.tiles[s.tile], r = BUILDINGS[s.type].workRadius, young = forestOf(w).young;
-  let n = 0;
-  for (const t of w.map.tiles) if (hexDist(t, c) <= r) n += (w.trees[t.idx] || 0) + (young[t.idx] ? young[t.idx].length : 0);
-  return n;
+  const young = forestOf(w).young;
+  return tilesWithin(w.map, w.map.tiles[s.tile], BUILDINGS[s.type].workRadius).reduce((n, t) => n + (w.trees[t.idx] || 0) + lenAt(young, t.idx), 0);
 }
 
 /** จำนวนงานของคนอื่นที่จองช่องนี้อยู่ (ชนิด kind · step ตาม filter) */

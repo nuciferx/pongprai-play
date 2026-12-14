@@ -7,7 +7,7 @@ import { forestSnapshot, mineView, wildlifeSnapshot, zoneList, zoneMask } from '
 import { waterShort, weatherToday } from './hazards.js';
 import { farmTask, fieldKind, gardenAction, gardenKeepers, gardenView, hasGarden, paddyView } from './fields.js';
 import { appealOf } from './life.js';
-import { reachFromStart } from './map.js';
+import { campStartMask, reachFromStart, tilesWithin } from './map.js';
 import { blockedBy, campInfo, canPlace, isFireSite, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, roomFor, storageCapOf, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress, siteBeds } from './sites.js';
 
 const publicClock = (w) => {
@@ -64,6 +64,7 @@ export function buildRenderSnapshot(w) {
     forest: forestSnapshot(w),   // H13 : กล้า (ระยะโต) ตอ ต้นที่ล้ม ท่อนไม้ ซากกวาง ต่อช่องที่เห็น · ต้นโตเต็มอยู่ใน trees
     trees: w.trees, oldTrees: w.oldTrees, oldTier: w.oldTier, rocks: w.rocks, cover: w.cover, wear: w.wear, vis: w.vis,
     rev: { ...w.rev }, hasCrossing: hasCrossing(w),
+    pickingCamp: !!w.pickingCamp, campSpots: w.map.campSpots || [],   // กำลังเลือกจุดตั้งแคมป์ · ทำเลแนะนำ [{ tile, kind }]
   };
 }
 
@@ -164,6 +165,7 @@ const seasonAhead = (w, n) => SEASONS[(clockOf(w).seasonIndex + n) % SEASONS.len
  *  ไฟดับ : มีกองไฟที่เสร็จแล้วแต่ไม่มีฟืนสักกอง (กลางวันพักไฟไม่นับ) · อาหาร < 2 วัน · คนไม่มีเตียงเมื่อฤดูถัดไปคือฤดูหนาว · โอ่งไม่พอเมื่อฤดูนี้หรือถัดไปคือฤดูแล้ง · ศัตรูอยู่ในช่องที่มองเห็น
  *  stalled : งานก่อสร้างรอของที่ไม่มีใครทำ { building, res, why, from } (ทีละแถวต่อ site) · short_hands : อาคารที่ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนั้น { roles } (ผู้ใหญ่ไม่พอ) */
 function warningsOf(w, foodDays) {
+  if (w.pickingCamp) return [];   // ยังไม่มีหมู่บ้านให้เตือน
   const out = [], fires = w.sites.filter((s) => isDone(s) && !s.cancelled && isFireSite(s));
   if (fires.length && !fires.some(fireHasFuel)) out.push({ kind: WARNING.fireOut, tile: fires[0].tile });
   if (w.people.length && foodDays < FOOD_WARN_DAYS) out.push({ kind: WARNING.foodLow });
@@ -223,13 +225,21 @@ export function buildWorldSummary(w) {
     foodDays: need > 0 ? stock.food / need : 0, beds: bedsOf(w), fire: fireOf(w),
     stage: { id: stageDef.id, name: stageDef.name, goals: goalRows(w, { year: clock.year, pop: pop.total, stock }) },
     unlocked: unlockedOf(w), selfBuilt: !HOMES.playerPlaces, expandStop: !!w.expandStop, shelterFirst: !shelterReady(w), warnings: warningsOf(w, need > 0 ? stock.food / need : 0), threats: threatsOf(w), tribe: tribeOf(w), history: historyOf(w),
-    extinct: w.people.length === 0,
+    extinct: !w.pickingCamp && w.people.length === 0,
+    mapV: w.mapV, pickingCamp: !!w.pickingCamp, campSpots: w.map.campSpots || [],
     appeal: appealOf(w),   // ความน่าอยู่ : { chance (โอกาสคนย้ายเข้าต่อฤดู 0..1), factors [{ key: base|food|jobs|tribe|townhall|stage, value, add }], blocked: beds|food|null, freeBeds, foodDays }
   };
 }
 
 // ====================== วางและการ์ด ======================
 export { zoneMask };   // มาสก์ช่องที่คำสั่ง work_zone ของอาคารรับ (UI ไม่ import wildlife.js ตรง)
+export { campStartMask };   // มาสก์ช่องที่คำสั่ง settle_camp รับ (map.js)
+
+/** ของในระยะเห็นเริ่มต้นถ้าตั้งแคมป์ที่ช่อง tile (นับฝั่งเดียวกัน) : จำนวนช่องป่า (ไม้ ฟืน) และตลิ่ง (ดินเหนียว) */
+export function campSight(w, tile) {
+  const c = w.map.tiles[tile], seen = tilesWithin(w.map, c, START.visionRadius).filter((t) => t.side === c.side), count = (type) => seen.filter((t) => t.type === type).length;
+  return { forest: count('forest'), clay: count('lowland') };
+}
 
 /** ช่องที่วางอาคารนี้ได้ : 1 = วางได้ · 0 = ไม่ได้ (ใช้ไฮไลต์ตอนเลือกช่อง) · ชนิดอาคารผิด = ทั้งแผนที่เป็น 0 */
 export function placementMask(w, building) {

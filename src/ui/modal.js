@@ -150,37 +150,61 @@ export function showExtinct(modal, clock, onRestart, onExport) {
 }
 
 // ====================== หน้าเริ่มเกม ======================
-function seedForm(onNew, replaces) {
-  const form = el('div', 'start-new'), input = el('input', 'seed-input'), err = el('div', 'note', ''), row = el('div', 'row');
+/** แถวเลือกขนาดแผนที่ : onPick(mapV) เมื่อเปลี่ยน · คืน { row, hint } ที่ตรงกับ mapV ที่เลือก */
+function worldPicker(current, onPick) {
+  const row = el('div', 'tabs row'), hint = el('div', 'muted'), buttons = new Map();
+  const choose = (mapV) => {
+    for (const [v, b] of buttons) { b.classList.toggle('on', v === mapV); b.setAttribute('aria-pressed', String(v === mapV)); }
+    hint.textContent = START_UI.worlds[mapV].hint;
+    onPick(mapV);
+  };
+  for (const [key, world] of Object.entries(START_UI.worlds)) {
+    const b = el('button', '', world.name), mapV = Number(key);
+    b.type = 'button';
+    b.addEventListener('click', () => choose(mapV));
+    buttons.set(mapV, b);
+    row.append(b);
+  }
+  choose(current);
+  return { row, hint };
+}
+
+/** เริ่มหมู่บ้านใหม่ : ขนาดแผนที่ + เลข seed · saved = mapV ของโลกที่มีเซฟอยู่ (เตือนว่าจะเขียนทับเฉพาะโลกนั้น) */
+function seedForm(onNew, world, saved) {
+  const form = el('div', 'start-new'), input = el('input', 'seed-input'), err = el('div', 'note', ''), row = el('div', 'row'), replace = el('div', 'muted');
+  let mapV = world;
+  const picker = worldPicker(world, (v) => { mapV = v; replace.textContent = saved.includes(v) ? START_UI.replaceNote(START_UI.worlds[v].name) : ''; });
   input.type = 'text';
   input.inputMode = 'numeric';
   input.placeholder = START_UI.seedHint;
   input.setAttribute('aria-label', START_UI.seedLabel);
-  const go = () => { err.textContent = onNew(input.value) ? '' : START_UI.seedBad; };
+  const go = () => { err.textContent = onNew(input.value, mapV) ? '' : START_UI.seedBad; };
   const btn = el('button', 'btn primary', START_UI.newGame);
   btn.type = 'button';
   btn.addEventListener('click', go);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   row.append(input, btn);
-  form.append(el('label', 'muted', START_UI.seedLabel), row, err);
-  if (replaces) form.append(el('div', 'muted', START_UI.replaceNote));
+  form.append(el('label', 'muted', START_UI.worldLabel), picker.row, picker.hint, el('label', 'muted', START_UI.seedLabel), row, err, replace);
   return form;
 }
 
-/** หน้าเริ่มเกม (ปิดเองไม่ได้) : save = { status: 'none' | 'ok' | 'stale' | 'broken', tick?, people?, version? } · onResume() · onNew(seedText) → จริง = เริ่มแล้ว · เท็จ = เลขไม่ถูก (หน้านี้แจ้งเอง) */
-export function showStart(modal, save, { onResume, onNew }) {
-  const body = el('div', 'page start');
-  body.append(el('p', 'muted', START_UI.subtitle));
-  if (save.status === 'stale') body.append(el('div', 'note', START_UI.stale(save.version)));
-  if (save.status === 'broken') body.append(el('div', 'note', START_UI.broken));
-  if (save.status === 'ok') {
-    const resume = el('button', 'btn primary big', START_UI.resume), d = dateOfTick(save.tick);
-    resume.type = 'button';
-    resume.addEventListener('click', onResume);
-    body.append(resume, el('p', 'muted', START_UI.resumeInfo(CHRONICLE_UI.date(d), save.people)));
-  }
-  body.append(seedForm(onNew, save.status === 'ok'));
-  if (save.cloud) body.append(el('p', 'muted', START_UI.cloudNote));
+/** เซฟหนึ่งโลกบนหน้าเริ่ม : เล่นต่อได้ = ปุ่ม + วันที่และจำนวนคน · คนละรุ่นหรือเสีย = ข้อความแจ้ง · ไม่มีเซฟ = ว่าง */
+function saveEntry(save, onResume) {
+  const world = START_UI.worlds[save.mapV].name;
+  if (save.status === 'stale') return [el('div', 'note', START_UI.stale(world, save.version))];
+  if (save.status === 'broken') return [el('div', 'note', START_UI.broken(world))];
+  if (save.status !== 'ok') return [];
+  const resume = el('button', 'btn primary big', START_UI.resumeWorld(world));
+  resume.type = 'button';
+  resume.addEventListener('click', () => onResume(save.mapV));
+  return [resume, el('p', 'muted', save.picking ? START_UI.resumePicking : START_UI.resumeInfo(CHRONICLE_UI.date(dateOfTick(save.tick)), save.people))];
+}
+
+/** หน้าเริ่มเกม (ปิดเองไม่ได้) : info = { saves: [{ mapV, status: 'none' | 'ok' | 'stale' | 'broken', tick?, people?, picking?, version? }], world (mapV ที่เลือกไว้ก่อน), cloud } · onResume(mapV) · onNew(seedText, mapV) → จริง = เริ่มแล้ว · เท็จ = เลขไม่ถูก (หน้านี้แจ้งเอง) */
+export function showStart(modal, info, { onResume, onNew }) {
+  const body = el('div', 'page start'), saved = info.saves.filter((s) => s.status === 'ok').map((s) => s.mapV);
+  body.append(el('p', 'muted', START_UI.subtitle), ...info.saves.flatMap((s) => saveEntry(s, onResume)), seedForm(onNew, info.world, saved));
+  if (info.cloud) body.append(el('p', 'muted', START_UI.cloudNote));
   modal.open(TITLE, body, null, true);
 }
 

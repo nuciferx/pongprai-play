@@ -1,9 +1,10 @@
 // world3d.js — มุมมอง 3D ของเกมจริง (เปิดด้วย ?view=3d) : interface เดียวกับ createIsoView
 // { render(snap, alpha, dtWorld), resize(), focusTile(idx), onTileClick(cb), setPlaceOverlay(o) } · พื้น/ต้นไม้/เวลาวันคืนจาก terrain3d · อาคารจาก buildings3d
 // อ่านโลกผ่าน snapshot เท่านั้น · อาคารหนึ่งหลัง = mesh เดียว สร้างใหม่เฉพาะเมื่อกุญแจ site เปลี่ยน
-import { AdditiveBlending, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
+import { AdditiveBlending, BufferGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
 import { BUILDINGS, GAME_META, WEAR } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, edgeIndex, hexDist, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
+import { CAM } from './camera3d.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
 import { FLAME_WHEN, MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createSowField, createWorkGear, fireSpot, gardenStand, isFire, isVillageFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields, windowGeometry } from './buildings3d.js';
 import { MODEL_SCALE, POSE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
@@ -14,6 +15,7 @@ import { createCampfire, createFlames, createWeather3d } from './weather3d.js';
 const VIEW = Object.freeze({ dragPx: 5, tilt: 40, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
 /** โหมดวางอาคาร (R3) : สีเส้นขอบช่อง ok = วางได้ · no = วางไม่ได้ (จาง) · cur = ช่องที่เลือกไว้ · เงาอาคาร ghostOk/ghostNo · inset lift = ย่อและยกเส้น */
 const PLACE = Object.freeze({ zone: '#6FE05A', zoneCan: '#56723F', zoneInset: 0.72, ok: '#B8F0A6', no: '#8A4A40', cur: '#F6D27A', ghostOk: '#A8FFA0', ghostNo: '#FF7A66', ghostOpacity: 0.6, inset: 0.9, lift: 0.07 });
+const BEACON = Object.freeze({ color: '#FFE190', height: 5, radius: 0.72, scaleMax: 4, pulse: 2.8 });
 const DAY_MIN = 24 * 60;
 /** ทางเดิน (snap.wear รายขอบ) : เริ่มเห็นจางๆ ที่ PATH.show (ต่ำกว่า WEAR.faint เพราะช่วงต้นเกมคนน้อย ขอบที่ใช้บ่อยสุดถึงค่านี้ราววันที่ 5–7) · เข้มและกว้างสุดที่ WEAR.packed
  *  ไม่ให้เป็นเส้นหกเหลี่ยม : ทางผ่านจุดแวะของแต่ละช่อง (กลางช่องเยื้องสุ่มคงที่ ±jitter) และโก่งข้าง ±bend · ความกว้างแกว่งตามระยะ (wobble) · ขอบรุ่ยไม่เท่ากัน (fray)
@@ -396,14 +398,21 @@ export function createWorld3dView(canvas) {
   // ---------- กล้อง / คลิก ----------
   function focusTile(idx) {
     const t = st.snap && st.snap.map.tiles[idx];
+    if (st.snap?.pickingCamp) return flyToTile(idx);
     if (t) view.rig.focus(...tileCenter(t));
+  }
+
+  function flyToTile(idx) {
+    const t = st.snap?.map.tiles[idx];
+    if (t) view.rig.flyTo(...tileCenter(t), zoom ?? CAM.zoomDefault);
   }
 
   /** ช่องที่ชี้ : ยิงรังสีใส่พื้น + อาคาร (ข้ามต้นไม้/หินที่เป็น instance) · เจออาคารใช้ช่องของ site นั้นเลย */
   function pickAt(clientX, clientY) {
     const r = canvas.getBoundingClientRect();
     raycaster.setFromCamera(new Vector2(((clientX - r.left) / r.width) * 2 - 1, -(((clientY - r.top) / r.height) * 2 - 1)), view.rig.camera);
-    const targets = view.scene.children.filter((o) => o.isMesh && !o.isInstancedMesh && o.visible && o.material.isMeshStandardMaterial);
+    const targets = view.terrainChunks.filter((m) => m.visible && raycaster.ray.intersectsBox(m.geometry.boundingBox));
+    for (const m of st.meshes.values()) if (m.visible) targets.push(m);
     const hit = raycaster.intersectObjects(targets, false)[0];
     if (!hit) return null;
     const map = st.snap.map, own = hit.object.userData.tile;
@@ -448,7 +457,7 @@ export function createWorld3dView(canvas) {
   /** สีเส้นต่อช่อง : แก้เขต = ร่างเขียวสด · ช่องที่รับได้เขียวหม่นกลืนหญ้า (zoneCan) · อื่น ๆ ไม่วาด · วางอาคาร = เขียว/แดง/ทอง */
   const gridColor = (o, snap) => {
     if (o.zone) { const d = new Set(o.zone.draft); return (t) => (snap.vis[t.idx] !== SEEN ? null : d.has(t.idx) ? lineRgb.zone : o.zone.mask[t.idx] ? lineRgb.zoneCan : null); }
-    return (t) => (snap.vis[t.idx] !== SEEN ? null : t.idx === o.sel ? lineRgb.cur : o.mask[t.idx] ? lineRgb.ok : lineRgb.no);
+    return (t) => (snap.vis[t.idx] !== SEEN ? null : t.idx === o.sel ? lineRgb.cur : o.mask[t.idx] ? lineRgb.ok : snap.pickingCamp ? null : lineRgb.no);
   };
 
   /** เส้นขอบทุกช่องที่มองเห็น : geometry เดียว สร้างใหม่เฉพาะเมื่อมาสก์ ช่องที่เลือก (หรือร่างเขต) หรือหมอกเปลี่ยน */
@@ -491,7 +500,7 @@ export function createWorld3dView(canvas) {
   }
 
   function setPlaceOverlay(o = {}) {
-    place.o = o.zone || (o.mask && o.building) ? o : null;   // { building, mask, sel } วางอาคาร · { zone: { mask, draft, site } } แก้เขตปลูก
+    place.o = o && (o.zone || (o.mask && o.building)) ? o : null;   // { building, mask, sel } วางอาคาร · { zone: { mask, draft, site } } แก้เขตปลูก
     if (!place.o) place.hover = -1;
   }
 
@@ -586,7 +595,9 @@ export function createWorld3dView(canvas) {
     st.mist.update(dt, st.time, minute);
   }
 
+  const beacons = createBeacons(view.scene);
   function syncPlace(snap) {
+    beacons.update(snap, view.rig.state.zoom, st.time);
     syncPaths(snap);
     syncLamps(snap);
     syncZones(snap);
@@ -599,21 +610,37 @@ export function createWorld3dView(canvas) {
   /** เริ่มครั้งแรก : ตั้งขนาด + โฟกัสที่จุดเริ่ม (map.start เหมือน 2D) */
   function firstFrame(snap) {
     view.resize();
-    view.setSnapshot(snap);
+    if (st.ready) {
+      syncSites({ sites: [] });
+      syncOres({});
+      syncCamps({});
+      st.sleepTick = -1;
+    }
+    zones.sig = paths.sig = lamps.sig = null;
+    st.ready = true;
+    if (view.rig.state.overview) return;
     const [fx, fy] = (new URLSearchParams(location.search).get(VIEW.focusParam) || '').split(',').map(Number), at = Number.isFinite(fy) ? { x: fx, y: fy } : snap.map.start;   // ?focus=x,y ใช้ถ่ายภาพ
     const start = snap.map.tiles.find((t) => t.x === at.x && t.y === at.y);
-    view.rig.focus(...tileCenter(start));
-    st.ready = true;
+    if (start) view.rig.focus(...tileCenter(start));
   }
 
-  function render(snap, alpha) {
+  function render(snap, alpha = 0) {
     const now = performance.now(), dt = Math.min(VIEW.maxDt, (now - st.last) / 1000 || 0);
     st.last = now;
-    st.snap = snap;
-    if (!st.ready) firstFrame(snap);
-    view.setSnapshot(snap);
-    const c = snap.clock;
-    const minute = (c.minute + alpha * GAME_META.minutesPerTick) % DAY_MIN;
+    // ใช้ snapshot ฝั่งภาพชุดเดียวกันตั้งแต่คลิก วางอาคาร ไปจนถึงอากาศ
+    const changed = st.snap?.map !== snap.map, picking = !!snap.pickingCamp;
+    if (changed || picking !== !!st.snap?.pickingCamp) {
+      place.sig = place.ghostKey = null;
+      place.hover = -1;
+      st.mistVis = -1;
+    }
+    st.snap = view.setSnapshot(snap);
+    if (!st.ready || changed) firstFrame(st.snap);
+    view.render(dt, () => updateScene(st.snap, alpha, dt));
+  }
+
+  function updateScene(snap, alpha, dt) {
+    const minute = snap.pickingCamp ? DAY_MIN / 2 : (snap.clock.minute + alpha * GAME_META.minutesPerTick) % DAY_MIN;
     st.look = view.setMinute(minute);
     weather.update(snap, alpha, dt);
     syncSites(snap);
@@ -628,16 +655,52 @@ export function createWorld3dView(canvas) {
     if (st.actors) st.actors.update(snap, alpha, st.time, st.look);
     lightLamps(snap);
     flames.update(dt, st.look);
-    view.render(dt);
   }
 
   return {
+    setOverview: (on) => view.rig.setOverview(on), flyToTile,
     render, resize: () => view.resize(), focusTile, stats: () => ({ ...view.stats(), actors: st.actors ? st.actors.count() : 0 }),
     onTileClick(cb) { st.clickCb = cb; },
     setPlaceOverlay,
     /** อาคารที่เปิดการ์ดอยู่ (null = ไม่มี) : วาดเส้นเขตทำงานเฉพาะของอาคารนี้ */
     setZoneSite(id) { zones.site = id ?? null; },
   };
+}
+
+/** เสาแสงปลายจางและวงแหวนที่ฐาน ใช้ geometry ร่วมกันทุกทำเล */
+function createBeacons(scene) {
+  const { color, height, radius, pulse, scaleMax } = BEACON;
+  const beam = new CylinderGeometry(0.16, radius * 0.7, height, 12, 1, true).translate(0, height / 2, 0);
+  const position = beam.attributes.position, colors = [];
+  for (let i = 0; i < position.count; i++) colors.push(1, 1, 1, 1 - position.getY(i) / height);
+  beam.setAttribute('color', new Float32BufferAttribute(colors, 4));
+  const ring = new RingGeometry(radius * 0.7, radius, 24).rotateX(-Math.PI / 2);
+  const base = { color, transparent: true, depthWrite: false, depthTest: false, side: DoubleSide };
+  const glow = new MeshBasicMaterial({ ...base, blending: AdditiveBlending, vertexColors: true });
+  const rim = new MeshBasicMaterial({ ...base, opacity: 0.96 });
+  const markers = new Map();
+  function update(snap, zoom, time) {
+    const spots = snap.pickingCamp ? snap.campSpots ?? [] : [];
+    for (const [id, m] of markers) {
+      if (spots.some((s) => s.tile === id)) continue;
+      scene.remove(m);
+      markers.delete(id);
+    }
+    glow.opacity = 0.52 + 0.14 * Math.sin(time * pulse);
+    for (const { tile } of spots) {
+      let m = markers.get(tile);
+      if (!m) {
+        m = new Mesh(ring, rim);
+        const shaft = new Mesh(beam, glow);
+        m.renderOrder = 8; shaft.renderOrder = 7;
+        m.add(shaft); scene.add(m); markers.set(tile, m);
+      }
+      const t = snap.map.tiles[tile], [x, z] = tileCenter(t);
+      m.position.set(x, groundOn(snap, t, x, z).y + PLACE.lift, z);
+      m.scale.setScalar(Math.min(scaleMax, Math.max(1, 0.5 / zoom)));
+    }
+  }
+  return { update };
 }
 
 // ====================== ที่นอนกลางแจ้ง · ไฟริมทาง ======================

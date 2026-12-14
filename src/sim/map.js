@@ -1,4 +1,4 @@
-// map.js — แผนที่ 48×48 ช่องหกเหลี่ยม (odd-r) : ค่าคงที่แผนที่ · เรขาคณิตหกเหลี่ยม · สร้างแผนที่จาก seed
+// map.js — แผนที่ช่องหกเหลี่ยม (odd-r) : V1 48×48 (หุบเขาเดิม) · V2 108×108 (หุบเขาใหญ่ มีจุดตั้งแคมป์ให้เลือก) : ค่าคงที่แผนที่ · เรขาคณิตหกเหลี่ยม · สร้างแผนที่จาก seed
 // import ได้เฉพาะ gameDb.js (ตาราง MOVE.blocked ใช้หา map.start)
 // Pure JS : 0 DOM · ไม่ import อะไรนอก src/sim · ช่องที่ได้ไม่มีพิกัดจอ (sx, sy, bottom) — ชั้นวาดเติมเอง · ความสึกของทางเก็บรายขอบใน w.wear
 // ช่องเรียงแบบแถวเหลื่อม (odd-r) : ช่อง (x,y) ในแถวคี่เลื่อนขวาครึ่งช่อง
@@ -21,6 +21,21 @@ export const BIOME_SHAPE = Object.freeze({
   salt_flat: { radius: 5, type: 'salt_flat', h: 1, minCamp: 12 },
 });
 export const BIOME_RIVERBANK = 'riverbank';
+/** แผนที่ V2 (หุบเขาใหญ่) : แม่น้ำกว้าง riverWidth ช่อง ไหลเลี้ยว (ความชันรวมของคลื่น < 1 ช่อง/แถว ช่องน้ำจึงต่อกันเสมอ) · ภูเขาลูกละมุมของหุบเขา ฝั่งละ 2 · หน่วย = ช่อง
+ *  bank = แอ่งริมน้ำเป็นช่วง ๆ (noise ตามแนวน้ำ > bankCut) กว้าง bankWidth · slope = ไหล่เขาป่าไม้กว้าง slopeWidth ล้อมเชิงเขาเป็นช่วงมุม (สัดส่วน slopeShare · ช่วงที่เหลือเป็นตีนผาเปล่าให้ทางธรรมชาติ)
+ *  forestShare = ป่าทั้งแผนที่ (รวมไหล่เขา) · blobs = ก้อนภูมิประเทศอื่นต่อฝั่ง [ชนิด, รัศมีต่ำสุด, สูงสุด, จำนวน] · groves = ป่าบนที่ราบต่อฝั่ง [รัศมีต่ำสุด, สูงสุด, จำนวน]
+ *  groveBank = ป่าฝั่งบ้านห่างน้ำได้ไม่เกินนี้ : ไม้กับดินเหนียวต้องเห็นพร้อมกันจากจุดตั้งแคมป์ (ไม่มีไม้ในระยะเห็น = หนาวตายฤดูหนาวแรก) */
+export const MAP_V2 = Object.freeze({
+  size: 108, riverBase: 0.54, riverAmp1: 8, riverFreq1: 0.055, riverAmp2: 3.5, riverFreq2: 0.12, riverWidth: [2, 3], riverCell: 11,
+  bankCell: 8, bankCut: 0.42, bankWidth: [1, 4], noiseCell: 7, bump: 0.74, edgeNoise: 0.5, tries: 400,
+  mountain: { radius: [10, 14], tallRadius: [13, 14], edge: 3, river: 7, gap: 6 }, slopeWidth: [2, 4], slopeShare: 0.56, knoll: 0.42,
+  forestShare: 0.11, groves: [7, 10, 3], groveBank: 4, blobs: [['upland', 6, 8, 2], ['marsh', 4, 6, 1], ['salt_flat', 4, 5, 1]],
+});
+/** ชั้นของภูเขา V2 : ฐานกว้างขึ้น ยอดเล็กลง (รูปเดียวกับ MOUNTAIN.rings) */
+const RINGS_V2 = Object.freeze([[0.09, 'peak', 7], [0.2, 'peak', 6], [0.33, 'peak', 5], [0.48, 'peak', 4], [0.76, 'cave', 3], [1, 'cave', 2]]);
+/** จุดตั้งแคมป์เด่น V2 : edge = ห่างขอบแผนที่ขั้นต่ำ · gap = ห่างกันขั้นต่ำ (ลดลงทีละน้อยถ้าหาไม่ครบ) · need = ระยะสูงสุดถึงของจำเป็น (ช่อง) เรียงจากเข้มไปผ่อน
+ *  ดินเหนียว (lowland) และป่าต้องอยู่ในระยะเห็นเริ่มต้นเสมอ (START.visionRadius 6) : ไม่เห็นดินเหนียว = ขยายแคมป์ เตาเผา บ้านไม้ ค้างทั้งหมด · ไม่เห็นป่า = ไม่มีฟืน · ภูเขาไกลขึ้นได้ */
+export const CAMP_SPOT = Object.freeze({ edge: 4, gap: 14, minGap: 8, needs: [{ lowland: 5, forest: 5, cave: 24 }, { lowland: 5, forest: 5 }, { lowland: 6, forest: 6 }] });
 /** ภูเขา (ก้อน biome ชนิด cave) เป็นชั้นเส้นระดับ : rings = [สัดส่วนรัศมีที่ชั้นนี้สิ้นสุด (ขอบหยักตาม noise น้อยลงเมื่อเข้าใกล้ยอด ยอดจึงเล็กและอยู่กลางเสมอ), ชนิดช่อง, ระดับ] เรียงจากยอดลงตีน
  *  ทางธรรมชาติ (map.trails) ขึ้นทีละชั้น : trailTurn = มุม (rad) ที่ทางของชั้นถัดขึ้นไปเยื้องจากชั้นล่าง (วนรอบเขา) · trailPerLevel = ช่องตีนผาของทางต่อระดับที่ต่าง (ปัดขึ้น · 1 = ทางขึ้นตรงที่ช่องตีนผาช่องเดียว ภาพวาดเป็นขั้นเส้นระดับในเนื้อเขา)
  *  trailGap = โอกาสที่ชั้นเหนือชั้นตีนเขาไม่มีทางธรรมชาติ (ต้องตั้งนั่งร้านขึ้นต่อ) */
@@ -231,9 +246,9 @@ function findStart(map) {
 }
 
 const isRock = (t) => MOVE.rockTypes.includes(t.type);
-/** ตีนเขาราบ : ช่องดินที่ติดช่องหินถูกกดลงระดับ 1 (ขอบภูเขาเป็นผาทุกด้าน ขึ้นได้ทางธรรมชาติหรือนั่งร้านเท่านั้น) */
+/** ตีนเขาราบ : ช่องดินที่ติดช่องหินถูกกดลงระดับ 1 (ขอบภูเขาเป็นผาทุกด้าน ขึ้นได้ทางธรรมชาติหรือนั่งร้านเท่านั้น) · ยกเว้นไหล่เขาป่าไม้ของ V2 (slopeForest) ซึ่งเดินขึ้นชั้นตีนเขาได้ */
 function flattenFeet(map) {
-  const feet = map.tiles.filter((t) => !isRock(t) && t.h > 1 && [0, 1, 2, 3, 4, 5].some((e) => { const n = neighbor(map, t, e); return n && isRock(n); }));
+  const feet = map.tiles.filter((t) => !isRock(t) && t.h > 1 && !t.slopeForest && [0, 1, 2, 3, 4, 5].some((e) => { const n = neighbor(map, t, e); return n && isRock(n); }));
   for (const t of feet) t.h = 1;
 }
 
@@ -251,7 +266,7 @@ function trailAt(map, s, h, want, free) {
 
 /** ทางธรรมชาติของภูเขาทุกลูก : [{ tiles, face }] ชั้นละทาง เยื้องกัน MOUNTAIN.trailTurn ให้วนรอบเขา · ชั้นตีนเขามีทางเสมอ (ถ้ามีที่) ชั้นบนขาดได้ตาม MOUNTAIN.trailGap · ช่องของทางไม่ซ้ำกันและไม่ทับลานค่าย */
 function makeTrails(map) {
-  const trails = [], taken = new Set(), free = (n) => !taken.has(n.idx) && hexDist(n, map.camp) > MAP.campClear + 1;
+  const trails = [], taken = new Set(), free = (n) => !taken.has(n.idx) && (!map.camp || hexDist(n, map.camp) > MAP.campClear + 1);
   const levels = MOUNTAIN.rings.filter(([, type]) => !MOVE.blocked.includes(type)).map(([, , h]) => h).sort((a, b) => a - b);
   for (const s of map.sites.filter((x) => x.shape.type === 'cave')) {
     const base = tileHash(s.x, s.y, MOUNTAIN.trailSalt) * 2 * Math.PI;
@@ -263,7 +278,7 @@ function makeTrails(map) {
 
 /** สร้างแผนที่ 48×48 : { w, h, tiles, order, camp, start, river, sites, key, trails } · seed เดียวกัน = แผนที่เดียวกัน
  *  ฝั่งของ biome เลือกจาก seed ที่นี่ · tiles เรียงตามแถวอยู่แล้ว = ลำดับวาดหลัง→หน้า */
-export function buildMap(seed) {
+function buildMapV1(seed) {
   const n = MAP.size, rng = makeRng(seed), river = makeRiver(rng, n);
   const camp = { y: MAP.campY, x: river[MAP.campY] - MAP.campGap };
   const sites = placeSites(rng, river, camp, pickAcross(rng), n);
@@ -277,7 +292,224 @@ export function buildMap(seed) {
   return map;
 }
 
-export const mapKey = (seed) => String(seed);
+// ====================== สร้างแผนที่ V2 (หุบเขาใหญ่) ======================
+const lerpInt = (f, [lo, hi]) => lo + Math.min(hi - lo, Math.floor(f * (hi - lo + 1)));
+const HOME = 'home', FAR = 'far';
+
+/** แม่น้ำ V2 : { river: ช่องแรกของน้ำต่อแถว, width: ความกว้างต่อแถว } */
+function makeRiverV2(rng, n, salt) {
+  const M = MAP_V2, p1 = rng() * 6.28, p2 = rng() * 6.28, river = [], width = [];
+  for (let y = 0; y < n; y++) {
+    river.push(Math.round(n * M.riverBase + M.riverAmp1 * Math.sin(y * M.riverFreq1 + p1) + M.riverAmp2 * Math.sin(y * M.riverFreq2 + p2)));
+    width.push(lerpInt(vnoise(y / M.riverCell, 3, salt + 31), M.riverWidth));
+  }
+  return { river, width };
+}
+
+/** ช่องว่าง (ช่อง) จากจุด (x,y) ถึงแม่น้ำในแถวที่ก้อนรัศมี r ครอบ · ติดลบ = ล้ำน้ำหรืออยู่ผิดฝั่ง */
+function riverRoom(ctx, side, x, y, r) {
+  let room = Infinity;
+  for (let k = Math.max(0, Math.floor(y - r)); k <= Math.min(ctx.n - 1, Math.ceil(y + r)); k++) {
+    room = Math.min(room, side === HOME ? ctx.river[k] - x : x - ctx.river[k] - ctx.width[k] + 1);
+  }
+  return room - r;
+}
+
+/** สุ่มศูนย์กลางก้อนรัศมี r ในฝั่ง side แถว [y0, y1] : ห่างขอบ edge ห่างน้ำ river และไม่ทับก้อนเดิมเกิน (ระยะ ≥ ผลรวมรัศมี × ตัวคูณใน spaced) · ไม่มีที่ = null */
+function placeBlob(rng, ctx, side, r, [y0, y1], { edge, river, riverMax = Infinity, spaced }) {
+  for (let i = 0; i < MAP_V2.tries; i++) {
+    const y = Math.floor(y0 + rng() * (y1 - y0 + 1)), x = Math.floor(rng() * ctx.n), room = Math.min(x, y, ctx.n - 1 - x, ctx.n - 1 - y) - r;
+    if (room < edge) continue;
+    const bank = riverRoom(ctx, side, x, y, r);
+    if (bank >= river && bank <= riverMax && ctx.sites.every((s) => spaced(s, planDist(x, y, s.x, s.y)))) return { x, y };
+  }
+  return null;
+}
+
+/** ภูเขา 4 ลูก (ฝั่งละ 2 เหนือ/ใต้) : แต่ละลูกมี id ของตัวเอง (= key = biome ของช่อง) ทางขึ้นจึงไม่ปนเขาลูกอื่น · ลูกเด่น (tall) ฝั่งบ้าน 1 ลูกเสมอ ฝั่งไกลมีโอกาสครึ่งหนึ่ง · วางไม่ลง = ลดรัศมีทีละ 1 */
+function placeMountains(rng, ctx) {
+  const M = MAP_V2.mountain, north = rng() < 0.5, farTall = rng() < 0.5, mid = ctx.n / 2;
+  const slots = [[HOME, north, true], [HOME, !north, false], [FAR, !north, farTall], [FAR, north, false]];
+  slots.forEach(([side, up, tall], i) => {
+    const rows = up ? [0, mid - 6] : [mid + 6, ctx.n - 1], spaced = (r) => (s, d) => d >= r + s.shape.radius + M.gap;
+    for (let r = lerpInt(rng(), tall ? M.tallRadius : M.radius); r >= M.radius[0]; r--) {
+      const at = placeBlob(rng, ctx, side, r, rows, { edge: M.edge, river: M.river, spaced: spaced(r) });
+      if (!at) continue;
+      const id = `${i ? 'crag' : 'cliff_cave'}_${i + 1}`;
+      ctx.sites.push({ id, key: id, side, ...at, tall, shape: { radius: r, type: 'cave', h: 3, tall } });
+      return;
+    }
+  });
+}
+
+/** ก้อนภูมิประเทศและป่าบนที่ราบ : ฝั่งละชุดเท่ากัน (ทุกฝั่งมีลานเกลือ หนองน้ำ ที่ดอน ป่า) · ป่าแบ่งแถวเหนือ/กลาง/ใต้ให้กระจาย */
+function placeLands(rng, ctx) {
+  const M = MAP_V2, spaced = (r) => (s, d) => d >= (r + s.shape.radius) * (s.shape.type === 'cave' ? 1 : 0.8) + 1;
+  const put = (side, type, range, rows, i) => {
+    const r = lerpInt(rng(), range), at = placeBlob(rng, ctx, side, r, rows, { edge: -r / 2, river: type === 'forest' ? -1 : 2, riverMax: type === 'forest' && side === HOME ? M.groveBank : Infinity, spaced: spaced(r) });
+    if (at) ctx.sites.push({ id: `${type}_${side}_${i + 1}`, key: type, side, ...at, shape: { ...BIOME_SHAPE[type], radius: r } });
+  };
+  for (const side of [HOME, FAR]) {
+    const [lo, hi, count] = M.groves;
+    for (let i = 0; i < count; i++) put(side, 'forest', [lo, hi], [(ctx.n * i) / count, (ctx.n * (i + 1)) / count - 1], i);
+    for (const [type, a, b, k] of M.blobs) for (let i = 0; i < k; i++) put(side, type, [a, b], [0, ctx.n - 1], i);
+  }
+}
+
+/** ขอบหยัก (สัดส่วนรัศมี) : cell เล็ก = หยักถี่ · ภูเขาใช้ cell ใหญ่ ขอบจึงเว้าโค้งเป็นผืนเดียว ไม่มีก้อนหินหลุดเดี่ยว */
+const wobbleAt = (x, y, salt, cell = 3) => (vnoise(x / cell, y / cell, salt + 7) - 0.5) * MAP_V2.edgeNoise;
+/** ก้อนที่ช่อง (x,y) อยู่ใกล้ที่สุดตามสัดส่วนรัศมี ในกลุ่ม list : { site, d: ระยะ ÷ รัศมี } */
+function nearestBlob(list, x, y, side) {
+  let hit = null;
+  for (const site of list) {
+    if (site.side !== side) continue;
+    const d = planDist(x, y, site.x, site.y) / site.shape.radius;
+    if (!hit || d < hit.d) hit = { site, d };
+  }
+  return hit;
+}
+
+/** ช่องบนภูเขาหรือไหล่เขาป่าไม้ : ไหล่เขา = วงนอกตีนเขา (กว้าง slopeWidth ช่องตาม noise) ในช่วงมุมที่เลือก · ไม่ใช่ทั้งสอง = null */
+function mountainTile(x, y, side, ctx) {
+  const hit = nearestBlob(ctx.mountains, x, y, side);
+  if (!hit) return null;
+  const { site, d } = hit, at = d + wobbleAt(x, y, ctx.salt, 6) * Math.min(1, d), r = site.shape.radius;
+  if (at < 1) { const [, type, h] = RINGS_V2.find(([e]) => at < e); return { type, h, biome: site.key, ...(site.tall ? { tall: true } : {}) }; }
+  const c = planOf(site.x, site.y), p = planOf(x, y), turn = Math.atan2(p.py - c.py, p.px - c.px) / Math.PI + 1, spin = tileHash(site.x, site.y, ctx.salt);
+  const lobe = 0.5 + 0.5 * Math.sin((turn * 2 + spin * 2) * Math.PI);   // 2 ช่วงป่า 2 ช่วงผาเปล่ารอบเขา
+  const width = MAP_V2.slopeWidth[0] + vnoise(x / 4, y / 4, ctx.salt + 13) * (MAP_V2.slopeWidth[1] - MAP_V2.slopeWidth[0]);
+  return lobe > 1 - MAP_V2.slopeShare && (at - 1) * r < width ? { type: 'forest', h: 2, biome: 'forest', slopeForest: true } : null;
+}
+
+/** ช่องบกของ V2 (ยังไม่ใส่ป่าที่ราบ) : ภูเขา/ไหล่เขา → แอ่งริมน้ำ → ก้อนภูมิประเทศ → ที่ราบมีเนิน */
+function landTileV2(x, y, side, ctx) {
+  const M = MAP_V2, high = mountainTile(x, y, side, ctx);
+  if (high) return high;
+  const off = side === HOME ? ctx.river[y] - x : x - ctx.river[y] - ctx.width[y] + 1, wet = vnoise(y / M.bankCell, side === HOME ? 1 : 9, ctx.salt + 17);
+  if (wet > M.bankCut && off <= M.bankWidth[0] + ((wet - M.bankCut) / (1 - M.bankCut)) * (M.bankWidth[1] - M.bankWidth[0]) + 1) return { type: TILE_TYPE.riverbank, h: 1, biome: BIOME_RIVERBANK };
+  const hit = nearestBlob(ctx.lands, x, y, side), at = hit ? hit.d + wobbleAt(x, y, ctx.salt) : 1;
+  if (at < 1) return { type: hit.site.shape.type, h: hit.site.shape.h + (hit.site.shape.type === 'upland' && at < 0.35 ? 1 : 0), biome: hit.site.key };
+  return { type: TILE_TYPE.filler, h: 1 + (vnoise(x / M.noiseCell, y / M.noiseCell, ctx.salt) > M.bump ? 1 : 0), biome: null };
+}
+
+/** ป่าที่ราบ : เติมช่องที่ราบที่ใกล้ศูนย์กลางป่าที่สุด (สัดส่วนรัศมี + ขอบหยัก) จนป่าทั้งแผนที่ได้ forestShare พอดี */
+function growForest(map, ctx) {
+  const want = Math.round(map.tiles.length * MAP_V2.forestShare) - map.tiles.filter((t) => t.type === 'forest').length;
+  const cand = map.tiles.filter((t) => t.type === TILE_TYPE.filler).map((t) => { const hit = nearestBlob(ctx.groves, t.x, t.y, t.side); return { t, d: hit ? hit.d + wobbleAt(t.x, t.y, ctx.salt) : Infinity }; });
+  cand.sort((a, b) => a.d - b.d || a.t.idx - b.t.idx);
+  for (const { t } of cand.slice(0, Math.max(0, want))) Object.assign(t, { type: 'forest', h: 1, biome: 'forest' });
+}
+
+/** เนินบนไหล่เขาป่าไม้ : ช่องที่รอบตัวสูง ≥ 2 หมดและไม่ติดช่องหินระดับ 3 ขึ้นไป (ผาชั้นบนยังเป็นผา) ยกเป็นระดับ 3 ตาม noise */
+function raiseKnolls(map, salt) {
+  const around = (t) => [0, 1, 2, 3, 4, 5].map((e) => neighbor(map, t, e));
+  const ok = map.tiles.filter((t) => t.slopeForest && vnoise(t.x / 3, t.y / 3, salt + 23) > MAP_V2.knoll && around(t).every((n) => n && n.h === 2));
+  for (const t of ok) t.h = 3;
+}
+
+/** แผนที่ V2 : โครงเดียวกับ V1 + campSpots · start/camp = campSpots[0] จนกว่าผู้เล่นจะเลือกจุดเอง (คำสั่ง settle_camp) */
+function buildMapV2(seed, n) {
+  const rng = makeRng(seed), salt = (seed % 9973) + 1, ctx = { n, salt, sites: [], ...makeRiverV2(rng, n, salt) };
+  placeMountains(rng, ctx);
+  placeLands(rng, ctx);
+  const of = (keep) => ctx.sites.filter((s) => keep(s.shape.type));
+  Object.assign(ctx, { mountains: of((t) => t === 'cave'), groves: of((t) => t === 'forest'), lands: of((t) => t !== 'cave' && t !== 'forest') });
+  const tiles = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const rx = ctx.river[y], side = x < rx ? HOME : x >= rx + ctx.width[y] ? FAR : 'river';
+    const base = side === 'river' ? { type: TILE_TYPE.stream, h: 0, biome: null } : landTileV2(x, y, side, ctx);
+    tiles.push({ x, y, ...base, side, idx: y * n + x, ...planOf(x, y) });
+  }
+  const map = { w: n, h: n, tiles, order: tiles, camp: null, start: null, river: ctx.river, sites: ctx.sites, key: mapKey(seed, 2, n) };
+  growForest(map, ctx);
+  flattenFeet(map);
+  raiseKnolls(map, salt);
+  map.trails = makeTrails(map);
+  map.campSpots = pickCampSpots(map);
+  moveStart(map, map.campSpots[0].tile);
+  return map;
+}
+
+/** ตั้งจุดเริ่มของแผนที่ (map.start และ map.camp) ที่ช่อง idx */
+export function moveStart(map, idx) {
+  const { x, y } = map.tiles[idx];
+  map.start = { x, y, idx };
+  map.camp = { x, y };
+}
+
+// ---------- จุดตั้งแคมป์ ----------
+/** ช่องที่ตั้งแคมป์ได้ในแง่ภูมิประเทศ : ที่ราบฝั่งบ้าน ไม่ใช่ขอบลาด ห่างขอบแผนที่ เดินออกได้ครบ 6 ทิศ (ไม่มีน้ำ ผา หรือช่องปิดข้าง ๆ) */
+function campOpen(map, t) {
+  const edge = Math.min(t.x, t.y, map.w - 1 - t.x, map.h - 1 - t.y);
+  if (t.type !== 'plain' || t.side !== HOME || edge < CAMP_SPOT.edge || isRim(map, t)) return false;
+  return [0, 1, 2, 3, 4, 5].every((e) => { const n = neighbor(map, t, e); return walkable(n) && !isCliff(t, n); });
+}
+
+/** มาสก์ช่องที่ตั้งแคมป์ได้ (คำสั่ง settle_camp และหน้าเลือกจุด) : campOpen · ไม่ทับทางธรรมชาติหรืออาคาร · เดินถึงกันกับจุดเริ่มตั้งต้น (ไม่ใช่แอ่งที่ถูกผาล้อม) */
+export function campStartMask(w) {
+  const mask = new Uint8Array(w.map.tiles.length), reach = reachFromStart(w);
+  for (const t of w.map.tiles) if (reach[t.idx] && campOpen(w.map, t) && !hasSite(w, t)) mask[t.idx] = 1;
+  return mask;
+}
+
+/** ระยะ (ช่อง) จากทุกช่องถึงช่องใกล้สุดที่ผ่าน keep (ไม่ดูสิ่งกีดขวาง) */
+function distTo(map, keep) {
+  const nb = neighborTable(map), dist = new Uint16Array(map.tiles.length).fill(KEY_SPACE - 1), queue = [];
+  for (const t of map.tiles) if (keep(t)) { dist[t.idx] = 0; queue.push(t.idx); }
+  for (let k = 0; k < queue.length; k++) {
+    for (let e = 0; e < 6; e++) {
+      const ni = nb[queue[k] * 6 + e];
+      if (ni >= 0 && dist[ni] > dist[queue[k]] + 1) { dist[ni] = dist[queue[k]] + 1; queue.push(ni); }
+    }
+  }
+  return dist;
+}
+
+/** ช่องตั้งแคมป์ได้ในผืนที่เดินถึงกันผืนใหญ่ที่สุด */
+function campPool(map) {
+  const left = new Set(map.tiles.filter((t) => campOpen(map, t)).map((t) => t.idx));
+  let best = [];
+  for (const idx of left) {
+    map.start = { idx };
+    const mask = campStartMask({ map, sites: [] }), part = [...left].filter((i) => mask[i]);
+    for (const i of part) left.delete(i);
+    left.delete(idx);
+    if (part.length > best.length) best = part;
+  }
+  return best;
+}
+
+/** คะแนนของทำเลแต่ละแบบ (ต่ำ = ดี) จากระยะ d ของช่อง : ริมน้ำ · ชายป่า · ที่ดอนใกล้เขาห่างน้ำ · กลางที่โล่ง */
+const SPOT_COST = Object.freeze({
+  riverbank: (d) => Math.abs(d.stream - 5) * 3 + d.lowland * 2 + d.forest,
+  forest_edge: (d) => Math.abs(d.forest - 3) * 4 + d.lowland * 0.5 + d.cave * 0.2,
+  upland_safe: (d) => Math.min(d.upland, d.slope) * 2 + Math.max(0, 14 - d.stream) * 1.5 + d.forest * 0.5,
+  valley_center: (d) => Math.max(0, 9 - d.stream) * 3 + Math.max(0, 8 - d.rock) * 3 + d.middle * 0.6 + d.forest * 0.5,
+});
+
+/** จุดตั้งแคมป์เด่น [{ tile, kind }] ทำเลละจุด : ช่องคะแนนดีสุดที่มีของจำเป็นใกล้พอและห่างจุดก่อนหน้า ≥ gap · หาไม่ได้ = ลดระยะห่างจนถึง minGap แล้วผ่อน CAMP_SPOT.needs ขั้นถัดไป (จุดแรกต้องได้เสมอ) */
+function pickCampSpots(map) {
+  const near = { stream: (t) => t.type === 'stream', lowland: (t) => t.type === 'lowland' && t.side === HOME, forest: (t) => t.type === 'forest' && t.side === HOME, cave: (t) => t.type === 'cave' && t.side === HOME, rock: isRock, upland: (t) => t.type === 'upland', slope: (t) => !!t.slopeForest };
+  const dist = Object.fromEntries(Object.entries(near).map(([k, keep]) => [k, distTo(map, keep)])), mid = (map.h - 1) / 2;
+  const pool = campPool(map).map((i) => ({ i, t: map.tiles[i], d: { ...Object.fromEntries(Object.keys(dist).map((k) => [k, dist[k][i]])), middle: Math.abs(map.tiles[i].y - mid) } }));
+  const spots = [], tiers = [...CAMP_SPOT.needs, {}], clear = ({ t }, gap) => spots.every((s) => hexDist(map.tiles[s.tile], t) >= gap);
+  const bestOf = (cost, need, gap) => pool.filter((c) => Object.entries(need).every(([k, max]) => c.d[k] <= max) && clear(c, gap)).reduce((a, b) => (!a || cost(b.d) < cost(a.d) ? b : a), null);
+  for (const [kind, cost] of Object.entries(SPOT_COST)) {
+    let hit = null;
+    for (const need of spots.length ? CAMP_SPOT.needs : tiers) for (let gap = CAMP_SPOT.gap; !hit && gap >= CAMP_SPOT.minGap; gap -= 2) hit = bestOf(cost, need, gap);
+    if (hit) spots.push({ tile: hit.i, kind });
+  }
+  return spots;
+}
+
+/** แผนที่ของ seed : mapV 1 = หุบเขาเดิม 48×48 (สูตรเดิมทุกประการ) · mapV 2 = หุบเขาใหญ่ size×size */
+export function buildMap(seed, { mapV = 1, size } = {}) {
+  const map = mapV >= 2 ? buildMapV2(seed, size || MAP_V2.size) : buildMapV1(seed);
+  map.mapV = mapV >= 2 ? 2 : 1;
+  return map;
+}
+
+export const mapKey = (seed, mapV = 1, size = MAP_V2.size) => (mapV >= 2 ? `${seed}:v${mapV}:${size}` : String(seed));
 
 // ====================== สายแร่ (นักหาแร่) ======================
 /** salt ของ hash เรียงช่องของแร่แต่ละชนิด (ตามลำดับคีย์ใน PROSPECT.oreTiles) */
@@ -558,6 +790,9 @@ function search(w, from, to, blocked = null) {
   return path.reverse();
 }
 
+/** ช่องหนึ่งเดินถึงจากจุดเริ่ม อีกช่องไม่ถึง (คนละฝั่งน้ำ/บนผา) = ไม่มีทางแน่นอน ไม่ต้องค้น A* ทั้งแผนที่ · ก้าวทุกแบบเดินกลับได้ ยกเว้นต้นทางบนช่องปิด จึงไม่ตัดกรณีนั้น */
+const splitLand = (w, from, to) => { const reach = reachFromStart(w); return reach[from] !== reach[to] && isWalkable(w, w.map.tiles[from]); };
+
 /** เส้นทางจากช่อง from ไปช่อง to (idx) : array ของ idx รวมต้นทางและปลายทาง ทุกก้าวเป็นช่องติดกัน · ไปไม่ได้ = null
  *  ผลถูกแคชต่อคู่ (from, to) จนกว่าจะล้าง (ทุกเช้า) · ห้ามแก้ array ที่ได้ · mover สงวนไว้ (ตอนนี้ทุกคนใช้ต้นทุนเดียวกัน) */
 export function findRoute(w, from, to, mover) {
@@ -565,7 +800,7 @@ export function findRoute(w, from, to, mover) {
   const c = routeCache(w), key = from * KEY_SPACE + to;
   if (c.routes.has(key)) return c.routes.get(key);
   const goal = w.map.tiles[to];
-  const r = from === to ? [from] : isWalkable(w, goal) ? search(w, from, to) : null;
+  const r = from === to ? [from] : isWalkable(w, goal) && !splitLand(w, from, to) ? search(w, from, to) : null;
   c.routes.set(key, r);
   return r;
 }
@@ -581,6 +816,18 @@ export function findRouteAvoiding(w, from, to, blocked) {
 /** ความหนาของขอบหมอก (ช่อง) นอกรัศมีที่เห็น · ไม่อยู่ใน gameDb */
 export const FOG_FRINGE = 1;
 const VIS_SEEN = 1, VIS_EDGE = 2;
+
+/** ช่องในระยะ r ของช่อง c (รวมตัวเอง) เรียงตาม idx : วนเฉพาะกรอบรอบช่อง ไม่วนทั้งแผนที่ */
+export function tilesWithin(map, c, r) {
+  const out = [];
+  for (let y = Math.max(0, c.y - r); y <= Math.min(map.h - 1, c.y + r); y++) {
+    for (let x = Math.max(0, c.x - r - 1); x <= Math.min(map.w - 1, c.x + r + 1); x++) {
+      const t = map.tiles[y * map.w + x];
+      if (hexDist(t, c) <= r) out.push(t);
+    }
+  }
+  return out;
+}
 
 /** เปิดหมอกรอบช่อง idx รัศมี radius : ช่องในรัศมี = 1 (เห็น) · วงขอบถัดไปที่ยังเป็น 0 = 2 · เพิ่ม rev.vis เมื่อมีช่องเปลี่ยน · คืน true เมื่อเปลี่ยน */
 export function revealAround(w, idx, radius) {

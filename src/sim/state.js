@@ -4,7 +4,7 @@ import {
   GAME_META, DAILY_PHASES, DAY_RULES, LIFE_STAGES, LIFE, START, NATURE, RESOURCES, BUILDINGS, POLICIES, STAGES, SEASONS, UNITS, BIOME_TILES,
   HUB, OLD_GROWTH, TORCH,
 } from './gameDb.js';
-import { FOG_FRINGE, buildMap, forestDepths, findRoute, hexDist, isWalkable, pickOreVeins, tileHash } from './map.js';
+import { FOG_FRINGE, MAP, buildMap, clearRouteCache, forestDepths, findRoute, hexDist, isWalkable, moveStart, pickOreVeins, tileHash } from './map.js';
 import { initWildlife } from './wildlife.js';
 
 export const TICKS_PER_YEAR = GAME_META.ticksPerDay * GAME_META.daysPerSeason * GAME_META.seasonsPerYear;
@@ -191,11 +191,12 @@ function placeTribe(w) {
   for (let i = 0; i < TRIBE_SIZE; i++) w.animals.push(makeCreature(w, CREATURE.tribe, w.tribe.camp, TRIBE_ID));
 }
 
-export function createWorld(seed) {
-  const map = buildMap(seed), n = map.tiles.length;
+/** โลกใหม่ : mapV 1 = หุบเขาเดิม · 2 = หุบเขาใหญ่ (size ช่องต่อด้าน) · pickStart (เฉพาะ mapV 2) = รอผู้เล่นเลือกจุดตั้งแคมป์ : ยังไม่มีคน ของ หรือสัตว์ หมอกทั้งแผนที่ เวลาไม่เดินจนคำสั่ง settle_camp */
+export function createWorld(seed, { mapV = 1, size, pickStart = false } = {}) {
+  const map = buildMap(seed, { mapV, size }), n = map.tiles.length;
   const w = {
     seed, rs: seed >>> 0, rt: (seed ^ RT_SALT) >>> 0, tick: tickOfMinute(WAKE_MINUTE), version: GAME_META.version, map,
-    ...natureArrays(map), cover: new Uint8Array(n), wear: new Float32Array(n * 3), steps: new Uint16Array(n * 3), vis: startVision(map),
+    ...natureArrays(map), cover: new Uint8Array(n), wear: new Float32Array(n * 3), steps: new Uint16Array(n * 3), vis: new Uint8Array(n),
     people: [], sites: [], animals: [], gift: null,
     camps: [],        // แคมป์กลางคืน [{ id, tile, members: [id คน] }] (agents.js)
     ore: pickOreVeins(map, seed), oreChecked: [], oreSigns: [],   // สายแร่ที่ซ่อนอยู่ (map.js) · ช่องที่นักหาแร่เคาะแล้ว (รายการ idx เรียงตามเวลาเคาะ)
@@ -203,26 +204,38 @@ export function createWorld(seed) {
     ledger: Object.fromEntries(Object.keys(RESOURCES).map((r) => [r, { gathered: 0, made: 0, eaten: 0, used: 0, lost: 0 }])),
     weather: { flooded: [] },   // ช่องที่ท่วมอยู่ (hazards.js dailyWeather · เฉพาะฤดูฝน)
     rev: { wear: 0, nature: 0, vis: 0 }, history: [], nextId: 1, fieldsV: 1, ageV: AGE_VERSION,
+    mapV: map.mapV, mapSize: map.w, pickingCamp: map.mapV >= 2 && !!pickStart,
   };
-  const pile = makeSite(w, START.hub, map.start.idx, 'done');
+  if (!w.pickingCamp) foundCamp(w, map.start.idx);
+  return w;
+}
+
+/** ตั้งหมู่บ้านที่ช่อง tile : จุดเริ่มของแผนที่ กองของติดตัว คน หมอก ค่ายคนป่า สัตว์ป่า · คืนกองของ · createWorld เรียกเอง หรือคำสั่ง settle_camp เรียกเมื่อผู้เล่นเลือกจุด */
+export function foundCamp(w, tile) {
+  if (tile !== w.map.start.idx) moveStart(w.map, tile);
+  w.pickingCamp = false;
+  clearRouteCache(w);   // reachFromStart คิดจากจุดเริ่มเดิม
+  w.vis = startVision(w.map);
+  const pile = makeSite(w, START.hub, tile, 'done');
   pile.need = {};
   pile.stock = { ...START.stock };
   w.sites.push(pile);
-  w.people = startPeople(w, map.start.idx);
+  w.people = startPeople(w, tile);
   w.stageSince = w.tick;
   placeTribe(w);
   initWildlife(w);   // ท้ายสุด : เลข id และสายสุ่มของสัตว์ป่าไม่ไปรบกวนของเดิม
-  return w;
+  return pile;
 }
 
 // ====================== บันทึกและ hash ======================
 const TYPED = { trees: Uint8Array, oldTier: Uint8Array, oldTrees: Uint8Array, rocks: Uint8Array, cover: Uint8Array, wear: Float32Array, steps: Uint16Array, vis: Uint8Array };
 
-/** JSON ล้วน (ไม่รวมแผนที่ เพราะสร้างซ้ำจาก seed ได้) · typed array → array · ลำดับคีย์คงที่ */
+/** JSON ล้วน (ไม่รวมแผนที่ เพราะสร้างซ้ำจาก seed + mapV + mapSize ได้ · จุดเริ่มที่ผู้เล่นเลือกเก็บเป็น startTile) · typed array → array · ลำดับคีย์คงที่ */
 export function serialize(w) {
   const { map, ...rest } = w;
   const out = {};
   for (const [k, v] of Object.entries(rest)) out[k] = k in TYPED ? Array.from(v) : v;
+  if (w.mapV >= 2) out.startTile = map.start.idx;
   return JSON.parse(JSON.stringify(out));
 }
 
@@ -242,7 +255,9 @@ function migrateAges(w) {
 /** คืนโลกจากผล serialize (รับวัตถุหรือสตริง JSON) */
 export function deserialize(data) {
   const src = typeof data === 'string' ? JSON.parse(data) : JSON.parse(JSON.stringify(data));
-  const w = { ...src, map: buildMap(src.seed) };
+  const { startTile = null, ...rest } = src, mapV = src.mapV || 1, mapSize = src.mapSize || MAP.size;   // เซฟเก่าไม่มี mapV = หุบเขาเดิม
+  const w = { ...rest, mapV, mapSize, pickingCamp: !!src.pickingCamp, map: buildMap(src.seed, { mapV, size: mapSize }) };
+  if (startTile !== null) moveStart(w.map, startTile);
   for (const [k, Type] of Object.entries(TYPED)) w[k] = Type.from(src[k] || new Array(src.trees.length).fill(0));   // บันทึกเก่าไม่มี oldTier/oldTrees = ทุกต้นชั้น 0
   migrateAges(w);
   migrateCamp(w);
@@ -250,9 +265,9 @@ export function deserialize(data) {
   return w;
 }
 
-/** เซฟก่อนใบ L4 : ผู้ใหญ่ได้ฝีมือเริ่มของอาชีพที่เพิ่งเพิ่มใน canWorkRoles · ล้างธงน้ำท่วมของอาคารที่ซ่อมเสร็จแล้ว */
+/** เซฟก่อนใบ L4 : ผู้ใหญ่ได้ฝีมือเริ่มของอาชีพที่เพิ่งเพิ่มใน canWorkRoles · ล้างธงน้ำท่วมของอาคารที่ซ่อมเสร็จแล้ว · ดูวัยที่บันทึกไว้ : เด็กที่อายุถึงเกณฑ์กลางวันเลื่อนวัยตอนรุ่งสาง (life.js) เซฟไป-กลับจึงไม่เปลี่ยนโลก */
 function migrateL4(w) {
-  for (const p of w.people) for (const role of LIFE_STAGES[lifeStageOf(w, p)].canWorkRoles) p.skill[role] ??= p.taught ? LIFE.skill.taught : LIFE.skill.start;
+  for (const p of w.people) for (const role of LIFE_STAGES[p.lifeStage || lifeStageOf(w, p)].canWorkRoles) p.skill[role] ??= p.taught ? LIFE.skill.taught : LIFE.skill.start;
   for (const s of w.sites) if (s.wrecked && s.stage === 'done') delete s.wrecked;
 }
 
@@ -270,9 +285,9 @@ function migrateCamp(w) {
   }
 }
 
-/** FNV-1a 32 บิต ของ JSON ของ serialize(w) · คืนเลขฐานสิบหก 8 หลัก */
+/** FNV-1a 32 บิต ของ JSON ของ serialize(w) · คืนเลขฐานสิบหก 8 หลัก · หุบเขาเดิมไม่นับฟิลด์ของโลกใหม่ แฮชจึงเท่ากับก่อนมี mapV */
 export function hashWorld(w) {
-  const text = JSON.stringify(serialize(w));
+  const { mapV, mapSize, pickingCamp, ...base } = serialize(w), text = JSON.stringify(mapV >= 2 ? { ...base, mapV, mapSize, pickingCamp } : base);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
   return h.toString(16).padStart(8, '0');

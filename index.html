@@ -259,7 +259,7 @@
 <div id="build-root"></div>
 <div id="modal-root" hidden></div>
 <script>
-  try { if (!/[?&]view=3d/.test(location.search)) history.replaceState(null, '', '?view=3d' + location.hash); } catch (e) {}
+  try { const q = new URLSearchParams(location.search); if (!q.has('view')) { q.set('view', '3d'); history.replaceState(null, '', '?' + q + location.hash); } } catch (e) {}
 </script>
 <script type="module" src="./src/ui/app.js"></script>
 </body>

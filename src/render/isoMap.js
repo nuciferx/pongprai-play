@@ -3,7 +3,7 @@
 // import จาก src/sim ได้เฉพาะ map.js (เรขาคณิตและการสร้างแผนที่) กับ gameDb.js · อ่านแค่ snapshot (buildRenderSnapshot) · ห้ามแตะ document ตอน import
 // ช่องเรียงแบบแถวเหลื่อม (odd-r) : ช่อง (x,y) ในแถวคี่เลื่อนขวาครึ่งช่อง
 // พิกัดต่อเนื่อง plan (px,py) : 1 หน่วย = ระยะระหว่างจุดกลางช่องที่ติดกัน · ใช้กับชาวบ้านและของบนแผนที่
-import { createEntities } from './entities.js';
+import { createEntities, setPlaceOverlay } from './entities.js';
 import { START, WEAR } from '../sim/gameDb.js';
 import {
   MAP, BIOME_SHAPE, BIOME_RIVERBANK, TILE_TYPE, S3, ROW, HEX_DIRS,
@@ -15,7 +15,7 @@ export { MAP, BIOME_SHAPE, BIOME_RIVERBANK, TILE_TYPE, tileHash, tileAt, planOf,
 
 // ====================== ค่าคงที่ภาพ (ที่เดียวของโปรเจกต์) ======================
 /** r = รัศมีช่อง (px) · squash = ความเอียงกล้อง · heightStep = px ต่อ 1 ระดับ · waterDrop = ผิวน้ำต่ำกว่าพื้น (ระดับ) */
-export const HEX = Object.freeze({ r: 35, squash: 0.62, heightStep: 15, slabLevels: 3, waterDrop: 0.25, lipPx: 4, maxLevel: 4 });
+export const HEX = Object.freeze({ r: 35, squash: 0.62, heightStep: 15, slabLevels: 3, waterDrop: 0.25, lipPx: 4, maxLevel: 7 });
 /** มุมโค้ง : frac = ระยะตัดจากมุมตามขอบ (0.5 = โค้งชนกันกลางขอบ) · segs = จำนวนเหลี่ยมต่อมุม · handle = ความป่อง · shades = เฉดผนังตามทิศ */
 export const ROUND = Object.freeze({ frac: 0.5, segs: 6, handle: 0.55, shades: 5, light: 0.05 });
 /** แคชพื้น : วาดภูมิประเทศลงภาพเดียวแล้วใช้ซ้ำทุกเฟรม · scales = ความละเอียดที่เลือกได้ · ใหญ่เกิน maxPixels = วาดสดเฉพาะช่องในจอ */
@@ -185,7 +185,14 @@ export function decorateMap(map) {
   return map;
 }
 /** สร้างแผนที่จาก sim แล้วเติมพิกัดจอ : { w, h, tiles, order, camp, river, sites, key } */
-export const buildMap = (seed) => decorateMap(buildSimMap(seed));
+export const buildMap = (seed, opts) => decorateMap(buildSimMap(seed, opts));
+
+/** สำเนาของช่องสำหรับเก็บพิกัดจอและเส้นโค้ง โดยไม่เขียนลงแผนที่ซิม */
+function displayMap(map) {
+  const tiles = map.tiles.map((t) => ({ ...t }));
+  const order = map.order && map.order !== map.tiles ? map.order.map((t) => tiles[t.idx]) : tiles;
+  return decorateMap({ ...map, tiles, order });
+}
 
 // ====================== สไตล์สีต่อฤดู (คำนวณครั้งเดียวต่อฤดู) ======================
 const styleCache = new Map();
@@ -660,7 +667,7 @@ const clampZoom = (z) => clamp(z, VIEW.zoomMin, VIEW.zoomMax);
  *  frac = เศษของ tick ที่ผ่านไปแล้ว 0..1 (คนเกลี่ยตำแหน่งระหว่าง tick) · dtSec = เวลาจริงที่ผ่านไป (ไฟกระพริบ หิมะ ท่าเดิน) */
 export function createIsoView(canvas) {
   const ctx = canvas.getContext('2d');
-  const ents = createEntities();
+  let ents = createEntities();
   const cam = { x: 0, y: 0, zoom: 1 };
   const st = { w: 1, h: 1, dpr: 1, time: 0, map: null, vis: null, fogKey: '', clickCb: null, fitted: false, list: [], stats: {} };
 
@@ -670,10 +677,18 @@ export function createIsoView(canvas) {
     st.h = canvas.clientHeight || canvas.height;
     canvas.width = Math.round(st.w * st.dpr);
     canvas.height = Math.round(st.h * st.dpr);
+    if (st.overview && st.fitted) recenter();
   }
 
   function recenter() {
     if (!st.map) return;
+    if (st.overview) {
+      const b = st.bounds ?? (st.bounds = worldBounds(st.map));
+      cam.zoom = Math.min(st.w / (b.x1 - b.x0), st.h / (b.y1 - b.y0)) * 0.9;
+      cam.x = (b.x0 + b.x1) / 2;
+      cam.y = (b.y0 + b.y1) / 2;
+      return;
+    }
     const s = 2 * START.visionRadius + 2;
     const fitW = st.w / (s * PITCH + VIEW.fitPad.x), fitH = st.h / (s * PITCH * ROW * HEX.squash + VIEW.fitPad.y);
     cam.zoom = clampZoom(Math.max(Math.min(fitW, fitH), Math.min(fitH, fitW * VIEW.portraitBoost)));
@@ -693,17 +708,23 @@ export function createIsoView(canvas) {
     },
   });
 
-  /** แผนที่ใหม่เมื่อ seed เปลี่ยน · หมอกใหม่เมื่อ snapshot.rev.vis เปลี่ยน (แคชพื้นสร้างใหม่ตามคีย์) */
   function sync(snap) {
-    const key = mapKey(snap.seed);
-    if (!st.map || st.map.key !== key) {
-      st.map = buildMap(snap.seed);
+    const map = snap.map;
+    const changed = !st.map || (map ? st.source !== map : st.map.key !== mapKey(snap.seed));
+    if (st.map && (changed || st.pickingCamp !== !!snap.pickingCamp)) ents = createEntities();
+    st.pickingCamp = !!snap.pickingCamp;
+    if (changed) {
+      st.source = map;
+      st.map = map ? displayMap(map) : buildMap(snap.seed);
+      st.fullVis = new Uint8Array(st.map.tiles.length).fill(1);
       st.bounds = null;
       st.fitted = false;
     }
-    st.vis = snap.vis;
-    st.fogKey = String(snap.rev.vis);
+    if (map?.start) st.map.start = map.start;
+    st.vis = snap.pickingCamp ? st.fullVis : snap.vis;
+    st.fogKey = snap.pickingCamp ? 'overview' : String(snap.rev.vis);
     if (!st.fitted) { resize(); recenter(); st.fitted = true; }
+    return snap.pickingCamp ? { ...snap, vis: st.vis } : snap;
   }
 
   function viewRect() {
@@ -816,8 +837,8 @@ export function createIsoView(canvas) {
   function render(snap, frac = 0, dtSec = 0) {
     if (!snap) return;
     st.time += dtSec;
+    snap = sync(snap);
     st.lastSnap = snap;
-    sync(snap);
     st.fade = trackSeason(snap.clock.season);
     ents.update(snap, st.map, frac, dtSec);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -833,10 +854,13 @@ export function createIsoView(canvas) {
     resize,
     onTileClick(cb) { st.clickCb = cb; },
     recenter,
+    setPlaceOverlay: (o) => setPlaceOverlay(o ?? {}),
+    setOverview(on) { st.overview = !!on; recenter(); },
     /** พากล้องไปกลางช่อง idx (ไม่เปลี่ยนซูม) · ช่องที่ไม่มี = ไม่ทำอะไร */
     focusTile(idx) {
       const t = st.map && st.map.tiles[idx];
       if (!t) return;
+      if (st.overview) { st.overview = false; recenter(); }
       const c = tileAt(st.map, t.x, t.y);
       cam.x = c.sx;
       cam.y = c.sy;
