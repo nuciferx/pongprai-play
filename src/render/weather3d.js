@@ -804,16 +804,20 @@ function logParts(k) {
 }
 
 // ====================== กองไฟ ======================
-/** สร้างกองไฟที่ spot ลง scene : คืน { update(dt, look), prewarm(look), light, spot } · view = ผลจาก createTerrain3d */
-export function createCampfire(view, spot) {
+/** สร้างกองไฟที่ spot ลง scene · base: false ใช้วงหินกับฟืนที่ปั้นไว้ในโมเดลแคมป์ */
+export function createCampfire(view, spot, opts = {}) {
   const rng = makeRng(FIRE.seed), origin = new Vector3(spot.x, spot.y, spot.z), scene = view.scene, k = FIRE.scale;
-  const base = new Mesh(mergeColored([...ringParts(k), ...logParts(k)]), view.propMat);
-  base.position.copy(origin);
-  base.castShadow = base.receiveShadow = true;
+  const base = opts.base === false ? null : new Mesh(mergeColored([...ringParts(k), ...logParts(k)]), view.propMat);
+  if (base) {
+    base.position.copy(origin);
+    base.castShadow = base.receiveShadow = true;
+    scene.add(base);
+  }
   const L = view.fireLight, light = new PointLight(L.color, 0, L.dist, L.decay);
   light.position.set(spot.x, spot.y + FIRE.lightY, spot.z);
-  scene.add(base, light);
+  scene.add(light);
   const S = createFx(scene, origin, rng);
+  const parts = [base, light, S.add.mesh, S.smk.mesh].filter(Boolean);
   S.look = view.getLook();
   const lightAt = (look, t) => look.fire * (L.flicker[0] + L.flicker[1] * n1(t * L.flicker[2], LIGHT_FLICKER_SALT[0]) + L.flicker[3] * n1(t * L.flicker[4], LIGHT_FLICKER_SALT[1]));
   function update(dt, look) {
@@ -823,7 +827,15 @@ export function createCampfire(view, spot) {
     stepFx(S, dt, look, level);
   }
   function prewarm(look) { for (let t = 0; t < FIRE.prewarm; t += FIRE.prewarmStep) update(FIRE.prewarmStep, look); }
-  return { update, prewarm, light, spot, counts: () => ({ parts: S.parts.length, smokes: S.smokes.length }) };
+  function dispose() {
+    scene.remove(...parts);
+    base?.geometry.dispose();
+    for (const { mesh } of [S.add, S.smk]) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+  }
+  return { update, prewarm, dispose, base, light, parts, spot, counts: () => ({ parts: S.parts.length, smokes: S.smokes.length }) };
 }
 
 // ====================== เปลวเล็กหลายจุด (คบเพลิงของคน · ไฟริมทาง) ======================

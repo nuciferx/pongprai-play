@@ -154,7 +154,7 @@ function placeholderGeometry(site) {
 /** ชนิดนี้เป็นกองไฟ (ใช้ createCampfire แทน mesh) เมื่อก่อสร้างเสร็จ */
 export const isFire = (site) => site.type === 'campfire' && site.stage === STAGE.done;
 /** กองไฟของหมู่บ้าน (กองไฟแยกของเซฟเก่า หรือแคมป์กลางที่เสร็จ · K8) : ใช้เว้นระยะไฟริมทาง */
-export const isVillageFire = (site) => isFire(site) || (site.type === 'camp_pile' && site.stage === STAGE.done);
+export const isVillageFire = (site) => isFire(site) || (site.type === CAMP_TYPE && site.stage === STAGE.done);
 
 /** แคมป์ค้างคืน (snap.camps) : เต็นท์ 3 หลังล้อมกองไฟ หม้อต้มกับสำรับ (กองไฟสร้างแยกด้วย createCampfire · คนที่นอนอยู่ในเต็นท์ world3d ไม่วาด) · ยังไม่โหลดโมเดล = null
  *  เจ้าของเกมสั่งเปลี่ยนจาก bldg_18_night_camp (เสื่อกับเพิง) เมื่อ 2026-12-13 */
@@ -173,6 +173,15 @@ function modelNameOf(site) {
 }
 const GLOW = /^fire_glow/, LAMP_GLOW = /^lamp_glow/, WINDOW_GLOW = 'win_glow';
 
+/** จุดกึ่งกลางฐานเปลวบนเตาแคมป์ พิกัดเทียบกับฐานอาคาร หน่วยโลก */
+export function fireSpot(site, models) {
+  if (site.type !== CAMP_TYPE) return null;
+  const part = models?.[modelNameOf(site)]?.parts?.fire_glow;
+  if (!part?.pos?.length) return null;
+  const [x0, y0, z0, x1, , z1] = boundsOf(part);
+  return new Vector3((x0 + x1) / 2, y0, (z0 + z1) / 2).multiplyScalar(MODEL_SCALE);
+}
+
 /** เฉพาะหน้าต่างของบ้านที่พร้อมอยู่ พิกัดเทียบกับฐานอาคาร หน่วยโลก */
 export function windowGeometry(site, models) {
   if (!models || site.stage !== STAGE.done || site.damaged) return null;
@@ -187,10 +196,7 @@ export function windowGeometry(site, models) {
  *  when : night = ไฟส่องสว่าง จุดตอนมืด · work = ไฟงาน ติดเมื่อมีคนทำงานอยู่ที่ช่องนั้น · front = ปากเตา (เปลวอยู่หน้าชิ้นด้าน +z ไม่จมผนัง) */
 export const FLAME_WHEN = Object.freeze({ night: 'night', work: 'work' });
 const NIGHT = FLAME_WHEN.night, WORK = FLAME_WHEN.work;
-/** วงแสงบนพื้นรอบเปลว (world3d) : pool = รัศมี (หน่วยโลก) ตามชนิดไฟ · fuel = ติดเมื่อ sim บอกว่าไฟติด (site.lit : มีฟืน) */
-export const FLAME_POOL = Object.freeze({ night: 0.9, work: 1.1, open: 1.4 });
 const SITE_FLAME = Object.freeze({
-  camp_pile: { part: GLOW, when: NIGHT, grow: 2.8, open: true, pool: 2.4, fuel: true },
   monument: { part: /^flame_\d/, when: NIGHT, grow: 2.4 },
   watchtower: { part: GLOW, when: NIGHT, grow: 3, open: true }, storehouse: { part: GLOW, when: NIGHT, grow: 2.2, open: true },
   townhall: { part: GLOW, when: NIGHT, grow: 1.8, open: true }, outpost: { part: GLOW, when: NIGHT, grow: 3, open: true },
@@ -200,7 +206,7 @@ const SITE_FLAME = Object.freeze({
   kiln: { part: GLOW, when: WORK, grow: 1.2, front: true }, smelter: { part: GLOW, when: WORK, grow: 1.1, front: true }, salt_works: { part: GLOW, when: WORK, grow: 1.3, front: true },
 });
 /** ชิ้นแสงไฟที่ไม่วาดเป็นเนื้อโมเดล : กองไฟเปิด (open) ใช้เปลวจริงแทน กลางวันจึงเหลือแค่วงหินกับฟืน · เตาถ่านใช้สีคุในเนื้อโมเดล ไม่มีเปลว */
-const glowSkip = (type) => (SITE_FLAME[type] && SITE_FLAME[type].open ? SITE_FLAME[type].part : undefined);
+const glowSkip = (type) => type === CAMP_TYPE ? GLOW : (SITE_FLAME[type]?.open ? SITE_FLAME[type].part : undefined);
 const FLAME_FIT = Object.freeze({ lift: 0.3, out: 0.04 });   // lift = โคนเปลวสูงจากก้นชิ้น (ส่วนของความสูงชิ้น) · out = ระยะยื่นหน้าปากเตา (หน่วยโมเดล)
 /** จุดเปลวของอาคารที่เสร็จแล้ว : [{ at: Vector3 (พิกัดในตัว mesh · หน่วยโลก), size, when }] */
 export function siteFlames(site, models) {
@@ -210,8 +216,7 @@ export function siteFlames(site, models) {
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < part.pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], part.pos[i]); hi[i % 3] = Math.max(hi[i % 3], part.pos[i]); }
     const z = def.front ? hi[2] + FLAME_FIT.out : (lo[2] + hi[2]) / 2, y = lo[1] + (hi[1] - lo[1]) * FLAME_FIT.lift;
-    const pool = def.pool ?? (def.open ? FLAME_POOL.open : FLAME_POOL[def.when]);
-    return { at: new Vector3((lo[0] + hi[0]) / 2, y, z).multiplyScalar(MODEL_SCALE), size: (hi[0] - lo[0]) * MODEL_SCALE * def.grow, when: def.when, pool, fuel: !!def.fuel };
+    return { at: new Vector3((lo[0] + hi[0]) / 2, y, z).multiplyScalar(MODEL_SCALE), size: (hi[0] - lo[0]) * MODEL_SCALE * def.grow, when: def.when };
   });
 }
 export const campGeometry = (models) => (models && models[CAMP_MODEL] ? modelGeometry(models[CAMP_MODEL], { yScale: 1 }) : null);
@@ -311,10 +316,10 @@ export const PILE_MODEL = Object.freeze({
 });
 /**
  * levelAt = สัดส่วนของเพดานที่ขึ้นระดับ 2 และ 3 · flatScale = ขนาดกอง prop ที่จำนวนน้อยสุด → เต็ม (เป็นขั้นตาม flatSteps) · storeCap = เพดานต่อชนิดของคลัง/กองติดตัว (อาคารเก็บรวมไม่มี outputCap)
- * slots = จุดวาง [x, z] หน่วยโลกจากกลางช่อง สลับหน้า/หลัง เว้น x = 0 หน้าอาคารไว้เป็นทางเข้า · campScale = กองติดตัวไม่มีตัวอาคาร วางชิดกลางช่อง
+ * slots = จุดวาง [x, z] หน่วยโลกจากกลางช่อง สลับหน้า/หลัง เว้น x = 0 หน้าอาคารไว้เป็นทางเข้า (แคมป์กลางวางรอบฐานนอกไม่ให้ทับเต็นท์และกองไฟ)
  */
 const PILE = Object.freeze({
-  levelAt: [1 / 3, 2 / 3], flatScale: [0.6, 1], flatSteps: 4, storeCap: 20, campScale: 0.5, yawStep: 1.1,
+  levelAt: [1 / 3, 2 / 3], flatScale: [0.6, 1], flatSteps: 4, storeCap: 20, yawStep: 1.1,
   slots: Object.freeze([[-0.45, 0.9], [-0.45, -0.9], [0.45, 0.95], [0.45, -0.95], [1.05, 0.45], [-1.05, -0.45], [1.05, -0.45], [-1.05, 0.45]]),
 });
 const CAMP_TYPE = 'camp_pile';
@@ -375,7 +380,7 @@ function pickSlots(count, k, probe) {
 export function pileGeometry(site, models, probe = null) {
   const list = models ? pileList(site).filter((p) => models[p.entry.model]) : [];
   const side = site.garden ? gardenSide(probe) : 0, free = side ? (x, z) => (onGarden(x, z, side) ? { ok: false, rel: 0 } : probe ? probe(x, z) : { ok: true, rel: 0 }) : probe;   // บ้านที่มีแปลงผัก : กองของไม่ทับแปลง
-  const slots = pickSlots(list.length, site.type === CAMP_TYPE ? PILE.campScale : 1, free);
+  const slots = pickSlots(list.length, 1, free);
   return slots.length ? merge(slots.map((sl, i) => onePile(list[i], models, i, sl.at, sl.y))) : null;
 }
 
