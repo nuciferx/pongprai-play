@@ -6,6 +6,7 @@ import {
 } from '../../vendor/three.module.js';
 import { BUILD, BUILDINGS, PROSPECT } from '../sim/gameDb.js';
 import { tileHash } from '../sim/map.js';
+import { siteDef } from '../sim/state.js';
 import { createSowField, fieldGeometry, tickFields } from './textures3d.js';
 export { createSowField, tickFields };   // นาวาดใน textures3d.js (world3d import จากที่นี่ที่เดียว)
 import { CHOP_T, FISH_T, HAND, HUNT_T, MODEL_SCALE, PLANT_T, boundsOf, buildRig, buildStaticModel, fishFrame, lerp, nibble, span } from './rig3d.js';
@@ -20,6 +21,7 @@ export const MODEL_OF = Object.freeze({
   watchtower: 'bldg_37_watchtower', farmstead: 'bldg_38_farmstead', tannery: 'bldg_39_tannery', smokehouse: 'bldg_40_smokehouse', salt_works: 'bldg_41_salt_works',
   prospector: 'bldg_42_prospector_hut', outpost: 'bldg_43_outpost', smelter: 'bldg_44_smelter', forge: 'bldg_45_forge', pen: 'bldg_46_pen',
   quarry: 'bldg_48_stone_quarry', mine: 'bldg_49_mine', clay_pit: 'bldg_51_clay_pit', charcoal_kiln: 'bldg_52_charcoal_kiln',
+  cistern: 'bldg_58_cistern',
 });
 export const MODELS_URL = new URL('../../assets/models/buildings.json', import.meta.url);
 export const PROPS_URL = new URL('../../assets/models/props.json', import.meta.url);
@@ -235,8 +237,8 @@ export function siteGeometry(site, models, rel = null, probe = null) {
   return plot ? merge([g, gardenGeometry(site.garden, plot, gardenSide(probe))]) : g;
 }
 
-/** กุญแจสร้างใหม่ : เปลี่ยนเมื่อ id / ขั้น / progress ปัดเป็นขั้นหยาบ / เสียหาย / โมเดลโหลดเสร็จ / ขั้นของแปลงผัก */
-export const siteKey = (site, loaded) => `${site.id}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}`;
+/** กุญแจสร้างใหม่ : id / ขั้น / progress ปัดเป็นขั้นหยาบ / เสียหาย / โมเดลโหลดเสร็จ / ขั้นของแปลงผัก / ระดับ / ชนิดพืช */
+export const siteKey = (site, loaded) => `${site.id}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}|${site.field || ''}`;
 
 // ====================== สวนผักข้างบ้านจั่ว (snap.sites[].garden · sim fields.js) ======================
 /** โมเดลแปลงผัก (ดิน ขอบ ร่อง 3 แถว กอผัก crop_<แถว>_<ลำดับ> ค้างไม้เลื้อย) วางชิดผนังข้างบ้าน หมุนให้ด้านยาวขนานผนังข้าง (แกน z) ค้างอยู่ด้านหลัง
@@ -311,6 +313,7 @@ const pileOf = (id) => tiered('item_' + id + '_pile');
 export const PILE_MODEL = Object.freeze({
   wood: pileOf('wood'), clay: pileOf('clay'), stone: pileOf('stone'), food: pileOf('food'), herb: pileOf('herb'), pottery: pileOf('pottery'), hide: pileOf('hide'),
   salt: pileOf('salt'), copper_ore: pileOf('copper'), tin_ore: pileOf('tin'), bronze: pileOf('bronze'),
+  clothes: pileOf('clothes'),
   charcoal: pileOf('charcoal'), leather: pileOf('leather'), meat: pileOf('meat'), fish: pileOf('fish'), smoked: pileOf('smoked'), sapling: pileOf('sapling'), rice: pileOf('rice'),
   spear_wood: flat('prop_06_weapon_rack'), spear_brz: flat('prop_06_weapon_rack'),
 });
@@ -326,8 +329,8 @@ const CAMP_TYPE = 'camp_pile';
 const TIER_SKIP = Object.freeze([null, /^lv[23]$/, /^lv3$/, null]);
 
 /** เพดานของกองต่อชนิดในอาคารนี้ */
-function pileCap(type) {
-  const b = BUILDINGS[type] || {};
+function pileCap(site) {
+  const b = siteDef(site) || BUILDINGS[site.type] || {};
   return b.outputCap ?? (b.storageCap ? PILE.storeCap : BUILD.outputCap);
 }
 
@@ -341,7 +344,7 @@ function pileStep(entry, n, cap) {
 /** รายการกองของ site : [{ res, entry, step }] เรียงตามชื่อ (คงที่) · ข้ามกองไฟ (มีท่อนฟืนของตัวเอง) */
 function pileList(site) {
   if (isFire(site)) return [];
-  const cap = pileCap(site.type);
+  const cap = pileCap(site);
   return Object.keys(site.stock || {}).sort()
     .filter((r) => site.stock[r] > 0 && PILE_MODEL[r])
     .slice(0, PILE.slots.length)
@@ -703,13 +706,14 @@ function caneGear(kit, rec, a) {
   cane.position.y = a.pose === 'walk' ? Math.max(0, Math.sin(a.phase * 8)) * 0.04 : 0;
 }
 
-/** createWorkGear(scene, models, mat, env) → { tools, apply(rec, a, task, t, snap), draw(now) } · env = { unit, ground(snap, x, z), fx } (fx = createWorkFx ใน world3d.js)
+/** createWorkGear(scene, models, mat, env) → { tools, apply(rec, a, task, t, snap), draw(now) } · env = { unit, ground(snap, x, z), fx, onPersonPose?(id, position) }
  *  rec = ตัวเก็บของคนหนึ่งคน (rig, gear, world, fired, shot, cur, poseT0) จาก createActors · a.age/castAge/nibOff = อายุท่า/เวลาเหวี่ยง/เฟสปลาตอด */
 export function createWorkGear(scene, models, mat, env) {
   const fx = env.fx, kit = { scene, mat, env, fx, chars: models.chars, animals: models.animals, res: models.res || {}, geo: new Map() }, axe = axeModel(models.chars);
   return {
     tools: axe ? { tool_axe: axe } : {},
     apply(rec, a, task, t, snap) {
+      env.onPersonPose?.(a.id, rec.rig.root.position);
       for (const o of Object.values(rec.gear)) o.visible = false;
       if (a.cane) caneGear(kit, rec, a);
       if (task && task.startsWith('hunt_')) huntGear(kit, rec, a, task, t, snap);

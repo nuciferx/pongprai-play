@@ -2,13 +2,13 @@
 // { render(snap, alpha, dtWorld), resize(), focusTile(idx), onTileClick(cb), setPlaceOverlay(o) } · พื้น/ต้นไม้/เวลาวันคืนจาก terrain3d · อาคารจาก buildings3d
 // อ่านโลกผ่าน snapshot เท่านั้น · อาคารหนึ่งหลัง = mesh เดียว สร้างใหม่เฉพาะเมื่อกุญแจ site เปลี่ยน
 import { AdditiveBlending, BufferGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
-import { BUILDINGS, GAME_META, WEAR } from '../sim/gameDb.js';
-import { S3, TILE_TYPE, edgeIndex, hexDist, isCliff, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
+import { BUILDINGS, GAME_META } from '../sim/gameDb.js';
+import { S3, TILE_TYPE, hexDist, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { CAM } from './camera3d.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
 import { FLAME_WHEN, MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createSowField, createWorkGear, fireSpot, gardenStand, isFire, isVillageFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields, windowGeometry } from './buildings3d.js';
 import { MODEL_SCALE, POSE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
-import { createMist } from './textures3d.js';
+import { SEEN, createMist, pathGeometry, wornPlazas } from './textures3d.js';
 import { createCampfire, createFlames, createWeather3d } from './weather3d.js';
 
 /** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น */
@@ -16,14 +16,8 @@ const VIEW = Object.freeze({ dragPx: 5, tilt: 40, maxDt: 0.1, zoomParam: 'zoom',
 /** โหมดวางอาคาร (R3) : สีเส้นขอบช่อง ok = วางได้ · no = วางไม่ได้ (จาง) · cur = ช่องที่เลือกไว้ · เงาอาคาร ghostOk/ghostNo · inset lift = ย่อและยกเส้น */
 const PLACE = Object.freeze({ zone: '#6FE05A', zoneCan: '#56723F', zoneInset: 0.72, ok: '#B8F0A6', no: '#8A4A40', cur: '#F6D27A', ghostOk: '#A8FFA0', ghostNo: '#FF7A66', ghostOpacity: 0.6, inset: 0.9, lift: 0.07 });
 const BEACON = Object.freeze({ color: '#FFE190', height: 5, radius: 0.72, scaleMax: 4, pulse: 2.8 });
+const PIONEER = Object.freeze({ person: '#F2C14E', home: '#E8A838', order: '#6ED39A', pulse: 3.2, lift: 0.055 });
 const DAY_MIN = 24 * 60;
-/** ทางเดิน (snap.wear รายขอบ) : เริ่มเห็นจางๆ ที่ PATH.show (ต่ำกว่า WEAR.faint เพราะช่วงต้นเกมคนน้อย ขอบที่ใช้บ่อยสุดถึงค่านี้ราววันที่ 5–7) · เข้มและกว้างสุดที่ WEAR.packed
- *  ไม่ให้เป็นเส้นหกเหลี่ยม : ทางผ่านจุดแวะของแต่ละช่อง (กลางช่องเยื้องสุ่มคงที่ ±jitter) และโก่งข้าง ±bend · ความกว้างแกว่งตามระยะ (wobble) · ขอบรุ่ยไม่เท่ากัน (fray)
- *  patch = ลานดินโล่งที่ช่องทางแยกคนเดินมาก (ผลรวมความสึกของขอบรอบช่อง ÷ WEAR.packed ถึง from = เริ่มเห็น · full = เต็มขนาด) ขอบเป็นก้อนไม่กลม (lumpy)
- *  alpha/width = [ที่ show, ที่ packed] · วัสดุรับแสงฉาก กลางคืนจึงมืดตามพื้น · ไม่วาดข้ามผา */
-const PATH = Object.freeze({ show: 30, color: ['#8C6A44', '#6B4E32'], alpha: [0.34, 0.68], width: [0.2, 0.42], jitter: 0.32, bend: 0.28, wobble: 0.45, fray: 0.6, samples: 12, lift: 0.025,
-  patch: { from: 0.6, full: 3, radius: [0.5, 0.95], rim: 16, lumpy: 0.3, alpha: 0.55 } });
-const SEEN = 1;
 /** งานในแปลงผักข้างบ้าน (pose work:garden_<งาน> จาก sim) */
 const GARDEN_TASK = 'garden_';
 const PRIMARY = 0;
@@ -198,6 +192,9 @@ export function createWorld3dView(canvas) {
   Promise.all([MODELS_URL, PROPS_URL, RES_URL].map((u) => fetch(u).then((r) => r.json()))).then(([b, p, r]) => { st.models = { ...r, ...p, ...b }; }).catch((err) => console.warn('models', err));
   /** คนและสัตว์ : สร้างตัววาดเมื่อโหลดโมเดลเสร็จ (ก่อนนั้นยังไม่วาดคน) */
   const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => deckHeight(st.decks, x, z) ?? groundAt(snap, x, z).y, flame: flames.put, sleepSpot, inTent };
+  const poses = new Map();
+  // รับตำแหน่งหลัง rig3d เกลี่ยด้วย alpha แล้ว รวมจุดยืนทำงานและที่นอนรอบไฟ
+  actorEnv.onPersonPose = (id, pos) => { if (id === st.snap.pioneer?.id || id === view.rig.state.personId) poses.set(id, pos); };
   loadActorModels().then((m) => {
     const gear = createWorkGear(view.scene, m, actorMat, { ...actorEnv, fx: createWorkFx(view.scene) });
     st.actors = createActors(view.scene, m, actorMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed, fieldSpot });
@@ -527,7 +524,7 @@ export function createWorld3dView(canvas) {
     if (sig === paths.sig) return;
     paths.sig = sig;
     if (paths.mesh) { view.scene.remove(paths.mesh); paths.mesh.geometry.dispose(); paths.mesh = null; }
-    const geo = pathGeometry(snap);
+    const geo = pathGeometry(snap, groundOn, tileCenter);
     if (!geo) return;
     paths.mesh = new Mesh(geo, paths.mat);
     paths.mesh.frustumCulled = false;
@@ -618,7 +615,7 @@ export function createWorld3dView(canvas) {
     }
     zones.sig = paths.sig = lamps.sig = null;
     st.ready = true;
-    if (view.rig.state.overview) return;
+    if (view.rig.state.overview || view.rig.state.personId != null) return;
     const [fx, fy] = (new URLSearchParams(location.search).get(VIEW.focusParam) || '').split(',').map(Number), at = Number.isFinite(fy) ? { x: fx, y: fy } : snap.map.start;   // ?focus=x,y ใช้ถ่ายภาพ
     const start = snap.map.tiles.find((t) => t.x === at.x && t.y === at.y);
     if (start) view.rig.focus(...tileCenter(start));
@@ -636,28 +633,68 @@ export function createWorld3dView(canvas) {
     }
     st.snap = view.setSnapshot(snap);
     if (!st.ready || changed) firstFrame(st.snap);
-    view.render(dt, () => updateScene(st.snap, alpha, dt));
+    updateScene(st.snap, alpha, dt);
+    // rig.update อ่านเป้าของเฟรมนี้ก่อนคำนวณมุมมอง ฝน และช่องใต้เมาส์
+    view.render(dt, () => {
+      weather.update(st.snap, alpha, dt);
+      syncPlace(st.snap);
+      lightLamps(st.snap);
+      flames.update(dt, st.look);
+    });
   }
 
   function updateScene(snap, alpha, dt) {
     const minute = snap.pickingCamp ? DAY_MIN / 2 : (snap.clock.minute + alpha * GAME_META.minutesPerTick) % DAY_MIN;
     st.look = view.setMinute(minute);
-    weather.update(snap, alpha, dt);
     syncSites(snap);
     syncOres(snap);
     syncCamps(snap);
-    syncPlace(snap);
     for (const f of st.fires.values()) if (f.on) f.fire.update(dt, st.look);
     for (const c of st.camps.values()) c.fire.update(dt, st.look);
     st.time += dt;
     tickFields(st.time);
     syncMist(snap, dt, minute);
+    poses.clear();
     if (st.actors) st.actors.update(snap, alpha, st.time, st.look);
-    lightLamps(snap);
-    flames.update(dt, st.look);
+    syncPioneer(snap, alpha);
+  }
+
+  function syncPioneer(snap, alpha) {
+    const me = snap.pioneer, id = view.rig.state.personId;
+    if (!me && id == null && !st.rings) return;
+    const home = me?.homeId == null ? null : snap.sites.find((s) => s.id === me.homeId);
+    const center = (idx) => idx != null && snap.map.tiles[idx] ? tileCenter(snap.map.tiles[idx]) : null;
+    const position = (p) => {
+      if (!p) return null;
+      if (p.inside) return center(p.id === me?.id && home ? home.tile : p.at);
+      const pos = poses.get(p.id);
+      if (pos) return [pos.x, pos.z];
+      const a = center(p.at), b = center(p.to) || a; // ระหว่างโหลดโมเดล
+      return a && a.map((v, i) => lerp(v, b[i], p.t ?? alpha));
+    };
+    const person = me?.id == null ? null : snap.people.find((p) => p.id === me.id);
+    const at = position(person);
+    if (id != null) {
+      const target = id === me?.id ? at : position(snap.people.find((p) => p.id === id));
+      if (target) view.rig.follow(...target); else view.rig.followPerson(null);
+    }
+    if (!me && !st.rings) return;
+    const rings = (st.rings ??= createPioneerRings(view.scene));
+    rings.person.material.opacity = 0.78 + 0.16 * Math.sin(st.time * PIONEER.pulse);
+    const placeRing = (mesh, point, radius) => {
+      mesh.visible = !!point;
+      if (!point) return;
+      const [x, z] = point;
+      mesh.position.set(x, actorEnv.ground(snap, x, z) + PIONEER.lift, z);
+      mesh.scale.setScalar(radius);
+    };
+    placeRing(rings.person, at, person?.inside ? 0.86 : 0.34);
+    placeRing(rings.home, center(home?.tile), 0.7);
+    placeRing(rings.order, center(me?.orderTile), 0.95);
   }
 
   return {
+    followPerson: view.rig.followPerson, onFollowChange: view.rig.onFollowChange,
     setOverview: (on) => view.rig.setOverview(on), flyToTile,
     render, resize: () => view.resize(), focusTile, stats: () => ({ ...view.stats(), actors: st.actors ? st.actors.count() : 0 }),
     onTileClick(cb) { st.clickCb = cb; },
@@ -665,6 +702,16 @@ export function createWorld3dView(canvas) {
     /** อาคารที่เปิดการ์ดอยู่ (null = ไม่มี) : วาดเส้นเขตทำงานเฉพาะของอาคารนี้ */
     setZoneSite(id) { zones.site = id ?? null; },
   };
+}
+
+function createPioneerRings(scene) {
+  const ring = (color, inner, sides) => {
+    const mat = new MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false });
+    const mesh = new Mesh(new RingGeometry(inner, 1, sides).rotateX(-Math.PI / 2), mat);
+    scene.add(mesh);
+    return mesh;
+  };
+  return { person: ring(PIONEER.person, 0.83, 24), home: ring(PIONEER.home, 0.86, 6), order: ring(PIONEER.order, 0.92, 32) };
 }
 
 /** เสาแสงปลายจางและวงแหวนที่ฐาน ใช้ geometry ร่วมกันทุกทำเล */
@@ -780,91 +827,6 @@ function campGap(snap, tile, treeAt) {
     }
   }
   return best;
-}
-
-// ====================== ทางเดิน ======================
-const mixN = (pair, f) => pair[0] + (pair[1] - pair[0]) * f;
-
-/** ขอบที่สึกถึงเกณฑ์และเห็นทั้งสองฝั่ง : [{ a, b, f }] (f = 0 ที่ PATH.show · 1 ที่ packed) */
-function wornEdges(snap) {
-  const { map, vis, wear } = snap, out = [];
-  for (const a of map.tiles) {
-    for (let e = 0; e < 3; e++) {
-      const i = edgeIndex(map, a.idx, e), b = neighbor(map, a, e);
-      if (!b || !(wear[i] >= PATH.show) || vis[a.idx] !== SEEN || vis[b.idx] !== SEEN || isCliff(a, b)) continue;
-      out.push({ a, b, i, f: Math.min(1, (wear[i] - PATH.show) / (WEAR.packed - PATH.show)) });
-    }
-  }
-  return out;
-}
-
-/** จุดแวะของทางในช่อง t : กลางช่องเยื้องคงที่ตาม hash ของช่อง */
-const waypoint = (t) => { const [x, z] = tileCenter(t); return [x + (tileHash(t.x, t.y, 21) - 0.5) * 2 * PATH.jitter, z + (tileHash(t.x, t.y, 22) - 0.5) * 2 * PATH.jitter]; };
-/** สัญญาณเรียบ 0..1 ตามระยะ u ของขอบ i (ผลรวมไซน์สองความถี่ เฟสจาก hash) */
-const wave = (i, u, salt) => 0.5 + 0.3 * Math.sin(u * 7.1 + tileHash(i, salt) * 6.3) + 0.2 * Math.sin(u * 15.7 + tileHash(i, salt + 1) * 6.3);
-
-/** ริบบิ้นหนึ่งเส้น : โค้ง quadratic จากจุดแวะช่อง a ถึงช่อง b · หน้าตัด 5 จุด (ขอบโปร่ง · กลางทึบ · ไหล่รุ่ยตาม fray) · ครึ่งแรกอยู่บนช่อง a ครึ่งหลังบนช่อง b */
-function pushRibbon(out, snap, { a, b, i, f }) {
-  const [ax, az] = waypoint(a), [bx, bz] = waypoint(b), len = Math.hypot(bx - ax, bz - az) || 1;
-  const off = (tileHash(i, 7) - 0.5) * 2 * PATH.bend, kx = (ax + bx) / 2 - ((bz - az) / len) * off, kz = (az + bz) / 2 + ((bx - ax) / len) * off;
-  const w0 = mixN(PATH.width, f) / 2, al = mixN(PATH.alpha, f), c = new Color(PATH.color[0]).lerp(new Color(PATH.color[1]), f);
-  const row = (u) => {
-    const m = 1 - u, x = m * m * ax + 2 * m * u * kx + u * u * bx, z = m * m * az + 2 * m * u * kz + u * u * bz;
-    const tx = m * (kx - ax) + u * (bx - kx), tz = m * (kz - az) + u * (bz - kz), tl = Math.hypot(tx, tz) || 1, on = u < 0.5 ? a : b;
-    const hw = w0 * (1 - PATH.wobble / 2 + PATH.wobble * wave(i, u, 31)), shoulder = al * (1 - PATH.fray * wave(i, u, 41));
-    return [[-1, 0], [-0.5, shoulder], [0, al], [0.5, al * (1 - PATH.fray * wave(i, u, 51))], [1, 0]].map(([k, alpha]) => {
-      const px = x - (tz / tl) * hw * k, pz = z + (tx / tl) * hw * k;
-      return [px, groundOn(snap, on, px, pz).y + PATH.lift, pz, alpha];
-    });
-  };
-
-  let prev = row(0);
-  for (let s = 1; s <= PATH.samples; s++) {
-    const cur = row(s / PATH.samples);
-    for (let k = 0; k < 4; k++) for (const v of [prev[k], cur[k], prev[k + 1], prev[k + 1], cur[k], cur[k + 1]]) { out.pos.push(v[0], v[1], v[2]); out.col.push(c.r, c.g, c.b, v[3]); }
-    prev = cur;
-  }
-}
-
-/** ลานดินที่ทางแยก : ช่องที่ผลรวมความสึกของ 6 ขอบ ÷ WEAR.packed (k) ถึง from · [{ t, k, f }] */
-function wornPlazas(snap, from = PATH.patch.from) {
-  const { map, vis, wear } = snap, P = PATH.patch, out = [];
-  for (const t of map.tiles) {
-    if (vis[t.idx] !== SEEN) continue;
-    let sum = 0;
-    for (let e = 0; e < 6; e++) { const i = edgeIndex(map, t.idx, e); if (i >= 0) sum += wear[i]; }
-    const k = sum / WEAR.packed;
-    if (k >= from) out.push({ t, k, f: Math.min(1, Math.max(0, (k - P.from) / (P.full - P.from))) });
-  }
-  return out;
-}
-
-/** ลานดินหนึ่งช่อง : พัดรอบจุดแวะ ขอบเป็นก้อน (รัศมีแกว่งตาม hash) โปร่งที่ขอบ */
-function pushPlaza(out, snap, { t, f }) {
-  const P = PATH.patch, [cx, cz] = waypoint(t), r = mixN(P.radius, f), al = P.alpha * (0.5 + 0.5 * f), c = new Color(PATH.color[0]).lerp(new Color(PATH.color[1]), f);
-  const at = (x, z, a) => [x, groundOn(snap, t, x, z).y + PATH.lift, z, a];
-  const rim = Array.from({ length: P.rim }, (_, k) => {
-    const ang = (k / P.rim) * Math.PI * 2, rr = r * (1 - P.lumpy / 2 + P.lumpy * wave(t.idx, k / P.rim, 61));
-    return [at(cx + Math.cos(ang) * rr * 0.55, cz + Math.sin(ang) * rr * 0.55, al), at(cx + Math.cos(ang) * rr, cz + Math.sin(ang) * rr, 0)];
-  });
-  const mid = at(cx, cz, al);
-  for (let k = 0; k < P.rim; k++) {
-    const [ia, oa] = rim[k], [ib, ob] = rim[(k + 1) % P.rim];
-    for (const v of [mid, ia, ib, ia, oa, ib, ib, oa, ob]) { out.pos.push(v[0], v[1], v[2]); out.col.push(c.r, c.g, c.b, v[3]); }
-  }
-}
-
-/** geometry ของทางทั้งแผนที่ (ไม่มีทาง = null) */
-function pathGeometry(snap) {
-  const edges = wornEdges(snap), plazas = wornPlazas(snap);
-  if (!edges.length && !plazas.length) return null;
-  const out = { pos: [], col: [] };
-  edges.forEach((e) => pushRibbon(out, snap, e));
-  plazas.forEach((p) => pushPlaza(out, snap, p));
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(out.pos, 3));
-  g.setAttribute('color', new Float32BufferAttribute(out.col, 4));
-  return g;
 }
 
 // ====================== เอฟเฟกต์ของงานป่า/น้ำ ======================

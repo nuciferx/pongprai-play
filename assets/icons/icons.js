@@ -5,7 +5,9 @@ const FILL = 'fill="currentColor" fill-opacity=".28"';
 const SUN = 'M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5';
 
 export const ICONS = Object.freeze({
-  // ---------- ทรัพยากร (13) ----------
+  // ---------- ทรัพยากรและน้ำ ----------
+  clothes: `<path ${FILL} d="M8 4l-4 3-2 9 3.5 1L7 12l-1 9h12l-1-9 1.5 5 3.5-1-2-9-4-3z"/><path d="M7 5l5 5 5-5M12 10v11M7 18h10"/>`,
+  water: `<path ${FILL} d="M12 2C10 6 5 10.5 5 14a7 7 0 0 0 14 0c0-3.5-5-8-7-12Z"/><path d="M8.5 14a3.5 3.5 0 0 0 3.5 3.5"/>`,
   wood: `<circle ${FILL} cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12h.01M12 3.5v2M20.5 12h-2"/>`,
   clay: `<path ${FILL} d="M3 19c0-5 4-10 9-10s9 5 9 10z"/><path d="M8 15c1.5-1 3-1 4 0s2.5 1 4 0M12 5V3"/>`,
   stone: `<path ${FILL} d="M4 18l2-8 5-5 7 3 2 10z"/><path d="M6 10l6 3 6-5M12 13v5"/>`,
@@ -54,7 +56,7 @@ export const ICONS = Object.freeze({
 });
 
 /** คีย์ที่มีไอคอนพิกเซล (assets/icons/px/r_<คีย์>.png · สร้างด้วย tools/art/icons.mjs) = ทรัพยากรทุกชนิด · คีย์ 'food' ของนโยบายใช้รูปเดียวกัน */
-const PIXEL = Object.freeze(['wood', 'clay', 'stone', 'food', 'herb', 'pottery', 'hide', 'salt', 'copper_ore', 'tin_ore', 'bronze', 'charcoal', 'leather', 'spear_wood', 'spear_brz']);
+const PIXEL = Object.freeze(['wood', 'clay', 'stone', 'food', 'herb', 'pottery', 'hide', 'salt', 'copper_ore', 'tin_ore', 'bronze', 'charcoal', 'leather', 'clothes', 'spear_wood', 'spear_brz']);
 const PX_DIR = new URL('./px/', import.meta.url);
 /** ที่อยู่ไอคอนพิกเซลของอาคาร (b_<id>.png) */
 export const buildingIconUrl = (id) => new URL(`b_${id}.png`, PX_DIR).href;

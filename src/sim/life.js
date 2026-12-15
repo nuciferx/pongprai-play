@@ -1,10 +1,11 @@
 // life.js — ชีวิตของชาวบ้าน : จัดบ้าน (เตียงและครอบครัว) · โต แก่ เกิด ตาย ย้ายเข้า · ผู้สูงอายุสอนเด็ก (ใบ E2 · DESIGN 9 "ชีวิต")
 // ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ LIFE LIFE_STAGES ใน gameDb.js
-import { BIOME_TILES, BUILDINGS, GAME_META, HOMES, HUB, LIFE, LIFE_STAGES, NEEDS, SEASONS } from './gameDb.js';
-import { edgeIndex, findRoute, hasSite, hexDist, isWalkable } from './map.js';
-import { ageOf, clockOf, lifeStageOf, makePerson, makeSite, rand, randInt } from './state.js';
-import { campInfo, canPlace, consumeAt, consumeStored, isDone, occupiedTiles, placeSite, retireIfEmpty, siteBeds, staffNeeds, startUpgrade, storedOf } from './sites.js';
-import { DEATH_CAUSE, die, gatherSite } from './hazards.js';
+import { BIOME_TILES, BUILDINGS, CAMP, DAILY_PHASES, GAME_META, HOMES, HUB, LIFE, LIFE_STAGES, MOVE, PATH_B } from './gameDb.js';
+import { edgeIndex, findRoute, hasSite, hexDist, isWalkable, neighbor, reachFromStart, stepCost } from './map.js';
+import { ageOf, bldgDef, cleanPioneerName, clockOf, daysPerSeasonOf, forageCap, isPathB, lifeStageOf, makePerson, makeSite, rand, randInt, siteDef } from './state.js';
+import { campInfo, canPlace, consumeAt, consumeStored, isDone, isFireSite, occupiedTiles, placeSite, retireIfEmpty, siteBeds, staffNeeds, startUpgrade, storedOf, supplyAt } from './sites.js';
+import { DEATH_CAUSE, die, gatherSite, inTribeLand } from './hazards.js';
+import { looseWood } from './wildlife.js';
 
 const FOOD = 'food', POSE_SIT = 'sit', POSE_WALK = 'walk', TRIBE_FRIENDLY = 'friendly', TOWNHALL = 'townhall';
 const siteById = (w, id) => w.sites.find((s) => s.id === id) || null;
@@ -59,9 +60,9 @@ const live = (s) => !!s && isDone(s) && !s.cancelled;
 function anchorOf(w, p, spot) {
   if (lifeStageOf(w, p) !== STAGE.adult || !p.role) return spot;
   const own = p.work == null ? null : siteById(w, p.work);
-  if (live(own) && BUILDINGS[own.type].role === p.role) return own.tile;
+  if (live(own) && siteDef(own).role === p.role) return own.tile;
   const crew = (s) => w.people.filter((q) => q !== p && q.role === p.role && q.work === s.id).length, far = (s) => hexDist(tileAt(w, s.tile), tileAt(w, spot));
-  const best = w.sites.filter((s) => live(s) && BUILDINGS[s.type].role === p.role).map((s) => ({ s, n: crew(s), d: far(s) })).sort((a, b) => a.n - b.n || a.d - b.d || a.s.id - b.s.id)[0];
+  const best = w.sites.filter((s) => live(s) && siteDef(s).role === p.role).map((s) => ({ s, n: crew(s), d: far(s) })).sort((a, b) => a.n - b.n || a.d - b.d || a.s.id - b.s.id)[0];
   return best ? best.s.tile : spot;
 }
 
@@ -154,16 +155,16 @@ export function assignHomes(w) {
 // ====================== ชาวบ้านสร้างและยกระดับบ้านเอง (HOUSING ข้อ 5 · K3 K5) ======================
 const CLAY_TILES = new Set(BUILDINGS.clay_pit.biomes.flatMap((b) => BIOME_TILES[b] || []));
 const GUARD_TYPES = ['watchtower', 'outpost'];
-const unlockedHomes = (w) => HOMES.ladder.filter((t) => BUILDINGS[t].stage <= w.stage);
+const unlockedHomes = (w) => HOMES.ladder.filter((t) => bldgDef(w, t).stage <= w.stage);
 
 /** ระดับถัดไปของบ้านที่เสร็จแล้ว (ปลดล็อกแล้ว) · ไม่มี / กำลังสร้างอยู่ = null */
 export function nextHomeType(w, site) {
   const i = HOMES.ladder.indexOf(site.type), to = i >= 0 ? HOMES.ladder[i + 1] : undefined;
-  return isDone(site) && !site.cancelled && to && BUILDINGS[to].stage <= w.stage ? to : null;
+  return isDone(site) && !site.cancelled && to && bldgDef(w, to).stage <= w.stage ? to : null;
 }
 
 /** ชนิดบ้านหลังใหม่ของครอบครัว n คน : หลังเล็กสุดที่พอ · ไม่มีหลังที่พอ = หลังใหญ่สุดที่ปลดล็อก */
-const typeFor = (w, n) => { const ok = unlockedHomes(w); return ok.find((t) => BUILDINGS[t].beds >= n) || ok[ok.length - 1] || null; };
+const typeFor = (w, n) => { const ok = unlockedHomes(w); return ok.find((t) => bldgDef(w, t).beds >= n) || ok[ok.length - 1] || null; };
 /** บ้านที่ชาวบ้านกำลังสร้างหรือยกระดับ */
 export const homeWorks = (w) => w.sites.filter((s) => s.selfBuilt && !s.cancelled && !isDone(s));
 /** ยังขยายหมู่บ้านได้ไหม : ไม่ได้หยุดขยาย (K6) และงานบ้านพร้อมกันยังไม่เต็มเพดาน */
@@ -177,7 +178,7 @@ function worn(w, t) {
 
 /** ช่องที่ชาวบ้านไม่สร้างบ้าน : นอกรัศมีปลอดภัยของแคมป์/หอยาม · บนสายแร่หรือที่ดินเหนียว · ใกล้ค่ายคนป่า */
 function homeAllowed(w, t, ctx) {
-  if (!ctx.centers.some((c) => hexDist(c, t) <= HOMES.searchRadius) || ctx.veins.has(t.idx) || CLAY_TILES.has(t.type) || (w.homeBan || []).includes(t.idx)) return false;
+  if (!ctx.centers.some((c) => hexDist(c, t) <= HOMES.searchRadius) || ctx.veins.has(t.idx) || (!isPathB(w) && CLAY_TILES.has(t.type)) || (w.homeBan || []).includes(t.idx)) return false;
   return w.tribe.camp === null || hexDist(tileAt(w, w.tribe.camp), t) >= HOMES.tribeGap;
 }
 
@@ -195,9 +196,9 @@ function homeTile(w, type, family, anchors) {
   const at = (s) => tileAt(w, s.tile), camp = gatherSite(w), occ = occupiedTiles(w), live2 = w.sites.filter((s) => !s.cancelled);
   const ctx = {
     centers: [camp, ...live2.filter((s) => isDone(s) && GUARD_TYPES.includes(s.type))].map(at),
-    homes: [camp, ...live2.filter((s) => BUILDINGS[s.type].beds)].map(at),
-    works: live2.filter((s) => BUILDINGS[s.type].role && !BUILDINGS[s.type].beds).map(at),
-    aims: family.map((p) => tileAt(w, anchors.get(p.id))), veins: new Set((w.ore || []).map((v) => v.tile)),
+    homes: [camp, ...live2.filter((s) => siteDef(s).beds)].map(at),
+    works: live2.filter((s) => siteDef(s).role && !siteDef(s).beds).map(at),
+    aims: family.map((p) => tileAt(w, anchors.get(p.id))), veins: new Set(isPathB(w) ? [] : (w.ore || []).map((v) => v.tile)),
   };
   let best = null;
   for (const t of w.map.tiles) {
@@ -246,7 +247,7 @@ export function planHomes(w) {
 
 // ====================== คำสั่งผู้เล่นเรื่องบ้าน (K6) ======================
 const HOME_REASON = Object.freeze({ noHome: 'no_home', noFamily: 'no_family', busy: 'busy' });
-const homeSite = (w, id) => { const s = siteById(w, id); return s && !s.cancelled && BUILDINGS[s.type].beds ? s : null; };
+const homeSite = (w, id) => { const s = siteById(w, id); return s && !s.cancelled && siteDef(s).beds ? s : null; };
 
 /** หยุด / กลับมาขยายหมู่บ้าน : หยุด = ไม่จองที่ใหม่และไม่ยกระดับ (บ้านที่สร้างอยู่สร้างต่อ · ครอบครัวไม่มีเตียงยังสร้างได้) */
 export function setExpand(w, on) {
@@ -299,8 +300,8 @@ function finishMoves(w) {
 const EDGE_TRIES = 6, MIGRANT_PAIR = ['m', 'f'], NEWBORN_AGE = 0;
 const STAGE = Object.freeze({ child: 'child', adult: 'adult', elder: 'elder' });
 
-/** โอกาสต่อฤดูของ gameDb → โอกาสต่อวัน (ผลรวมทั้งฤดูเท่าเดิม) */
-export const perDay = (perSeason) => 1 - (1 - perSeason) ** (1 / GAME_META.daysPerSeason);
+/** โอกาสต่อฤดูของ gameDb → โอกาสต่อวัน (ผลรวมทั้งฤดูเท่าเดิม · จำนวนวันต่อฤดูตาม ruleset ของ w) */
+export const perDay = (perSeason, w = null) => 1 - (1 - perSeason) ** (1 / daysPerSeasonOf(w));
 
 /** เปลี่ยนวัย (เด็ก → ผู้ใหญ่ → ผู้สูงอายุ) : hp คงสัดส่วนของ hp เต็มของวัยเดิม · อาชีพใหม่ของวัยนั้นเริ่มที่ LIFE.skill.start (เคยถูกสอนที่กองไฟแล้ว = LIFE.skill.taught) */
 function advanceStage(w, p) {
@@ -314,11 +315,11 @@ function advanceStage(w, p) {
 
 /** ตายตามวัย : ผู้สูงอายุ (อายุถึงเพดานของวัย = ตายแน่ · ก่อนนั้น base + perYear × ปีที่เกินเกณฑ์ ต่อฤดู) · เด็ก (childDeathChance ต่อฤดู) · คืนสาเหตุ หรือ null */
 function ageDeathCause(w, p) {
-  if (p.lifeStage === STAGE.child) return rand(w) < perDay(LIFE.childDeathChance) ? DEATH_CAUSE.illness : null;
+  if (p.lifeStage === STAGE.child) return rand(w) < perDay(LIFE.childDeathChance, w) ? DEATH_CAUSE.illness : null;
   if (p.lifeStage !== STAGE.elder) return null;
   const range = LIFE_STAGES.elder.ageRange, age = ageOf(w, p);
   if (age >= range[1]) return DEATH_CAUSE.age;
-  return rand(w) < perDay(LIFE.elderDeathBase + LIFE.elderDeathPerYear * (age - range[0])) ? DEATH_CAUSE.age : null;
+  return rand(w) < perDay(LIFE.elderDeathBase + LIFE.elderDeathPerYear * (age - range[0]), w) ? DEATH_CAUSE.age : null;
 }
 
 /** ทารกของครอบครัวนี้ : เกิดที่บ้านของพ่อแม่ ได้เตียงในบ้านนั้น */
@@ -348,7 +349,7 @@ export function birthsToday(w, chance = LIFE.birthChance) {
   const yesterday = clockOf(w).dayIndex - 1, free = freeBeds(w);
   for (const family of familiesOf(w)) {
     const parents = eligibleParents(w, family, yesterday), home = parents ? babyHome(w, parents, free) : null;
-    if (home === null || rand(w) >= perDay(chance)) continue;
+    if (home === null || rand(w) >= perDay(chance, w)) continue;
     bear(w, family, home);
     free.set(home, free.get(home) - 1);
   }
@@ -415,10 +416,69 @@ export function appealOf(w) {
 
 /** คนย้ายเข้าวันนี้ : มีเตียงว่างพอกลุ่มเล็กสุดและอาหารพอ minFoodDays วัน แล้วสุ่มตามโอกาสต่อฤดู (ไม่ระบุ = ความน่าอยู่ appealOf) · เกิดที่ขอบแผนที่แล้วเดินเข้ามาเอง */
 export function migrationToday(w, chance = null) {
+  if (isPathB(w)) return offerMigrants(w, chance ?? PATH_B.migrants.chance);
   const m = LIFE.migration, free = canExpand(w) ? Infinity : totalFree(freeBeds(w));   // ยังสร้างบ้านเพิ่มได้ = ผู้มาใหม่สร้างบ้านเอง (HOUSING ข้อ 4)
-  if ((m.needFreeBeds && free < m.group[0]) || foodDaysOf(w) < m.minFoodDays || rand(w) >= perDay(chance ?? appealOf(w).chance)) return;
+  if ((m.needFreeBeds && free < m.group[0]) || foodDaysOf(w) < m.minFoodDays || rand(w) >= perDay(chance ?? appealOf(w).chance, w)) return undefined;
   const size = Math.min(randInt(w, m.group[0], m.group[1]), m.needFreeBeds ? free : Infinity), at = pickEdge(w);
   if (at !== null) spawnMigrants(w, size, at);
+  return undefined;
+}
+
+// ---------- คนเร่ร่อนขอเข้าร่วม (PATH_B · ผู้เล่นกดรับหรือปฏิเสธ) ----------
+/** Path B เช้านี้ : กลุ่มที่รออยู่ครบ waitDays วัน = จากไป · ไม่มีใครรออยู่และพ้นวัน minDay = ทอยตามโอกาสต่อฤดู แล้วคนเร่ร่อน 1 คนมารอคำตอบที่ขอบแผนที่ (ยังไม่เข้าหมู่บ้าน) */
+function offerMigrants(w, chance) {
+  const M = PATH_B.migrants, m = w.pendingMigrants;
+  if (m) {
+    if (w.tick - m.atTick < M.waitDays * GAME_META.ticksPerDay) return;
+    w.pendingMigrants = null;
+    w.history.push({ tick: w.tick, type: 'migrant_left' });
+    return;
+  }
+  if (clockOf(w).dayIndex < M.minDay || rand(w) >= perDay(chance, w)) return;
+  const role = M.roles[randInt(w, 0, M.roles.length - 1)], at = pickEdge(w);
+  if (at === null) return;
+  w.pendingMigrants = {
+    id: w.nextId++, atTick: w.tick, tile: at,
+    people: [{ stage: STAGE.adult, role, skill: M.skill, sex: rand(w) < 0.5 ? 'f' : 'm', age: M.age }],
+  };
+}
+
+/** คำสั่ง migrants { accept } : รับ = ครอบครัวใหม่เดินเข้ามาจากช่องที่รออยู่ พร้อมฝีมือของอาชีพที่ถนัด · ปฏิเสธ = จากไป · ไม่มีใครรออยู่ = ไม่สำเร็จ */
+export function answerMigrants(w, accept) {
+  const m = w.pendingMigrants;
+  if (!m) return { ok: false, reason: 'no_migrants' };
+  const size = m.people.length, role = m.people[0].role;
+  w.pendingMigrants = null;
+  if (!accept) {
+    w.history.push({ tick: w.tick, type: 'migrant_reject', size, role });
+    return { ok: true };
+  }
+  const family = Math.max(0, ...w.people.map((p) => p.family)) + 1;
+  for (const one of m.people) {
+    const p = makePerson(w, one.stage, m.tile, one.age, one.sex);
+    p.family = family;
+    p.skill[one.role] = one.skill;
+    w.people.push(p);
+  }
+  w.homesDirty = true;
+  w.rolesDirty = true;
+  w.history.push({ tick: w.tick, type: 'migrate', size, role, family, tile: m.tile });
+  return { ok: true };
+}
+
+/** พยากรณ์ก่อนตอบคนเร่ร่อน : อาหารพอกี่วันตอนนี้ · ถ้ารับ · เตียงว่างตอนนี้ */
+export function migrantForecast(w) {
+  const now = foodPerDayOf(w), more = now + w.pendingMigrants.people.reduce((n, p) => n + LIFE_STAGES[p.stage].mealsPerDay, 0), food = storedOf(w, FOOD);
+  return { foodDaysNow: now ? food / now : 0, foodDaysIfAccepted: more ? food / more : 0, bedsFreeNow: totalFree(freeBeds(w)) };
+}
+
+// ---------- อาหารป่างอกคืน (PATH_B.forage) ----------
+/** งานเช้า (Path B) : ช่องที่ไม่มีอาคารและไม่ถูกน้ำท่วม อาหารป่า +1 ตามโอกาสของฤดู ไม่เกินเพดานของชนิดช่อง · ฤดูหนาวไม่งอก */
+export function dailyForage(w) {
+  const chance = isPathB(w) ? PATH_B.forage.regrowChance[clockOf(w).season] : 0;
+  if (!(chance > 0)) return;
+  const blocked = new Set([...w.sites.map((s) => s.tile), ...w.weather.flooded]);
+  for (const t of w.map.tiles) if (w.forage[t.idx] < forageCap(t) && !blocked.has(t.idx) && rand(w) < chance) w.forage[t.idx] += 1;
 }
 
 /** งานประจำเช้า (ก่อนจัดบ้านและแบ่งอาชีพ) : เปลี่ยนวัย + ตายตามวัย · (ตั้งแต่เช้าวันที่ 2) จัดบ้านให้ลงตัวก่อน แล้วทารกเกิด คนย้ายเข้า */
@@ -464,7 +524,7 @@ const CAMP_REASON = Object.freeze({ max: 'camp_max', locked: 'camp_locked', busy
 function startCamp(w, c = campInfo(w)) {
   if (!c.hub || !c.next) return { ok: false, reason: CAMP_REASON.max };
   if (c.upgrading) return { ok: false, reason: CAMP_REASON.busy };
-  if (w.stage < BUILDINGS[c.next.up].stage) return { ok: false, reason: CAMP_REASON.locked };
+  if (w.stage < bldgDef(w, c.next.up).stage) return { ok: false, reason: CAMP_REASON.locked };
   const site = makeSite(w, c.next.up, c.hub.tile, 'planned');
   w.sites.push(site);
   w.history.push({ tick: w.tick, type: 'camp_plan', level: c.level + 1, site: site.id });
@@ -473,3 +533,183 @@ function startCamp(w, c = campInfo(w)) {
 
 /** คำสั่งผู้เล่น camp_up : สั่งขยายแคมป์ก่อนคลังเต็ม */
 export const upgradeCamp = (w) => startCamp(w);
+
+// ====================== แคมป์ค้างคืนกลางทาง (CAMP) ======================
+const NIGHT_PHASE = DAILY_PHASES.find((ph) => ph.behavior === 'SLEEP');
+const inCampWindow = (minute) => minute >= CAMP.fromMinute || minute < NIGHT_PHASE.to;
+const campsOf = (w) => (w.camps ||= []);
+/** ช่องของแคมป์ที่คนนี้นอน · ไม่มี = null */
+export const campTileOf = (w, p) => (campsOf(w).find((c) => c.id === p.camp) || { tile: null }).tile;
+
+/** นาทีเกมที่ต้องเดินต่อจนถึง dest (ตามเส้นทางที่ถืออยู่ ไม่มี = หาเส้นทางใหม่ · ไปไม่ถึง = Infinity) */
+function minutesTo(w, p, dest) {
+  const tiles = p.route.length && p.routeI < p.route.length ? [p.at, ...p.route.slice(p.routeI)] : findRoute(w, p.at, dest, p);
+  if (!tiles) return Infinity;
+  let ticks = 0;
+  const speed = MOVE.tilesPerTick * LIFE_STAGES[lifeStageOf(w, p)].moveSpeed;
+  for (let i = 0; i + 1 < tiles.length; i++) ticks += stepCost(w, w.map.tiles[tiles[i]], w.map.tiles[tiles[i + 1]], i + 2 === tiles.length) / speed;
+  return ticks * GAME_META.minutesPerTick;
+}
+
+/** ช่องตั้งแคมป์ : ช่องที่ยืนอยู่ ถ้าเป็นช่องอาคารหรือเดินไม่ได้ใช้ช่องติดกันที่ว่างเดินได้ใกล้สุด (ไม่มี = null) */
+function campSpotFor(w, p) {
+  const here = w.map.tiles[p.at], free = (t) => isWalkable(w, t) && !hasSite(w, t);
+  if (free(here)) return p.at;
+  for (let e = 0; e < 6; e++) { const n = neighbor(w.map, here, e); if (n && free(n)) return n.idx; }
+  return null;
+}
+
+/** คนที่อยู่ช่วงนอนแต่ยังไม่ถึงที่นอน (dest) และเดินต่อเกิน CAMP.maxMinutes หลัง CAMP.fromMinute : เข้าแคมป์ที่มี (ในรัศมี joinRadius) หรือตั้งแคมป์ใหม่ที่ช่องนี้ */
+export function considerCamp(w, p, minute, dest) {
+  if (!inCampWindow(minute) || p.state === 'sleep' || p.state === 'inside' || p.job) return;
+  if (p.at === dest || minutesTo(w, p, dest) <= CAMP.maxMinutes) return;
+  const spot = campSpotFor(w, p);
+  if (spot === null) return;
+  const near = campsOf(w).find((c) => hexDist(w.map.tiles[c.tile], w.map.tiles[p.at]) <= CAMP.joinRadius);
+  const camp = near || { id: w.nextId++, tile: spot, members: [] };
+  if (!near) {
+    campsOf(w).push(camp);
+    if (!w.history.some((h) => h.type === 'camp' && w.tick - h.tick < GAME_META.ticksPerDay / 2)) w.history.push({ tick: w.tick, type: 'camp', camp: camp.id, tile: spot });   // พงศาวดารจดคืนละครั้ง (แคมป์แรกของคืน)
+  }
+  camp.members.push(p.id);
+  p.camp = camp.id;
+  p.wanderGoal = null;
+}
+
+/** ตื่นแล้วออกจากแคมป์ */
+export function leaveCamp(w, p) {
+  const c = campsOf(w).find((x) => x.id === p.camp);
+  if (c) c.members = c.members.filter((id) => id !== p.id);
+  p.camp = null;
+}
+
+/** ทุก tick : ตัดสมาชิกที่ตายหรือเปลี่ยนแคมป์แล้ว · แคมป์ไม่มีสมาชิก = หาย */
+export function tendCamps(w) {
+  const alive = new Set(w.people.map((p) => p.id));
+  for (const c of campsOf(w)) c.members = c.members.filter((id) => alive.has(id) && w.people.find((p) => p.id === id).camp === c.id);
+  w.camps = campsOf(w).filter((c) => c.members.length > 0);
+}
+
+// ====================== ตัวฉัน (ผู้บุกเบิก · Path B · w.pioneer) ======================
+// คนธรรมดาคนหนึ่งใน w.people ที่ผู้เล่นตามดูและสั่งได้ทีละเรื่อง · ไม่มีค่าพิเศษ · การจับงานตามคำสั่งอยู่ใน agents.js (followOrder)
+const PIONEER_REASON = Object.freeze({ none: 'no_pioneer', unfit: 'pioneer_unfit', noSite: 'no_site', outOfMap: 'out_of_map', fog: 'fog', unreachable: 'unreachable', nothing: 'nothing_at_tile', tribe: 'tribe_land', heir: 'bad_heir', noHeir: 'no_heir_needed' });
+const WOOD = 'wood', STONE = 'stone';
+const refuse = (reason) => ({ ok: false, reason });
+/** ตัวฉันที่ยังมีชีวิต · ไม่มี = null */
+export const pioneerOf = (w) => (w.pioneer && w.people.find((p) => p.id === w.pioneer.id)) || null;
+
+/** ของที่ตัวฉันเก็บได้ที่ช่อง idx : { wood (ต้นไม้ ท่อนไม้), stone, food } หน่วย · ช่องในหมอกหรือมีอาคาร = 0 ทั้งหมด */
+export function tileGoods(w, idx) {
+  const t = w.map.tiles[idx], none = { wood: 0, stone: 0, food: 0 };
+  if (!t || !isPathB(w) || w.vis[idx] !== 1 || hasSite(w, t)) return none;
+  const trees = w.trees[idx] > 0 && !inTribeLand(w, idx) ? supplyAt(w, WOOD, t) : 0;
+  return { wood: trees + looseWood(w, idx), stone: w.rocks[idx] > 0 ? supplyAt(w, STONE, t) : 0, food: w.forage[idx] };
+}
+/** ช่องที่ยืนเก็บของที่ idx : ช่องนั้นเองถ้าเดินถึง · ไม้ หิน = ช่องติดกันที่เดินถึงได้ · ไม่มี = null */
+export function standFor(w, idx, mode) {
+  const reach = reachFromStart(w);
+  if (reach[idx]) return idx;
+  for (let e = 0; mode !== FOOD && e < 6; e++) { const n = neighbor(w.map, tileAt(w, idx), e); if (n && reach[n.idx] && isWalkable(w, n)) return n.idx; }
+  return null;
+}
+/** คำสั่งเก็บของที่ช่อง idx จะได้อะไร : { mode } หรือ { reason } · ไม้ก่อน แล้วหิน แล้วอาหารป่า */
+export function tileOrder(w, idx) {
+  if (!Number.isInteger(idx) || !tileAt(w, idx)) return { reason: PIONEER_REASON.outOfMap };
+  if (w.vis[idx] !== 1) return { reason: PIONEER_REASON.fog };
+  const goods = tileGoods(w, idx), modes = [WOOD, STONE, FOOD].filter((m) => goods[m] > 0);
+  if (!modes.length) return { reason: w.trees[idx] > 0 && inTribeLand(w, idx) ? PIONEER_REASON.tribe : PIONEER_REASON.nothing };
+  const mode = modes.find((m) => standFor(w, idx, m) !== null);
+  return mode ? { mode } : { reason: PIONEER_REASON.unreachable };
+}
+
+/** คำสั่ง pioneer_order { site | tile | clear } : "ฉันไปช่วยที่นี่" · clear หรือไม่ระบุเป้า = ปล่อยอิสระ */
+export function orderPioneer(w, { site, tile, clear }) {
+  const p = pioneerOf(w);
+  if (!p) return refuse(PIONEER_REASON.none);
+  if (clear || (site == null && tile == null)) { w.pioneer.order = null; return { ok: true }; }
+  if (lifeStageOf(w, p) !== STAGE.adult) return refuse(PIONEER_REASON.unfit);
+  if (site != null) {
+    const s = siteById(w, site);
+    if (!s || s.cancelled) return refuse(PIONEER_REASON.noSite);
+    w.pioneer.order = { kind: 'site', site: s.id };
+    return { ok: true };
+  }
+  const { mode, reason } = tileOrder(w, tile);
+  if (reason) return refuse(reason);
+  w.pioneer.order = { kind: 'tile', tile, mode };
+  return { ok: true };
+}
+
+/** คำสั่ง pioneer_name { name } : ชื่อว่าง = ชื่อเดิม */
+export function namePioneer(w, name) {
+  if (!w.pioneer) return refuse(PIONEER_REASON.none);
+  w.pioneer.name = cleanPioneerName(name, w.pioneer.name);
+  return { ok: true };
+}
+
+/** คำสั่ง pioneer_heir { personId, name? } : ใช้ได้ตอนรอผู้สืบทอด · ผู้ใหญ่คนใดก็ได้ (ไม่เหลือผู้ใหญ่ = คนใดก็ได้) · ไม่ส่งชื่อ = ชื่อเริ่มต้น */
+export function chooseHeir(w, { personId, name }) {
+  if (!w.pioneer?.needsHeir) return refuse(PIONEER_REASON.noHeir);
+  const heir = w.people.find((p) => p.id === personId), grown = (p) => lifeStageOf(w, p) === STAGE.adult;
+  if (!heir || (!grown(heir) && w.people.some(grown))) return refuse(PIONEER_REASON.heir);
+  w.pioneer = { id: heir.id, name: cleanPioneerName(name), order: null, needsHeir: false };
+  w.history.push({ tick: w.tick, type: 'pioneer_heir', id: heir.id, name: w.pioneer.name });
+  return { ok: true };
+}
+
+/** มีคนถูกเอาออกจากโลก (agents.js removePerson) : เป็นตัวฉัน = ยกเลิกคำสั่งและรอผู้สืบทอด · ไม่เหลือใครแล้ว = ไม่ต้องรอ (หมู่บ้านสูญสิ้นตามเดิม) */
+export function pioneerFallen(w, p, cause) {
+  if (!w.pioneer) return;
+  if (w.pioneer.id === p.id) {
+    Object.assign(w.pioneer, { order: null, needsHeir: true, family: p.family });
+    if (w.people.length) w.history.push({ tick: w.tick, type: 'pioneer_fallen', id: p.id, name: w.pioneer.name, cause });
+  }
+  if (!w.people.length) w.pioneer.needsHeir = false;
+}
+
+/** ทุก tick : เป้าของคำสั่งหมดแล้ว (อาคารหายหรือถูกยกเลิก ของที่ช่องหมด) หรือตัวฉันพ้นวัยทำงาน = ปล่อยอิสระและแบ่งอาชีพใหม่ · สร้างเสร็จล้างที่ sites.js onBuilt */
+export function syncOrder(w) {
+  const o = w.pioneer?.order;
+  if (!o) return;
+  const p = pioneerOf(w), s = o.kind === 'site' ? siteById(w, o.site) : null;
+  const live = o.kind === 'site' ? !!s && !s.cancelled : tileGoods(w, o.tile)[o.mode] > 0;
+  if (live && p && lifeStageOf(w, p) === STAGE.adult) return;
+  w.pioneer.order = null;
+  w.rolesDirty = true;
+}
+
+/** อาชีพที่ไม่ใช่คนประจำอาคาร ตามลำดับที่แบ่งคน (agents.js assignRoles) */
+const ROLE_BUILDER = 'builder', ROLE_FORAGER = 'forager', ROLE_CARRIER = 'carrier';
+export const LOOSE_ROLES = Object.freeze([ROLE_BUILDER, ROLE_FORAGER, ROLE_CARRIER]);
+/** อาชีพที่คำสั่งต้องใช้ : เก็บของ = forager · กำลังสร้าง = builder · แปลงปลูก = farmer · คลัง กองไฟ อาคารไม่มีคนประจำ = carrier · อื่น ๆ = อาชีพประจำอาคาร · ไม่มีคำสั่ง = null */
+function orderRole(w) {
+  const o = w.pioneer?.order;
+  if (!o || !pioneerOf(w)) return null;
+  if (o.kind === 'tile') return ROLE_FORAGER;
+  const s = siteById(w, o.site);
+  if (!s) return null;
+  if (!isDone(s)) return ROLE_BUILDER;
+  if (s.type === 'farmstead' || s.type === 'farm') return 'farmer';
+  return isFireSite(s) || siteDef(s).storageCap ? ROLE_CARRIER : siteDef(s).role || ROLE_CARRIER;
+}
+/** ตัวฉันที่มีคำสั่งค้าง (Path B) : กันอาชีพของเป้าหมายไว้ก่อนแบ่งให้คนอื่น และผูกที่ทำงานกับอาคารนั้น · คืนอาชีพที่กันไว้ | null */
+export function reserveOrder(w, adults, taken) {
+  const role = orderRole(w), me = role && adults.find((p) => p.id === w.pioneer.id);
+  if (!me) return null;
+  taken.set(me.id, role);
+  if (!LOOSE_ROLES.includes(role) && w.pioneer.order.kind === 'site') { me.work = w.pioneer.order.site; me.post = w.pioneer.order.site; }
+  return role;
+}
+/** งานนี้ทำให้เป้าคำสั่ง o ไหม · id ของ site นี้คือเป้าคำสั่ง หรือเป็นแปลงของบ้านเพาะปลูกที่สั่งไว้ไหม */
+const atOrder = (w, o, id) => id != null && (id === o.site || siteById(w, id)?.home === o.site);
+export const onOrder = (w, o, j) => (o.kind === 'tile' ? j.kind === 'gather' && j.tile === o.tile : [j.site, j.from, j.to].some((id) => atOrder(w, o, id)));
+/** ช่องของเป้าคำสั่ง (วงแหวนบนแผนที่) · ไม่มีคำสั่ง = null */
+export const orderTile = (w) => { const o = w.pioneer?.order; return !o ? null : o.kind === 'tile' ? o.tile : siteById(w, o.site)?.tile ?? null; };
+
+/** ผู้สืบทอดที่เลือกได้ : ผู้ใหญ่ครอบครัวเดียวกันก่อน ผู้ใหญ่อื่น แล้วเด็กและผู้สูงอายุ · กลุ่มเดียวกันเรียงตาม id */
+export function heirRows(w) {
+  const me = pioneerOf(w), family = me ? me.family : w.pioneer.family ?? null;
+  const rows = w.people.filter((p) => p !== me).map((p) => ({ id: p.id, family: p.family, sameFamily: p.family === family, stage: lifeStageOf(w, p), age: ageOf(w, p), role: p.role }));
+  const rank = (r) => (r.stage !== STAGE.adult ? 2 : r.sameFamily ? 0 : 1);
+  return rows.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+}

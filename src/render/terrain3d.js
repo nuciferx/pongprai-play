@@ -2,13 +2,14 @@
 // แบ่งพื้นและ InstancedMesh ต้นไม้/หินตาม Chunk 8×8 (ยอดเขาเป็นชั้นเส้นระดับในผืนพื้นเอง) · อ่านแค่ snapshot (map, vis, trees, rocks, rev)
 // import จาก sim ได้เฉพาะ map.js (neighbor) ตาม DESIGN I5 · พิกัดโลก : x = px·√3, z = py·√3 (รัศมีหกเหลี่ยม 1 = ระยะช่องติดกัน √3)
 import {
-  AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute,
-  HemisphereLight, IcosahedronGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, NoToneMapping,
+  BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DodecahedronGeometry, Euler, Float32BufferAttribute,
+  IcosahedronGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, NoToneMapping,
   PCFShadowMap, Quaternion, Scene, Vector3, WebGLRenderer,
 } from '../../vendor/three.module.js';
 import { neighbor, tileAtPoint } from '../sim/map.js';
-import { createCameraRig, resizeViewport, viewRadius } from './camera3d.js';
+import { DAY_START, NIGHT_DEFAULT, NIGHT_KINDS, aimSun, applyDaylight, createCameraRig, makeLights, resizeViewport } from './camera3d.js';
 import { CELL, CELL_BASE, MODE, TEX, addSightFade, createTerrainMaterial } from './textures3d.js';
+export { NIGHT_DEFAULT, NIGHT_KINDS, daylightAt } from './camera3d.js';
 
 // ====================== ค่าคงที่ภาพ (ที่เดียวของไฟล์) ======================
 const S3 = Math.sqrt(3);
@@ -27,34 +28,8 @@ const TYPE_RANK = Object.freeze({ stream: 0, plain: 1, upland: 1, lowland: 2, fo
 const ROCK_TYPES = Object.freeze(['cave', 'peak']);
 const WALL_COLOR = Object.freeze({ soil: ['#8C6038', '#5B3E26'], rock: ['#8E949B', '#5E646B'], edge: ['#4A3626', '#2E2118'] });
 const FOG_LOOK = Object.freeze({ y: 0.5, top: '#1E2A34', wall: '#141C23', edgeMix: 0.5, edgeTo: '#26323C' });
-const SCENE = Object.freeze({
-  background: '#2D4452', sun: '#FFE9C4', sunPower: 2.6, sunDir: [-0.55, 0.85, 0.5], sunDist: 120, hemiSky: '#CFE6FF', hemiGround: '#6B5B45', hemiPower: 1.15,
-  shadowBias: -0.0004, shadowNormal: 0.03, shadowPad: 1.1, roughness: 0.9, metalness: 0.04,
-});
-/** ตารางเวลา→แสง (ชั่วโมงในวัน 0–24 · ไล่ต่อเนื่องแบบ smoothstep ระหว่างแถว · ท้ายตารางวนกลับแถว 0)
- *  dir = ทิศไปหาดวงอาทิตย์/จันทร์ · sunI/hemiI/amb = ความแรง · bg = สีพื้นหลัง · fire = ความแรง PointLight กองไฟ (ตัวคูณ) · glow = แสงเรืองของเปลว
- *  smoke = สีแวดล้อมที่ย้อมควัน (rgb) · กลางวัน (09–15) = ค่าเดิมของฉากกลางวัน */
-/** แสงกลางคืน 2 แบบ (เจ้าของเกมให้ทำทั้งคู่) : dark = เดือนมืด มองลำบาก นอกรัศมีไฟแทบมองไม่เห็น · moon = แสงจันทร์น้ำเงิน แผนที่ยังอ่านออก */
-const MOON = Object.freeze({ sun: '#6F86C8', sunI: 1.15, dir: [0.6, 0.85, -0.4], sky: '#34477E', gnd: '#1C2238', hemiI: 0.9, amb: 0.14, bg: '#0B1224', fire: 1, glow: 1, smoke: [0.30, 0.36, 0.55] });
-const DARK = Object.freeze({ sun: '#26304A', sunI: 0.05, dir: [0.6, 0.85, -0.4], sky: '#141A2A', gnd: '#050608', hemiI: 0.1, amb: 0.02, bg: '#030407', fire: 1, glow: 1, smoke: [0.22, 0.2, 0.22] });
-export const NIGHT_KINDS = Object.freeze({ dark: DARK, moon: MOON });
-export const NIGHT_DEFAULT = 'dark';
-const DAY_KEYS = Object.freeze([
-  { h: 0,    night: true },
-  { h: 4.5,  night: true },
-  { h: 6,    sun: '#FFB080', sunI: 2.2,  dir: [-0.95, 0.3, 0.3],  sky: '#9CA8D0', gnd: '#5B4A45', hemiI: 0.75, amb: 0.12, bg: '#5E6288', fire: 0.7,  glow: 0.8,  smoke: [0.8, 0.75, 0.85] },
-  { h: 8,    sun: '#FFE2B4', sunI: 2.3,  dir: [-0.85, 0.65, 0.5], sky: '#CFE6FF', gnd: '#6B5B45', hemiI: 1.1,  amb: 0.12, bg: '#2D4452', fire: 0.12, glow: 0.4,  smoke: [1.4, 1.4, 1.5] },
-  { h: 10.5, sun: '#FFE9C4', sunI: 2.6,  dir: [-0.55, 0.85, 0.5], sky: '#CFE6FF', gnd: '#6B5B45', hemiI: 1.15, amb: 0.12, bg: '#2D4452', fire: 0.1,  glow: 0.35, smoke: [1.5, 1.5, 1.6] },
-  { h: 14.5, sun: '#FFE9C4', sunI: 2.6,  dir: [-0.3, 0.85, 0.55], sky: '#CFE6FF', gnd: '#6B5B45', hemiI: 1.15, amb: 0.12, bg: '#2D4452', fire: 0.1,  glow: 0.35, smoke: [1.5, 1.5, 1.6] },
-  { h: 16.5, sun: '#FFD2A0', sunI: 2.3,  dir: [0.5, 0.65, 0.5],   sky: '#E6E0E8', gnd: '#6B5545', hemiI: 1.0,  amb: 0.12, bg: '#4A4A5A', fire: 0.25, glow: 0.5,  smoke: [1.3, 1.2, 1.2] },
-  { h: 18,   sun: '#FF8A3C', sunI: 3.2,  dir: [0.9, 0.36, 0.4],   sky: '#F0A070', gnd: '#6A4535', hemiI: 1.0,  amb: 0.12, bg: '#7A4F52', fire: 0.7,  glow: 0.85, smoke: [1.0, 0.7, 0.55] },
-  { h: 19.5, sun: '#D8683C', sunI: 1.6,  dir: [0.95, 0.2, 0.3],   sky: '#7E5A86', gnd: '#3A2A3C', hemiI: 0.85, amb: 0.10, bg: '#3A2A4A', fire: 0.95, glow: 1,    smoke: [0.6, 0.45, 0.55] },
-  { h: 21,   night: true },
-]);
-/** ตาราง DAY ของแสงกลางคืนแต่ละแบบ (แถว night: true ใช้ค่าของแบบนั้น) */
-const DAY_BY_NIGHT = Object.freeze(Object.fromEntries(Object.entries(NIGHT_KINDS).map(([k, n]) => [k, Object.freeze(DAY_KEYS.map((r) => (r.night ? { ...n, h: r.h } : r)))])));
+const SCENE = Object.freeze({ background: '#2D4452', roughness: 0.9, metalness: 0.04 });
 const FIRE_LIGHT = Object.freeze({ color: '#FF8A3A', intensity: 14, dist: 11, decay: 1.5, y: 0.4, flicker: [0.86, 0.1, 6.3, 0.06, 17] });
-const DAY_START = 12;   // เวลาเริ่มต้นถ้าไม่ตั้ง (เที่ยง)
 
 const PROPS = Object.freeze({
   // สัดส่วนเท่าเกม 2D (หน่วย = รัศมีช่อง ; คนสเกลอยู่ใน tools/scene3dChars.js) : หินสูง 0.25–0.35 · ต้นไม้สูง 1.2–1.6 (ต้นไม้ความสูงเต็ม ณ scale 1 = 1.95)
@@ -728,60 +703,6 @@ function applyFelling(ctx, list) {
 }
 
 // ====================== ฉาก ======================
-function makeLights(scene) {
-  const sun = new DirectionalLight(SCENE.sun, SCENE.sunPower);
-  sun.castShadow = true;
-  sun.shadow.bias = SCENE.shadowBias;
-  sun.shadow.normalBias = SCENE.shadowNormal;
-  const hemi = new HemisphereLight(SCENE.hemiSky, SCENE.hemiGround, SCENE.hemiPower), amb = new AmbientLight('#FFFFFF', 0.12);
-  scene.add(sun, sun.target, hemi, amb);
-  return { sun, hemi, amb, dir: SCENE.sunDir };
-}
-
-// ====================== กลางวัน–กลางคืน ======================
-const mixN = (a, b, t) => a + (b - a) * t;
-const smooth = (t) => t * t * (3 - 2 * t);
-const colorOf = (hex) => new Color(hex);
-/** ผสมสองแถวของ DAY ที่สัดส่วน t : สีผสมใน Color, เวกเตอร์ทิศ normalize */
-function mixKeys(a, b, t) {
-  const col = (k) => colorOf(a[k]).lerp(colorOf(b[k]), t);
-  const dir = a.dir.map((v, i) => mixN(v, b.dir[i], t)), len = Math.hypot(...dir);
-  return {
-    sun: col('sun'), sky: col('sky'), gnd: col('gnd'), bg: col('bg'), dir: dir.map((v) => v / len),
-    sunI: mixN(a.sunI, b.sunI, t), hemiI: mixN(a.hemiI, b.hemiI, t), amb: mixN(a.amb, b.amb, t),
-    fire: mixN(a.fire, b.fire, t), glow: mixN(a.glow, b.glow, t), smoke: a.smoke.map((v, i) => mixN(v, b.smoke[i], t)),
-  };
-}
-/** แสงของเวลา (นาทีของวัน 0–1440) : คืนค่าที่ผสมแล้ว · night = แบบกลางคืนใน NIGHT_KINDS */
-export function daylightAt(minute, night = NIGHT_DEFAULT) {
-  const DAY = DAY_BY_NIGHT[night] || DAY_BY_NIGHT[NIGHT_DEFAULT];
-  const h = (((minute / 60) % 24) + 24) % 24, last = DAY.length - 1;
-  if (h >= DAY[last].h) return mixKeys(DAY[last], { ...DAY[0], h: 24 }, smooth((h - DAY[last].h) / (24 - DAY[last].h)));
-  let i = 0;
-  while (DAY[i + 1].h <= h) i += 1;
-  return mixKeys(DAY[i], DAY[i + 1], smooth((h - DAY[i].h) / (DAY[i + 1].h - DAY[i].h)));
-}
-/** ตั้งแสง/สีพื้นหลังตามเวลา : คืน look (fire/glow/smoke ให้ระบบกองไฟใช้) */
-function applyDaylight(ctx, minute) {
-  const L = daylightAt(minute, ctx.st.night), l = ctx.lights;
-  l.sun.color.copy(L.sun); l.sun.intensity = L.sunI; l.dir = L.dir;
-  l.hemi.color.copy(L.sky); l.hemi.groundColor.copy(L.gnd); l.hemi.intensity = L.hemiI; l.amb.intensity = L.amb;
-  ctx.scene.background.copy(L.bg);
-  ctx.st.look = { fire: L.fire, glow: L.glow, smoke: L.smoke, minute };
-  return ctx.st.look;
-}
-/** วางแสงอาทิตย์ตามโฟกัสกล้อง และคลุมเงาเฉพาะส่วนที่เห็น */
-function aimSun(lights, rig, aspect) {
-  const st = rig.state, d = lights.dir, len = Math.hypot(...d), sun = lights.sun;
-  const half = viewRadius(st, aspect) * SCENE.shadowPad, dist = Math.max(SCENE.sunDist, half + 2);
-  sun.target.position.set(st.fx, st.fy, st.fz);
-  sun.position.set(...d).multiplyScalar(dist / len).add(sun.target.position);
-  const sc = sun.shadow.camera;
-  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = dist - half; sc.far = dist + half;
-  sc.updateProjectionMatrix();
-  sun.target.updateMatrixWorld();
-}
-
 function makeRenderer(canvas) {
   const renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = NoToneMapping;

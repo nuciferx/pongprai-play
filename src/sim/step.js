@@ -1,18 +1,19 @@
 // step.js — จังหวะของโลก : stepTick (เดิน 1 tick) · command (ทางเดียวที่ผู้เล่นและบอทเปลี่ยนโลก)
 // Pure JS : 0 DOM · ticket ถัดไปเพิ่มงานเข้ารายการ MORNING_JOBS และต่อท้าย stepTick
-import { BUILDINGS, HOMES, POLICIES, STAGES } from './gameDb.js';
-import { foundCamp, isDawn } from './state.js';
+import { GAME_META, HOMES, POLICIES } from './gameDb.js';
+import { bldgDef, clockOf, foundCamp, isDawn, isPathB, stagesOf } from './state.js';
 import { assignRoles, stepAgents } from './agents.js';
 import { clearRouteCache, settleWear, updateFog } from './map.js';
 import { cancelSite, dailyProduction, noteShelter, placeSite, planScaffold, stepFires } from './sites.js';
 import { campStartMask, stageGoalRows } from './summary.js';
-import { dailyForest, dailyWildlife, migratePlantZones, setWorkZone, stepWildlife } from './wildlife.js';
-import { migrateFarms, syncFields } from './fields.js';
-import { armWarriors, assignHomes, demolishHome, moveHome, planCamp, planHomes, setExpand, upgradeCamp, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepTeaching, stepThreats, treatPatients } from './hazards.js';
+import { dailyForest, dailyWildlife, migratePlantZones, stepWildlife } from './wildlife.js';
+import { migrateFarms, orderZone, setCropPlan, syncFields } from './fields.js';
+import { dailyHides, armWarriors, assignHomes, demolishHome, moveHome, planCamp, planHomes, setExpand, upgradeCamp, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepTeaching, stepThreats, treatPatients } from './hazards.js';
+import { answerMigrants, chooseHeir, dailyForage, namePioneer, orderPioneer } from './life.js';
 
-/** ผ่านด่าน : เป้าด่านปัจจุบันครบทุกข้อ (ตรวจทุกเช้า) → w.stage ขยับไปด่านถัดไป (อาคารปลดล็อกตาม BUILDINGS[].stage ซึ่งตรงกับ STAGES[].unlocks) และจดลง history · ด่านสุดท้าย (ไม่จำกัด) ไม่มีเป้า */
+/** ผ่านด่าน : เป้าด่านปัจจุบันครบทุกข้อ (ตรวจทุกเช้า) → w.stage ขยับไปด่านถัดไป (อาคารปลดล็อกตาม BUILDINGS[].stage ซึ่งตรงกับ stagesOf(w)[].unlocks) และจดลง history · ด่านสุดท้าย (ไม่จำกัด) ไม่มีเป้า */
 function checkStage(w) {
-  const i = STAGES.findIndex((s) => s.id === w.stage), def = STAGES[i], next = STAGES[i + 1];
+  const stages = stagesOf(w), i = stages.findIndex((s) => s.id === w.stage), def = stages[i], next = stages[i + 1];
   if (!def || !def.goals || !next) return;
   const rows = stageGoalRows(w);
   if (!rows.length || !rows.every((r) => r.done)) return;
@@ -21,8 +22,14 @@ function checkStage(w) {
   w.history.push({ tick: w.tick, type: 'stage', stage: def.id, to: next.id, unlocks: [...def.unlocks] });
 }
 
-/** งานประจำเช้า : เรียกตอน tick แรกของช่วงตื่น (แต่ละงานรับ w) · ตรวจว่าทุกคนมีเตียงแล้วหรือยัง (noteShelter) · ล้างแคชเส้นทางก่อน แล้วเดินแปลง/คอก (วันที่ผ่านมา) สุ่มน้ำท่วมของวันนี้ ประเมินความเป็นอยู่ของเมื่อวาน ชีวิต (โต แก่ เกิด ย้ายเข้า) จัดบ้าน โจรและใบสั่งหอก แบ่งอาชีพ นักรบหยิบหอก แล้วหมอยารักษา กล้าไม้โตและตอผุ (ต้นไม้ไม่งอกเอง) สัตว์ป่าเล็ก (ปลาโต กวางออกลูก ฝูงใหม่) */
-const MORNING_JOBS = Object.freeze([noteShelter, settleWear, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, planHomes, planCamp, dailyThreats, syncFields, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, checkStage]);
+/** ทางเดินสึกกลับเป็นหญ้าตามฤดู : map.js นับฤดูจาก tick ด้วยปฏิทินเดิม → Path B ส่งมุมมองของโลกที่ tick ตรงฤดูปัจจุบัน (settleWear เขียนแค่ในอาร์เรย์ของโลก) */
+function wearDaily(w) {
+  const at = isPathB(w) ? clockOf(w).seasonIndex * GAME_META.daysPerSeason * GAME_META.ticksPerDay : w.tick;
+  settleWear(isPathB(w) ? Object.create(w, { tick: { value: at } }) : w);
+}
+
+/** งานประจำเช้า : เรียกตอน tick แรกของช่วงตื่น (แต่ละงานรับ w) · ตรวจว่าทุกคนมีเตียงแล้วหรือยัง (noteShelter) · ล้างแคชเส้นทางก่อน แล้วเดินแปลง/คอก (วันที่ผ่านมา) สุ่มน้ำท่วมของวันนี้ ประเมินความเป็นอยู่ของเมื่อวาน ชีวิต (โต แก่ เกิด ย้ายเข้า) จัดบ้าน โจรและใบสั่งหอก แบ่งอาชีพ นักรบหยิบหอก แล้วหมอยารักษา กล้าไม้โตและตอผุ (ต้นไม้ไม่งอกเอง) สัตว์ป่าเล็ก (ปลาโต กวางออกลูก ฝูงใหม่) อาหารป่างอกและหนังดิบเกินเน่า (Path B) */
+const MORNING_JOBS = Object.freeze([noteShelter, wearDaily, clearRouteCache, planScaffold, dailyProduction, dailyWeather, dailyNeeds, dailyLife, assignHomes, planHomes, planCamp, dailyThreats, syncFields, assignRoles, armWarriors, treatPatients, dailyForest, dailyWildlife, dailyForage, dailyHides, checkStage]);
 
 /** เดินโลก 1 tick : งานประจำเช้า (ถ้าถึงเวลา) · คนทำงาน · กองไฟเผาฟืน แล้วเลื่อนนาฬิกา · ยังเลือกจุดตั้งแคมป์อยู่ = เวลาไม่เดิน */
 export function stepTick(w) {
@@ -53,7 +60,7 @@ const setPolicy = (w, cmd) => {
 };
 
 /** บ้านเป็นงานของชาวบ้าน (HOUSING ข้อ 5) : HOMES.playerPlaces ปิด = ผู้เล่นวางอาคารที่มีเตียงไม่ได้ · null = วางต่อได้ */
-const placeHome = (building) => (!HOMES.playerPlaces && BUILDINGS[building]?.beds ? { ok: false, reason: 'self_built' } : null);
+const placeHome = (w, building) => (!HOMES.playerPlaces && bldgDef(w, building)?.beds ? { ok: false, reason: 'self_built' } : null);
 
 /** settle_camp { tile } : ตั้งแคมป์ที่ช่องที่ campStartMask รับ แล้วโลกเริ่มเดิน (ใช้ได้ครั้งเดียว ตอน w.pickingCamp) */
 function settleCamp(w, tile) {
@@ -65,7 +72,15 @@ function settleCamp(w, tile) {
   return { ok: true, siteId: pile.id };
 }
 
-/** คำสั่งผู้เล่น → { ok, reason?, siteId? } · รับ settle_camp { tile } (ระหว่างเลือกจุดรับคำสั่งนี้อย่างเดียว) · policy · place { building, tile } · cancel { site } · work_zone { site, tiles } (ชื่อเดิม plant_zone) · expand { on } (หยุด/ขยายหมู่บ้าน) · demolish { site } (รื้อบ้าน) · move_home { site, tile } (ย้ายบ้าน) · gift (ส่งของกำนัลให้คนป่า) · ชนิดอื่นรอ ticket ของมัน */
+/** คำสั่งของ Path B (โหมดเดิมไม่รู้จัก) */
+const PATH_B_COMMANDS = Object.freeze({
+  pioneer_name: (w, cmd) => namePioneer(w, cmd.name),
+  pioneer_order: (w, cmd) => markRoles(w, orderPioneer(w, cmd)),
+  pioneer_heir: chooseHeir,
+  crop_plan: setCropPlan,
+});
+
+/** คำสั่งผู้เล่น → { ok, reason?, siteId? } · รับ settle_camp { tile } (ระหว่างเลือกจุดรับคำสั่งนี้อย่างเดียว) · policy · place { building, tile } · cancel { site } · work_zone { site, tiles } (ชื่อเดิม plant_zone) · expand { on } (หยุด/ขยายหมู่บ้าน) · demolish { site } (รื้อบ้าน) · move_home { site, tile } (ย้ายบ้าน) · gift (ส่งของกำนัลให้คนป่า) · migrants { accept } (รับ/ปฏิเสธคนเร่ร่อน · Path B) · pioneer_name { name } · pioneer_order { site | tile | clear } · pioneer_heir { personId, name? } · crop_plan { site, plan } (Path B) · ชนิดอื่นรอ ticket ของมัน */
 export function command(w, cmd) {
   if (!cmd || typeof cmd.type !== 'string') return { ok: false, reason: 'bad_command' };
   if (cmd.type === 'settle_camp') return settleCamp(w, cmd.tile);
@@ -73,13 +88,15 @@ export function command(w, cmd) {
   migratePlantZones(w);
   migrateFarms(w);
   if (cmd.type === 'policy') return setPolicy(w, cmd);
-  if (cmd.type === 'place') return markRoles(w, placeHome(cmd.building) || placeSite(w, cmd.building, cmd.tile));
+  if (cmd.type === 'place') return markRoles(w, placeHome(w, cmd.building) || placeSite(w, cmd.building, cmd.tile));
   if (cmd.type === 'cancel') return markRoles(w, cancelSite(w, cmd.site));
   if (cmd.type === 'gift') return giftCommand(w);
+  if (cmd.type === 'migrants') return answerMigrants(w, !!cmd.accept);
   if (cmd.type === 'expand') return setExpand(w, cmd.on !== false);
   if (cmd.type === 'demolish') return markRoles(w, demolishHome(w, cmd.site));
   if (cmd.type === 'move_home') return markRoles(w, moveHome(w, cmd.site, cmd.tile));
   if (cmd.type === 'camp_up') return markRoles(w, upgradeCamp(w));
-  if (cmd.type === 'work_zone' || cmd.type === 'plant_zone') return markRoles(w, setWorkZone(w, cmd));
+  if (cmd.type === 'work_zone' || cmd.type === 'plant_zone') return markRoles(w, orderZone(w, cmd));
+  if (isPathB(w) && Object.hasOwn(PATH_B_COMMANDS, cmd.type)) return PATH_B_COMMANDS[cmd.type](w, cmd);
   return { ok: false, reason: 'not_ready' };
 }

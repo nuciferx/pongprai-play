@@ -2,21 +2,22 @@
 // อ่านโลกผ่าน buildWorldSummary / placementMask · เปลี่ยนโลกผ่าน deps.run(command) เท่านั้น · ไฮไลต์ช่อง วงรัศมี และเงาอาคารวาดโดย render ผ่าน deps.setOverlay (2D หรือ 3D)
 // createCampPicker = แถบเลือกจุดตั้งแคมป์ของหุบเขาใหญ่ (ก่อนโลกเริ่มเดิน) ใช้ชั้นไฮไลต์และการแตะซ้ำแบบเดียวกัน
 // เลือกช่อง : แตะช่องเขียวครั้งแรก = เลือก (ทอง + วงรัศมี) · แตะช่องเดิมซ้ำ = วาง · Esc หรือคลิกขวา = ยกเลิก
-import { BUILDINGS, RESOURCES, START, WORK_ZONE } from '../sim/gameDb.js';
+import { START, WORK_ZONE } from '../sim/gameDb.js';
+import { bldgDef, bldgListOf, isPathB, resDef, startOf } from '../sim/state.js';
 import { buildWorldSummary, campSight, campStartMask, homeMoveMask, placementBlock, placementMask, siteCard, zoneMask } from '../sim/summary.js';
 import { neighbor } from '../sim/map.js';
 import { buildingIconUrl, icon } from '../../assets/icons/icons.js';
-import { el, zoneLabel } from './modal.js';
-import { BUILD_TABS, BUILD_UI, BUILDING_PURPOSE, CAMP_PICK_UI, PLACE_BLOCK, REASON_TEXT, REASON_UNKNOWN } from './strings.js';
+import { el } from './modal.js';
+import { BUILD_TABS, BUILD_UI, CAMP_PICK_UI, PLACE_BLOCK, REASON_TEXT, REASON_UNKNOWN, purposeText, zoneLabel } from './strings.js';
 
 /** หมวดของอาคารแต่ละชนิดในลิ้นชัก (คัมภีร์หัวข้อ 13 รอบ 3) · ที่เดียวของโปรเจกต์ · ไม่อยู่ในตาราง = หมวดส่วนกลาง
- *  รายการการ์ดอ่านจาก BUILDINGS ของ sim : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
+ *  รายการการ์ดอ่านจาก bldgListOf ของ sim (ตามโหมดของโลก) : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
 const TAB_OF = Object.freeze({
   tent: 'shelter', gable_house: 'shelter', family_house: 'shelter',
   farmstead: 'food', pen: 'food', hunter: 'food', fisher: 'food', salt_lick: 'food',
   woodcutter: 'raw', nursery: 'raw', clay_pit: 'raw', quarry: 'raw', prospector: 'raw', mine: 'raw', salt_works: 'raw',
   kiln: 'craft', smokehouse: 'craft', tannery: 'craft', charcoal_kiln: 'craft', smelter: 'craft', forge: 'craft',
-  storehouse: 'store', bridge: 'store', cliff_scaffold: 'store',
+  storehouse: 'store', cistern: 'store', bridge: 'store', cliff_scaffold: 'store',
   watchtower: 'defense', outpost: 'defense', stone_wall: 'defense',
   campfire: 'common', townhall: 'common', monument: 'common',
 });
@@ -31,14 +32,13 @@ const DRAWER_CLASS = 'drawer-open';
 const TOUCH = window.matchMedia('(pointer: coarse)').matches;
 
 const tabOf = (id) => TAB_OF[id] || TAB_DEFAULT;
-const radiiOf = (id) => [...new Set(RADIUS_FIELDS.map((f) => BUILDINGS[id][f]).filter(Boolean))];
-const buildable = () => Object.values(BUILDINGS).filter((b) => b.id !== START.hub && !b.campLevel && !b.retired);   // งานขยายแคมป์ : สั่งจากการ์ดแคมป์
+const radiiOf = (def) => [...new Set(RADIUS_FIELDS.map((f) => def[f]).filter(Boolean))];
 
 function costRow(cost) {
   const row = el('div', 'cost');
   for (const [res, n] of Object.entries(cost)) {
     const s = el('span', '', String(n));
-    s.title = RESOURCES[res].name;
+    s.title = resDef(res).name;
     s.prepend(icon(res));
     row.append(s);
   }
@@ -53,11 +53,13 @@ export function createBuildMenu(root, deps) {
   launcher.type = zoneOk.type = zoneCancel.type = 'button';
   root.replaceChildren(launcher, drawer, hint);
 
-  const nameOf = () => BUILDINGS[S.sel].name;
+  const defOf = (id) => bldgDef(deps.getWorld(), id), nameOf = () => defOf(S.sel).name;
+  /** รายการการ์ด : ไม่มีงานขยายแคมป์ (สั่งจากการ์ดแคมป์) · โลกหลังล่มไม่แสดงของที่ชาวบ้านตั้งเอง (นา นั่งร้าน) */
+  const buildable = () => bldgListOf(deps.getWorld()).filter((b) => !b.auto || !isPathB(deps.getWorld()));
 
   function showHint() {
     const pick = S.move !== null ? BUILD_UI.movePick : BUILD_UI.pickTile;
-    const text = S.msg || (S.sel ? S.block || pick(nameOf(), TOUCH) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(S.edit.type), BUILDINGS[S.edit.type].name, S.edit.draft.size) : '');
+    const text = S.msg || (S.sel ? S.block || pick(nameOf(), TOUCH) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(isPathB(deps.getWorld()), S.edit.type), defOf(S.edit.type).name, S.edit.draft.size) : '');
     hint.textContent = text;
     if (S.edit) hint.append(zoneOk, zoneCancel);
     hint.hidden = !text;
@@ -70,7 +72,7 @@ export function createBuildMenu(root, deps) {
     if (S.move !== null && !S.mask.length) return cancelPlacing();   // บ้านหายระหว่างเลือก
     S.block = S.mask.some(Boolean) || S.move !== null ? '' : blockText(deps.getWorld(), S.sel);
     if (S.tile >= 0 && !S.mask[S.tile]) S.tile = -1;
-    deps.setOverlay({ building: S.sel, mask: S.mask, sel: S.tile, radii: radiiOf(S.sel) });
+    deps.setOverlay({ building: S.sel, mask: S.mask, sel: S.tile, radii: radiiOf(defOf(S.sel)) });
   }
 
   /** ไม่มีช่องไหนวางได้เลย : ข้อความบอกเหตุและทางแก้ (ว่าง = ไม่รู้เหตุ ใช้คำแนะนำปกติ) */
@@ -78,7 +80,7 @@ export function createBuildMenu(root, deps) {
     const key = placementBlock(w, id), f = key && PLACE_BLOCK[key];
     if (!f) return '';
     const unlocked = buildWorldSummary(w).unlocked;
-    return f(BUILDINGS[id].name, { stage: w.stage, bridgeStage: BUILDINGS.bridge.stage, prospector: unlocked.includes('prospector') });
+    return f(defOf(id).name, { stage: w.stage, bridgeStage: defOf('bridge').stage, prospector: unlocked.includes('prospector') });
   }
 
   function card(b, unlocked, shelterFirst, selfBuilt) {
@@ -88,7 +90,8 @@ export function createBuildMenu(root, deps) {
     img.alt = '';
     c.type = 'button';
     c.prepend(img);
-    if (BUILDING_PURPOSE[b.id]) c.append(el('div', 'why', BUILDING_PURPOSE[b.id]));
+    const purpose = purposeText(isPathB(deps.getWorld()), b.id);
+    if (purpose) c.append(el('div', 'why', purpose));
     if (unlocked) c.append(costRow(b.cost), ...(b.beds ? [el('div', 'muted', BUILD_UI.beds(b.beds))] : []));
     else if (selfBuilt) {   // บ้าน : แสดงไว้แต่กดวางไม่ได้ (HOMES.playerPlaces เปิดเมื่อจำเป็น)
       c.append(el('div', 'cost', BUILD_UI.selfBuilt), el('div', 'muted', BUILD_UI.beds(b.beds)));
@@ -135,7 +138,7 @@ export function createBuildMenu(root, deps) {
 
   function saveZone() {
     const r = deps.run({ type: ZONE.command, site: S.edit.site, tiles: [...S.edit.draft] }) || {};
-    exitZone(r.ok ? BUILD_UI.zoneSaved(zoneLabel(S.edit.type), r.kept, r.skipped) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
+    exitZone(r.ok ? BUILD_UI.zoneSaved(zoneLabel(isPathB(deps.getWorld()), S.edit.type), r.kept, r.skipped) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
   }
 
   /** แตะช่องในโหมดแก้เขต : ช่องนี้อยู่ในร่างแล้ว = ลบทั้งพุ่ม (ช่องกลาง + เพื่อนบ้าน 6) · ยังไม่อยู่ = เพิ่มทั้งพุ่มเฉพาะช่องที่ mask รับ */
@@ -252,7 +255,7 @@ export function createBuildMenu(root, deps) {
 
   /** ใช้ถ่ายภาพ/ทดสอบ : เปิดลิ้นชักพร้อมเลือกอาคาร (และช่อง) */
   function preview(id, tileIdx = -1) {
-    if (!BUILDINGS[id]) return;
+    if (!defOf(id)) return;
     S.open = true;
     S.tab = tabOf(id);
     S.sel = buildWorldSummary(deps.getWorld()).unlocked.includes(id) ? id : null;   // บ้าน (ชาวบ้านสร้างเอง) : เปิดหมวดอย่างเดียว
@@ -263,13 +266,13 @@ export function createBuildMenu(root, deps) {
 
   /** เปิดลิ้นชักไปที่อาคาร id (กล่องเป้าด่านเรียก) : ปลดแล้ว = เข้าโหมดเลือกช่องทันที · ยังล็อก = เปิดหมวดแล้วบอกเงื่อนไขปลด */
   function focus(id) {
-    if (!BUILDINGS[id]) return;
+    if (!defOf(id)) return;
     S.open = true;
     S.tab = tabOf(id);
     if (buildWorldSummary(deps.getWorld()).unlocked.includes(id)) return choose(id);
-    const stage = BUILDINGS[id].stage, reached = stage <= deps.getWorld().stage;
+    const stage = defOf(id).stage, reached = stage <= deps.getWorld().stage;
     cancelPlacing();
-    say(!reached ? BUILD_UI.lockedTip(stage) : BUILDINGS[id].beds ? BUILD_UI.selfBuiltTip : BUILD_UI.shelterFirstTip);
+    say(!reached ? BUILD_UI.lockedTip(stage) : defOf(id).beds ? BUILD_UI.selfBuiltTip : BUILD_UI.shelterFirstTip);
   }
 
   /** Esc : ยกเลิกการเลือกช่องก่อน ไม่มีก็ปิดลิ้นชัก · คืน true ถ้ามีอะไรให้ปิด (app.js เรียก) */
@@ -286,10 +289,10 @@ export function createBuildMenu(root, deps) {
 }
 
 // ====================== เลือกจุดตั้งแคมป์ (โลกที่ w.pickingCamp) ======================
-/** ของในระยะเห็นของช่องที่เลือก + คำเตือนเมื่อขาดป่าหรือดินเหนียว */
+/** ของในระยะเห็นของช่องที่เลือก + คำเตือนเมื่อขาดป่าหรือดินเหนียว (โลกหลังล่มไม่ใช้ดินเหนียว) */
 function sightText(w, idx) {
-  const { forest, clay } = campSight(w, idx);
-  return [CAMP_PICK_UI.sight(forest, clay), !forest && CAMP_PICK_UI.noForest, !clay && CAMP_PICK_UI.noClay].filter(Boolean).join(' · ');
+  const { forest, clay } = campSight(w, idx), usesClay = !isPathB(w);
+  return [usesClay ? CAMP_PICK_UI.sight(forest, clay) : CAMP_PICK_UI.sightForest(forest), !forest && CAMP_PICK_UI.noForest, usesClay && !clay && CAMP_PICK_UI.noClay].filter(Boolean).join(' · ');
 }
 
 /** createCampPicker(root, { getWorld(), run(cmd) → result, setOverlay(o), goTo(idx), overview(on), onSettled(idx) }) → { start(), handleTile(tile), clear() }
@@ -307,7 +310,7 @@ export function createCampPicker(root, deps) {
   function paint(msg) {
     text.textContent = msg || (S.sel >= 0 ? sightText(deps.getWorld(), S.sel) : CAMP_PICK_UI.head);
     settleBtn.hidden = S.sel < 0;
-    deps.setOverlay({ building: START.hub, mask: S.mask, sel: S.sel, radii: [START.visionRadius] });
+    deps.setOverlay({ building: START.hub, mask: S.mask, sel: S.sel, radii: [startOf(deps.getWorld()).visionRadius] });
   }
 
   function select(idx) { S.sel = idx; paint(); }

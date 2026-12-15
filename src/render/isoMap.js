@@ -856,6 +856,8 @@ export function createIsoView(canvas) {
     recenter,
     setPlaceOverlay: (o) => setPlaceOverlay(o ?? {}),
     setOverview(on) { st.overview = !!on; recenter(); },
+    followPerson() {},
+    onFollowChange() {},
     /** พากล้องไปกลางช่อง idx (ไม่เปลี่ยนซูม) · ช่องที่ไม่มี = ไม่ทำอะไร */
     focusTile(idx) {
       const t = st.map && st.map.tiles[idx];

@@ -243,6 +243,7 @@ const CARRY_COLOR = Object.freeze({
   wood: '#8A6238', clay: '#B5744A', stone: '#8E949B', food: '#C9A43E', herb: '#5E9A4A', pottery: '#C26A3A', hide: '#7A5A44', salt: '#E8E4D8',
   copper_ore: '#B87333', tin_ore: '#A9B0B8', bronze: '#C79A3C', spear_wood: '#6E4F31', spear_brz: '#C79A3C',
   meat: '#B04A3A', fish: '#8FA8B8', smoked: '#7A4A30', sapling: '#5E9A4A', rice: '#E3D28A',
+  clothes: '#6E7F91',
 });
 /** ท่าแขนของกล่องสำรอง : ยื่นสองแขนไปข้างหน้า */
 const BOX_HOLD = Object.freeze({ parent: 'body', arms: Object.freeze({ armL: [-1.15, 0, 0.12], armR: [-1.15, 0, -0.12] }) });
@@ -255,6 +256,7 @@ const CARRY_MODEL = Object.freeze({
   food: carryOf('food', HOLD.chest), hide: carryOf('hide', HOLD.chest), smoked: carryOf('smoked', HOLD.chest), bronze: carryOf('bronze', HOLD.chest),
   sapling: carryOf('sapling', HOLD.chest), charcoal: carryOf('charcoal', HOLD.chest), leather: carryOf('leather', HOLD.chest), pottery: carryOf('pottery', HOLD.chest), salt: carryOf('salt', HOLD.chest),
   rice: carryOf('rice', HOLD.head),
+  clothes: carryOf('clothes', HOLD.chest),
   fish: carryOf('fish', HOLD.hand), herb: carryOf('herb', HOLD.hand),
   spear_wood: ['tool_spear', HOLD.grip], spear_brz: ['tool_spear', HOLD.grip],
 });

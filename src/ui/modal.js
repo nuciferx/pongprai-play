@@ -1,10 +1,11 @@
 // modal.js — หน้าต่างลอย (โครงเปิด/ปิด) + แผงการ์ดด้านขวา (แบบ ข) : การ์ดสิ่งปลูกสร้าง/อาคารผลิต และการ์ดคน
 // open(title, body) : body เป็น Node · ปิดด้วยปุ่ม ✕ · คลิกฉากหลัง · Esc จัดการที่ app.js (ปุ่มลัดอยู่ที่เดียว)
-import { BUILDINGS, GAME_META, GATHER, PEN, RECIPES, RESOURCES, SEASONS, STAGES, UNITS, WORK_ZONE } from '../sim/gameDb.js';
+import { BUILDINGS, GATHER, PATH_B, PEN, RECIPES, UNITS, WORK_ZONE } from '../sim/gameDb.js';
+import { bldgDef, clockAt, isBuildingRetired, isPathB, resDef, resourceIdsOf, stagesOf } from '../sim/state.js';
 import { icon } from '../../assets/icons/icons.js';
 import * as summary from '../sim/summary.js';
 import { VILLAGER } from '../render/isoMap.js';
-import { CHRONICLE_UI, PERSON_UI, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, UI, personName } from './strings.js';
+import { CHRONICLE_UI, PATH_B_UI, PERSON_UI, PIONEER_UI, REASON_TEXT, REASON_UNKNOWN, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, UI, personName, resDescText, taskText, zoneLabel } from './strings.js';
 
 /** สร้าง element (ตัวช่วยร่วมของไฟล์ ui) */
 export function el(tag, cls, text) {
@@ -14,7 +15,7 @@ export function el(tag, cls, text) {
   return e;
 }
 
-/** createModal(root) → { open(title, body, onClose?, locked?), close(), isOpen() } · onClose เรียกหลังปิด (ทุกทางที่ปิด) · locked = ไม่มีปุ่ม ✕ และคลิกฉากหลังไม่ปิด (หน้าเริ่มเกม) */
+/** createModal(root) → { open(title, body, onClose?, locked?), close(), isOpen(), isLocked() } · onClose เรียกหลังปิด (ทุกทางที่ปิด) · locked = ไม่มีปุ่ม ✕ และคลิกฉากหลังไม่ปิด (หน้าเริ่มเกม) */
 export function createModal(root) {
   let afterClose = null, locked = false;
   function close() {
@@ -49,7 +50,7 @@ export function createModal(root) {
 
   root.addEventListener('click', (e) => { if (e.target === root && !locked) close(); });
   close();
-  return { open, close, isOpen: () => !root.hidden };
+  return { open, close, isOpen: () => !root.hidden, isLocked: () => locked };
 }
 
 // ====================== หน้าต่างรายละเอียดทรัพยากร ======================
@@ -60,16 +61,20 @@ const RES_ICON_PX = 40;
 const hasKey = (obj, id) => !!obj && Object.prototype.hasOwnProperty.call(obj, id);
 const addAt = (out, ats) => { for (const at of ats) if (!out.includes(at)) out.push(at); return out; };
 
+/** อาคารและสูตรทั้งหมดของโหมด (rules = โลกหรือ summary) : โลกหลังล่มไม่มีของที่ปิดใช้ */
+const bldgRows = (rules) => (isPathB(rules) ? [...Object.keys(BUILDINGS), ...Object.keys(PATH_B.buildings)].filter((id) => !isBuildingRetired(rules, id)).map((id) => bldgDef(rules, id)) : Object.values(BUILDINGS));
+const recipesOf = (rules) => Object.entries(RECIPES).filter(([id]) => resourceIdsOf(rules).includes(id));
+
 /** อาคารที่ได้ของชนิดนี้ (yields · outputs · สูตรอาวุธ · นาและคอก) */
-function sourcesOf(id) {
-  const out = Object.values(BUILDINGS).filter((b) => b.yields?.includes(id) || hasKey(b.outputs, id) || EXTRA_SOURCES[b.id]?.includes(id)).map((b) => b.id);
+function sourcesOf(id, rules) {
+  const out = bldgRows(rules).filter((b) => b.yields?.includes(id) || hasKey(b.outputs, id) || EXTRA_SOURCES[b.id]?.includes(id)).map((b) => b.id);
   return addAt(out, RECIPES[id]?.at || []);
 }
 
 /** อาคารที่ใช้ของชนิดนี้ (ค่าสร้าง · วัตถุดิบ · สูตรอาวุธ) */
-function usesOf(id) {
-  const out = Object.values(BUILDINGS).filter((b) => hasKey(b.cost, id) || hasKey(b.inputs, id)).map((b) => b.id);
-  for (const r of Object.values(RECIPES)) if (hasKey(r.inputs, id)) addAt(out, r.at);
+function usesOf(id, rules) {
+  const out = bldgRows(rules).filter((b) => hasKey(b.cost, id) || hasKey(b.inputs, id)).map((b) => b.id);
+  for (const [, r] of recipesOf(rules)) if (hasKey(r.inputs, id)) addAt(out, r.at);
   return out;
 }
 
@@ -81,17 +86,17 @@ function infoList(head, items) {
   return [box];
 }
 
-/** showResource(modal, id, n) : หน้าต่างบอกว่าของชนิดนี้คืออะไร มีเท่าไร ได้จากไหน ใช้ที่ไหน */
-export function showResource(modal, id, n) {
+/** showResource(modal, id, n, rules) : หน้าต่างบอกว่าของชนิดนี้คืออะไร มีเท่าไร ได้จากไหน ใช้ที่ไหน */
+export function showResource(modal, id, n, rules) {
+  const nameOf = (b) => bldgDef(rules, b).name;
   const body = el('div', 'page res-detail'), top = el('div', 'res-detail-top'), big = icon(id, RES_ICON_PX);
   top.append(big, el('b', 'gold', RES_INFO.amount(n)));
-  const from = [...(hasKey(GATHER, id) ? [RES_INFO.gather] : []), ...sourcesOf(id).map((b) => BUILDINGS[b].name)];
-  body.append(top, el('p', '', RES_INFO.desc[id] || ''), ...infoList(RES_INFO.fromHead, from), ...infoList(RES_INFO.useHead, usesOf(id).map((b) => BUILDINGS[b].name)));
-  modal.open(RESOURCES[id].name, body);
+  const from = [...(hasKey(GATHER, id) ? [RES_INFO.gather] : []), ...sourcesOf(id, rules).map(nameOf)];
+  body.append(top, el('p', '', resDescText(isPathB(rules), id)), ...infoList(RES_INFO.fromHead, from), ...infoList(RES_INFO.useHead, usesOf(id, rules).map(nameOf)));
+  modal.open(resDef(id).name, body);
 }
 
 // ====================== หน้าผ่านด่าน และหน้าสูญพันธุ์ ======================
-const stageDef = (id) => STAGES.find((s) => s.id === id);
 
 /** ปุ่มปิดหน้า (ปิดผ่าน modal.close ให้ onClose ทำงาน) */
 function pageButton(modal, label, onClick = modal.close) {
@@ -102,28 +107,29 @@ function pageButton(modal, label, onClick = modal.close) {
 }
 
 /** รายชื่ออาคารที่ปลดล็อก */
-function unlockedList(ids) {
+function unlockedList(ids, rules) {
   const box = el('div', 'unlocked');
   box.append(el('h4', '', STAGE_UI.unlockedHead));
-  for (const id of ids) box.append(el('div', 'kv', BUILDINGS[id].name));
+  for (const id of ids) box.append(el('div', 'kv', bldgDef(rules, id).name));
   return box;
 }
 
 /** หน้าที่พักหลังแรกเสร็จ : entry = history { type:'shelter', building, unlocks } */
-function showShelterDone(modal, entry, onClose) {
+function showShelterDone(modal, entry, rules, onClose) {
   const body = el('div', 'page');
-  body.append(el('p', '', STAGE_UI.shelterBody(BUILDINGS[entry.building].name)));
-  if (entry.unlocks.length) body.append(unlockedList(entry.unlocks));
+  body.append(el('p', '', STAGE_UI.shelterBody(bldgDef(rules, entry.building).name)));
+  if (entry.unlocks.length) body.append(unlockedList(entry.unlocks, rules));
   body.append(pageButton(modal, STAGE_UI.go));
   modal.open(STAGE_UI.shelterTitle, body, onClose);
 }
 
-/** หน้าผ่านด่าน : entry = history { type:'stage', stage, to, unlocks } · to ที่เป็นด่านไม่จำกัด = หน้าจบด่าน 3 + ปุ่มเล่นต่อ */
-export function showStagePass(modal, entry, onClose) {
-  if (entry.type === 'shelter') return showShelterDone(modal, entry, onClose);
+/** หน้าผ่านด่าน : entry = history { type:'stage', stage, to, unlocks } · to ที่เป็นด่านไม่จำกัด = หน้าจบด่าน 3 + ปุ่มเล่นต่อ · rules = โลกหรือ summary (ตารางด่านและอาคารตามโหมด) */
+export function showStagePass(modal, entry, rules, onClose) {
+  if (entry.type === 'shelter') return showShelterDone(modal, entry, rules, onClose);
+  const stageDef = (id) => stagesOf(rules).find((s) => s.id === id), finalBody = isPathB(rules) ? PATH_B_UI.finalBody : STAGE_UI.finalBody;
   const next = stageDef(entry.to), final = !!(next && next.endless), body = el('div', 'page');
-  body.append(el('p', '', final ? STAGE_UI.finalBody : STAGE_UI.passIntro(stageDef(entry.stage).name)));
-  if (entry.unlocks.length) body.append(unlockedList(entry.unlocks));
+  body.append(el('p', '', final ? finalBody : STAGE_UI.passIntro(stageDef(entry.stage).name)));
+  if (entry.unlocks.length) body.append(unlockedList(entry.unlocks, rules));
   if (!final && next) body.append(el('p', 'muted', STAGE_UI.next(next.name)));
   body.append(pageButton(modal, final ? STAGE_UI.keepPlaying : STAGE_UI.go));
   modal.open(final ? STAGE_UI.finalTitle : STAGE_UI.passTitle(entry.stage), body, onClose);
@@ -150,95 +156,113 @@ export function showExtinct(modal, clock, onRestart, onExport) {
 }
 
 // ====================== หน้าเริ่มเกม ======================
-/** แถวเลือกขนาดแผนที่ : onPick(mapV) เมื่อเปลี่ยน · คืน { row, hint } ที่ตรงกับ mapV ที่เลือก */
+/** แถวเลือกโลก : slot = ช่องเซฟ (คีย์ของ START_UI.worlds) · onPick(slot) เมื่อเปลี่ยน · คืน { row, hint } ที่ตรงกับโลกที่เลือก */
 function worldPicker(current, onPick) {
   const row = el('div', 'tabs row'), hint = el('div', 'muted'), buttons = new Map();
-  const choose = (mapV) => {
-    for (const [v, b] of buttons) { b.classList.toggle('on', v === mapV); b.setAttribute('aria-pressed', String(v === mapV)); }
-    hint.textContent = START_UI.worlds[mapV].hint;
-    onPick(mapV);
+  const choose = (slot) => {
+    for (const [v, b] of buttons) { b.classList.toggle('on', v === slot); b.setAttribute('aria-pressed', String(v === slot)); }
+    hint.textContent = START_UI.worlds[slot].hint;
+    onPick(slot);
   };
-  for (const [key, world] of Object.entries(START_UI.worlds)) {
-    const b = el('button', '', world.name), mapV = Number(key);
+  for (const [slot, world] of Object.entries(START_UI.worlds)) {
+    const b = el('button', '', world.name);
     b.type = 'button';
-    b.addEventListener('click', () => choose(mapV));
-    buttons.set(mapV, b);
+    b.addEventListener('click', () => choose(slot));
+    buttons.set(slot, b);
     row.append(b);
   }
   choose(current);
   return { row, hint };
 }
 
-/** เริ่มหมู่บ้านใหม่ : ขนาดแผนที่ + เลข seed · saved = mapV ของโลกที่มีเซฟอยู่ (เตือนว่าจะเขียนทับเฉพาะโลกนั้น) */
+/** ช่องข้อความบรรทัดเดียว : กด Enter = onEnter */
+function textInput(label, placeholder, value, onEnter) {
+  const input = el('input', 'seed-input');
+  Object.assign(input, { type: 'text', placeholder, value });
+  input.setAttribute('aria-label', label);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') onEnter(); });
+  return input;
+}
+/** ช่องชื่อตัวฉัน (โลกหลังล่ม) */
+function nameInput(value, onEnter) {
+  const input = textInput(PIONEER_UI.nameLabel, PIONEER_UI.nameHint, value, onEnter);
+  input.maxLength = PATH_B.pioneer.maxNameLen;
+  return input;
+}
+
+/** ช่องชื่อตัวฉันบนหน้าเริ่ม พร้อมคำโปรย : แสดงเฉพาะเมื่อเลือกโลกหลังล่ม (show) */
+function pioneerField(onEnter) {
+  const input = nameInput(PIONEER_UI.nameStart, onEnter), nodes = [el('label', 'muted', PIONEER_UI.nameLabel), input, el('div', 'muted', PIONEER_UI.intro)];
+  return { nodes, show: (on) => { for (const n of nodes) n.hidden = !on; }, value: () => input.value };
+}
+
+/** เริ่มหมู่บ้านใหม่ : โลกที่จะเล่น + ชื่อตัวฉัน (โลกหลังล่ม) + เลข seed · saved = ช่องเซฟที่มีเซฟอยู่ (เตือนว่าจะเขียนทับเฉพาะโลกนั้น) */
 function seedForm(onNew, world, saved) {
-  const form = el('div', 'start-new'), input = el('input', 'seed-input'), err = el('div', 'note', ''), row = el('div', 'row'), replace = el('div', 'muted');
-  let mapV = world;
-  const picker = worldPicker(world, (v) => { mapV = v; replace.textContent = saved.includes(v) ? START_UI.replaceNote(START_UI.worlds[v].name) : ''; });
-  input.type = 'text';
+  const form = el('div', 'start-new'), err = el('div', 'note', ''), row = el('div', 'row'), replace = el('div', 'muted');
+  let slot = world;
+  const go = () => { err.textContent = onNew(input.value, slot, me.value()) ? '' : START_UI.seedBad; };
+  const input = textInput(START_UI.seedLabel, START_UI.seedHint, '', go), me = pioneerField(go);
+  const picker = worldPicker(world, (v) => { slot = v; me.show(START_UI.worlds[v].pioneer === true); replace.textContent = saved.includes(v) ? START_UI.replaceNote(START_UI.worlds[v].name) : ''; });
   input.inputMode = 'numeric';
-  input.placeholder = START_UI.seedHint;
-  input.setAttribute('aria-label', START_UI.seedLabel);
-  const go = () => { err.textContent = onNew(input.value, mapV) ? '' : START_UI.seedBad; };
   const btn = el('button', 'btn primary', START_UI.newGame);
   btn.type = 'button';
   btn.addEventListener('click', go);
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   row.append(input, btn);
-  form.append(el('label', 'muted', START_UI.worldLabel), picker.row, picker.hint, el('label', 'muted', START_UI.seedLabel), row, err, replace);
+  form.append(el('label', 'muted', START_UI.worldLabel), picker.row, picker.hint, ...me.nodes, el('label', 'muted', START_UI.seedLabel), row, err, replace);
   return form;
 }
 
 /** เซฟหนึ่งโลกบนหน้าเริ่ม : เล่นต่อได้ = ปุ่ม + วันที่และจำนวนคน · คนละรุ่นหรือเสีย = ข้อความแจ้ง · ไม่มีเซฟ = ว่าง */
 function saveEntry(save, onResume) {
-  const world = START_UI.worlds[save.mapV].name;
+  const world = START_UI.worlds[save.slot].name;
   if (save.status === 'stale') return [el('div', 'note', START_UI.stale(world, save.version))];
   if (save.status === 'broken') return [el('div', 'note', START_UI.broken(world))];
   if (save.status !== 'ok') return [];
   const resume = el('button', 'btn primary big', START_UI.resumeWorld(world));
   resume.type = 'button';
-  resume.addEventListener('click', () => onResume(save.mapV));
-  return [resume, el('p', 'muted', save.picking ? START_UI.resumePicking : START_UI.resumeInfo(CHRONICLE_UI.date(dateOfTick(save.tick)), save.people))];
+  resume.addEventListener('click', () => onResume(save.slot));
+  return [resume, el('p', 'muted', save.picking ? START_UI.resumePicking : START_UI.resumeInfo(CHRONICLE_UI.date(clockAt(save, save.tick)), save.people))];
 }
 
-/** หน้าเริ่มเกม (ปิดเองไม่ได้) : info = { saves: [{ mapV, status: 'none' | 'ok' | 'stale' | 'broken', tick?, people?, picking?, version? }], world (mapV ที่เลือกไว้ก่อน), cloud } · onResume(mapV) · onNew(seedText, mapV) → จริง = เริ่มแล้ว · เท็จ = เลขไม่ถูก (หน้านี้แจ้งเอง) */
+/** หน้าเริ่มเกม (ปิดเองไม่ได้) : info = { saves: [{ slot, status: 'none' | 'ok' | 'stale' | 'broken', ruleset?, tick?, people?, picking?, version? }], world (ช่องเซฟที่เลือกไว้ก่อน), cloud } · onResume(slot) · onNew(seedText, slot, pioneerName) → จริง = เริ่มแล้ว · เท็จ = เลขไม่ถูก (หน้านี้แจ้งเอง) */
 export function showStart(modal, info, { onResume, onNew }) {
-  const body = el('div', 'page start'), saved = info.saves.filter((s) => s.status === 'ok').map((s) => s.mapV);
+  const body = el('div', 'page start'), saved = info.saves.filter((s) => s.status === 'ok').map((s) => s.slot);
   body.append(el('p', 'muted', START_UI.subtitle), ...info.saves.flatMap((s) => saveEntry(s, onResume)), seedForm(onNew, info.world, saved));
   if (info.cloud) body.append(el('p', 'muted', START_UI.cloudNote));
   modal.open(TITLE, body, null, true);
 }
 
 // ====================== พงศาวดาร ======================
-/** วันที่ของ tick ในเกม { year, season, day } (สูตรเดียวกับ clockOf ของ sim) */
-function dateOfTick(tick) {
-  const count = Math.floor(tick / GAME_META.ticksPerDay / GAME_META.daysPerSeason);
-  return {
-    year: Math.floor(count / GAME_META.seasonsPerYear) + 1, season: SEASONS[count % GAME_META.seasonsPerYear].id,
-    day: (Math.floor(tick / GAME_META.ticksPerDay) % GAME_META.daysPerSeason) + 1,
-  };
+/** ชื่อตัวฉันตามช่วงเวลา (โลกหลังล่ม) : byId = ชื่อของคนที่เคยเป็นตัวฉัน · at(tick) = ชื่อตัวฉันตอนนั้น (ไม่มี = ว่าง) · คนปัจจุบันใช้ชื่อล่าสุดเสมอ */
+function pioneerNames(sum) {
+  const now = sum.pioneer, eras = sum.history.filter((e) => e.type === 'pioneer_start' || e.type === 'pioneer_heir').map(({ tick, id, name }) => ({ tick, id, name }));
+  if (now && !eras.some((e) => e.id === now.id)) eras.push({ tick: 0, id: now.id, name: now.name });
+  const named = new Map(sum.history.filter((e) => e.type === 'pioneer_fallen').map((e) => [e.id, e.name]));   // เปลี่ยนชื่อได้ระหว่างเล่น : ใช้ชื่อตอนจากไป
+  if (now) named.set(now.id, now.name);
+  for (const e of eras) e.name = named.get(e.id) ?? e.name;
+  return { byId: new Map(eras.map((e) => [e.id, e.name])), at: (tick) => eras.filter((e) => e.tick <= tick).at(-1)?.name ?? '' };
 }
 
-const nameIn = (table, id, fallback) => (table[id] ? table[id].name : fallback);
-/** ตัวแปลงชื่อที่ข้อความเหตุการณ์ใช้ (id → ชื่อไทย) */
-const CHRONICLE_NAMES = {
-  person: personName, building: (id) => nameIn(BUILDINGS, id, ''), res: (id) => nameIn(RESOURCES, id, ''),
+/** ตัวแปลงชื่อที่ข้อความเหตุการณ์ใช้ (id → ชื่อไทย) ตามโหมด · rules = summary */
+const chronicleNames = (rules, mine = pioneerNames(rules)) => ({
+  person: (id) => mine.byId.get(id) ?? personName(id), meAt: mine.at, building: (id) => bldgDef(rules, id)?.name ?? '', res: (id) => resDef(id)?.name ?? '', role: (id) => UNITS[id]?.name ?? '',
   cause: (c) => CHRONICLE_UI.causes[c] || CHRONICLE_UI.causeUnknown, creature: (c) => CHRONICLE_UI.creatures[c] || '',
   tribeCause: (c) => CHRONICLE_UI.tribeCauses[c] || '',
-};
+});
 
-function chronicleRow(e) {
+function chronicleRow(e, rules, names) {
   const fmt = CHRONICLE_UI.events[e.type], tone = CHRONICLE_UI.bad.includes(e.type) ? 'bad' : CHRONICLE_UI.good.includes(e.type) ? 'ok' : '';
-  const row = el('div', `kv chron ${tone}`), when = el('span', 'muted', CHRONICLE_UI.date(dateOfTick(e.tick)));
-  row.append(when, el('span', 'chron-text', fmt ? fmt(e, CHRONICLE_NAMES) : CHRONICLE_UI.unknownEvent));
+  const row = el('div', `kv chron ${tone}`), when = el('span', 'muted', CHRONICLE_UI.date(clockAt(rules, e.tick)));
+  row.append(when, el('span', 'chron-text', fmt ? fmt(e, { ...names, me: names.meAt(e.tick) }) : CHRONICLE_UI.unknownEvent));
   return row;
 }
 
-/** หน้าพงศาวดาร : รายการเหตุการณ์ใน history เรียงใหม่สุดขึ้นก่อน */
-export function showChronicle(modal, history, onExport) {
-  const body = el('div', 'page');
+/** หน้าพงศาวดาร : รายการเหตุการณ์ใน sum.history เรียงใหม่สุดขึ้นก่อน (sum = summary : ปฏิทินและชื่อตามโหมด) */
+export function showChronicle(modal, sum, onExport) {
+  const body = el('div', 'page'), history = sum.history, names = chronicleNames(sum);
   if (onExport) body.append(exportRow(onExport));
   if (!history.length) body.append(el('p', 'muted', CHRONICLE_UI.empty));
-  for (let i = history.length - 1; i >= 0; i--) body.append(chronicleRow(history[i]));
+  for (let i = history.length - 1; i >= 0; i--) body.append(chronicleRow(history[i], sum, names));
   modal.open(CHRONICLE_UI.title, body);
 }
 
@@ -246,7 +270,7 @@ export function showChronicle(modal, history, onExport) {
 const STAGE_ORDER = Object.keys(SITE_UI.stages);
 const PCT = 100, SIG_STEPS = 20, SKILL_DOTS = 5;
 const kv = (k, v) => { const r = el('div', 'kv'); r.append(el('span', '', k), v instanceof Node ? v : el('span', '', v)); return r; };
-const resText = (res, n) => `${RESOURCES[res].name} ${Math.floor(n)}`;
+const resText = (res, n) => `${resDef(res).name} ${Math.floor(n)}`;
 
 function stageBar(card) {
   const bar = el('div', 'stages'), now = STAGE_ORDER.indexOf(card.stage);
@@ -264,14 +288,14 @@ function materialRows(card) {
   const wanted = Object.keys(card.need).length ? card.need : card.cost, out = [];
   for (const [res, n] of Object.entries(wanted)) {
     const coming = card.coming[res] ? ` · ${SITE_UI.coming(card.coming[res])}` : '';
-    out.push(kv(RESOURCES[res].name, `${card.stock[res] || 0}/${n}${coming}`));
+    out.push(kv(resDef(res).name, `${card.stock[res] || 0}/${n}${coming}`));
   }
   return out;
 }
 
 /** รายการของในอาคารที่เสร็จแล้ว : ผลผลิตค้าง (outputs) · วัตถุดิบ (inputs ของเสริม boost หรือฟืนกองไฟ) · ของในคลัง (อาคารที่มี storageCap) */
-function stockRows(card) {
-  const def = BUILDINGS[card.type], out = [], keys = Object.keys(card.stock).filter((r) => card.stock[r] > 0);
+function stockRows(card, def) {
+  const out = [], keys = Object.keys(card.stock).filter((r) => card.stock[r] > 0);
   const pick = (label, test) => { const ks = keys.filter(test); if (ks.length) out.push(kv(label, ks.map((r) => resText(r, card.stock[r])).join(' · '))); };
   const outs = Object.keys(def.outputs || {}), ins = [...Object.keys(def.inputs || {}), ...Object.keys(def.boost ? def.boost.inputs : {})];
   if (outs.length) pick(SITE_UI.outputs, (r) => outs.includes(r));
@@ -280,23 +304,32 @@ function stockRows(card) {
   return out;
 }
 
-/** ระยะพืชของนา : นาดำที่ยังไม่ปักดำบอกขั้น (ถอนกล้าที่ยังไม่เริ่มและกล้ายังไม่โต = รอกล้าโต) · อื่น ๆ ตาม crop */
+/** ระยะพืชของนา (โลกหลังล่ม = พืชไร่ ไม่มีขั้นนาดำ) : นาดำที่ยังไม่ปักดำบอกขั้น (ถอนกล้าที่ยังไม่เริ่มและกล้ายังไม่โต = รอกล้าโต) · อื่น ๆ ตาม crop */
 function cropText(card) {
   const p = card.paddy;
+  if (card.cropKind) return PATH_B_UI.crops[card.crop || 0];
   if (!p || !p.step) return SITE_UI.crops[card.crop || 0];
   return p.step === 'pull' && !p.done && p.seedling < 1 ? SITE_UI.paddyWait : SITE_UI.paddySteps[p.step];
 }
 
-/** แถวเฉพาะอาคารผลิตที่เสร็จแล้ว : คนประจำ · รอบผลิต · ระยะพืช · สัตว์ · ไฟ */
-function productionRows(card) {
-  const def = BUILDINGS[card.type], rows = [];
+/** ดินของนาและบ้านเพาะปลูก (โลกหลังล่ม · card.soil) : จืดกว่า PATH_B.soil.warnBelow = บอกวิธีแก้ */
+function soilRows(soil, pathB) {
+  if (soil === null || soil === undefined) return [];
+  return [kv(SITE_UI.soil, SITE_UI.soilN(soil)), ...(soil < PATH_B.soil.warnBelow ? [el('div', 'note', pathB ? PATH_B_UI.soilHint : SITE_UI.soilHint)] : [])];
+}
+
+/** แถวเฉพาะอาคารผลิตที่เสร็จแล้ว : คนประจำ · รอบผลิต · ระยะพืช · ดิน · น้ำ · สัตว์ · ไฟ · def = แถวอาคารตามโหมด · pathB = โลกหลังล่ม */
+function productionRows(card, def, pathB) {
+  const rows = [];
   if (def.slots) rows.push(kv(SITE_UI.crew, SITE_UI.crewN(card.workers, def.slots)));
   if (def.cycleMin || card.type === 'farm') rows.push(kv(SITE_UI.cycle, `${Math.round(card.cycle * PCT)}%`));
+  if (card.cropKind) rows.push(kv(SITE_UI.cropKind, PATH_B.crops[card.cropKind].name));
   if (card.type === 'farm') rows.push(kv(SITE_UI.crop, cropText(card)));
   if (card.paddy && card.paddy.sheaves) rows.push(kv(SITE_UI.sheaves, SITE_UI.sheavesN(card.paddy.sheaves)));
+  if (def.waterCap) rows.push(kv(SITE_UI.water, SITE_UI.waterN(def.waterCap)));
   if (card.type === 'pen') rows.push(kv(SITE_UI.herd, SITE_UI.herdN(card.herd)));
   if (card.type === 'campfire' || card.camp) rows.push(kv(SITE_UI.fire, card.lit ? SITE_UI.fireLit : card.fuel ? SITE_UI.fireRest : SITE_UI.fireOut));
-  return [...rows, ...(card.garden ? gardenRows(card.garden) : []), ...stockRows(card)];
+  return [...rows, ...soilRows(card.soil, pathB), ...(card.garden ? gardenRows(card.garden) : []), ...stockRows(card, def)];
 }
 
 /** แถวแปลงผักข้างบ้าน : ระยะผักและที่โตแล้ว · งานต่อไป · ผู้ดูแล (เด็กโตของบ้าน / แม่ช่วงเช้าเย็น / ไม่มี) · ใครกำลังลงมือ */
@@ -308,31 +341,49 @@ function gardenRows(g) {
   return rows;
 }
 
-/** ชื่อเขตทำงานของอาคารชนิดนี้ (เขตปลูก เขตตัดไม้ ...) */
-export const zoneLabel = (type) => SITE_UI.zones[type] || SITE_UI.zoneDefault;
-
-/** ปุ่ม "กำหนดเขต..." ของอาคารที่เลือกเขตทำงานได้ */
-function zoneButton(card, editZone) {
-  const b = el('button', 'btn', SITE_UI.editZone(zoneLabel(card.type)));
-  b.type = 'button';
-  b.addEventListener('click', () => editZone(card.id));
-  return b;
+/** เขตทำงานของอาคารที่เลือกเขตได้ : จำนวนช่อง + ปุ่ม "กำหนดเขต..." */
+function zoneRows(card, editZone, pathB) {
+  const rule = WORK_ZONE[card.type], label = zoneLabel(pathB, card.type);
+  if (!rule || !card.done) return [];
+  const none = pathB ? PATH_B_UI.zoneNone : SITE_UI.zoneNone;
+  return [kv(label, !card.zone.length && rule.fields ? none : SITE_UI.zoneN(card.zone.length)), actButton(SITE_UI.editZone(label), '', () => editZone(card.id))];
 }
 
-function sitePaint(card, hide, acts, editZone) {
+/** แผนปลูกของบ้านเพาะปลูก (โลกหลังล่ม) : ปลูกพืชหลัก | สลับถั่วฟื้นดิน */
+function planRows(card, acts) {
+  if (!card.cropPlan || !card.done) return [];
+  const row = el('div', 'tabs row');
+  for (const plan of PATH_B.cropPlans) {
+    const b = actButton(PIONEER_UI.plans[plan], PIONEER_UI.planHint[plan], () => acts.plan(card.id, plan)), on = plan === card.cropPlan;
+    b.className = on ? 'on' : '';
+    b.setAttribute('aria-pressed', String(on));
+    row.append(b);
+  }
+  return [kv(PIONEER_UI.planLabel, row), el('div', 'note', PIONEER_UI.planHint[card.cropPlan])];
+}
+
+/** ปุ่มสั่งตัวฉัน : on = กำลังทำงานนี้อยู่ (ปุ่มเป็นปล่อยอิสระ) · order = เป้าของคำสั่ง { site | tile } */
+function orderRow(on, label, order, acts) {
+  const row = el('div', 'row acts');
+  row.append(on ? actButton(PIONEER_UI.free, PIONEER_UI.freeTip, () => acts.order({ clear: true })) : actButton(label, PIONEER_UI.helpTip, () => acts.order(order), 'primary'));
+  return row;
+}
+
+function sitePaint(card, world, hide, acts, editZone) {
   const head = el('div', 'row between'), close = el('button', 'btn', SITE_UI.closeCard), body = el('div', 'card panel');
   close.type = 'button';
   close.addEventListener('click', hide);
   head.append(el('h3', '', card.name), close);
   body.append(head, stageBar(card), kv(SITE_UI.stage, SITE_UI.stages[card.stage]));
   if (!card.done) body.append(kv(SITE_UI.progress, `${Math.round(card.progress * PCT)}%`), ...materialRows(card), kv(SITE_UI.workers, SITE_UI.workersN(card.workers)));
-  else body.append(...productionRows(card));
-  if (WORK_ZONE[card.type] && card.done) body.append(kv(zoneLabel(card.type), !card.zone.length && WORK_ZONE[card.type].fields ? SITE_UI.zoneNone : SITE_UI.zoneN(card.zone.length)), zoneButton(card, editZone));
+  else body.append(...productionRows(card, bldgDef(world, card.type), isPathB(world)));
+  body.append(...planRows(card, acts), ...zoneRows(card, editZone, isPathB(world)));
   const note = card.noHands ? SITE_UI.noHands : card.tapped ? SITE_UI.tapped : card.blocked ? SITE_UI.blocked[card.blocked] : !card.done && !card.workers ? SITE_UI.noWorker : '';
   if (note) body.append(el('div', 'note', note));
-  for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(RESOURCES[x.res].name, x.n, x.why, x.building && BUILDINGS[x.building].name)));
+  for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(resDef(x.res).name, x.n, x.why, x.building && bldgDef(world, x.building).name)));
   if (card.house) body.append(...houseRows(card, acts));
   if (card.camp) body.append(...campRows(card.camp, acts));
+  if (card.canHelp) body.append(orderRow(card.helping, PIONEER_UI.help, { site: card.id }, acts));
   if (!card.done && !card.cancelled) body.append(actButton(SITE_UI.cancel, '', () => acts.cancel(card.id), 'danger'));
   return body;
 }
@@ -374,11 +425,11 @@ const dots = (v) => '●'.repeat(Math.round(v * SKILL_DOTS)) + '○'.repeat(SKIL
 const roleName = (role) => (role && UNITS[role] ? UNITS[role].name : PERSON_UI.noRole);
 
 /** ข้อความ "กำลังทำ" จากท่าใน snapshot : ในที่พัก · work:<งาน> · เดินถือของ · ท่าอื่น ๆ */
-function doingText(p) {
+function doingText(p, pathB) {
   if (p.inside) return PERSON_UI.insideNow;
-  if (p.pose.startsWith('work:')) return PERSON_UI.tasks[p.pose.slice(5)] || PERSON_UI.taskOther;
+  if (p.pose.startsWith('work:')) return taskText(pathB, p.pose.slice(5));
   const base = PERSON_UI.poses[p.pose] || PERSON_UI.poses.stand;
-  return p.carry && RESOURCES[p.carry.res] ? `${base} · ${PERSON_UI.carrying(RESOURCES[p.carry.res].name)}` : base;
+  return p.carry && resDef(p.carry.res) ? `${base} · ${PERSON_UI.carrying(resDef(p.carry.res).name)}` : base;
 }
 
 /** ข้อมูลการ์ดคน : จาก snapshot เสมอ · ถ้า summary.js มี personCard(w, id) (อายุ บ้าน ครอบครัว ฝีมือ) ก็รวมเข้ามา */
@@ -387,30 +438,79 @@ function personData(snapPerson, world) {
   return { ...snapPerson, ...(extra || {}) };
 }
 
-function personRows(c) {
-  const rows = [kv(PERSON_UI.doing, doingText(c))];
-  if (c.home !== undefined) rows.push(kv(PERSON_UI.home, c.home ? c.home.name : PERSON_UI.noHome));
+function personRows(c, pathB) {
+  const rows = [kv(PERSON_UI.doing, doingText(c, pathB))];
+  if (c.home !== undefined) rows.push(kv(c.pioneer ? PIONEER_UI.homeMine : PERSON_UI.home, c.home ? c.home.name : PERSON_UI.noHome));
   if (c.family) rows.push(kv(PERSON_UI.family, PERSON_UI.familyN(c.family)));
   const sk = c.skill && c.role ? c.skill[c.role] : undefined;
   if (sk !== undefined) rows.push(kv(PERSON_UI.skill, `${roleName(c.role)} ${dots(sk)}`));
   return rows;
 }
 
-function personPaint(c, hide) {
+/** ปุ่มบนการ์ดของตัวฉัน : ตามกล้อง · แก้ชื่อ · ปล่อยอิสระ (เมื่อมีงานที่สั่งไว้) */
+function pioneerRow(me, acts) {
+  const row = el('div', 'row acts');
+  row.append(actButton(me.following ? PIONEER_UI.followOn : PIONEER_UI.follow, PIONEER_UI.followTip, acts.follow, me.following ? 'primary' : ''), actButton(PIONEER_UI.rename, '', acts.rename));
+  if (me.ordered) row.append(actButton(PIONEER_UI.free, PIONEER_UI.freeTip, () => acts.order({ clear: true })));
+  return row;
+}
+
+/** me = { following, ordered } เมื่อคนนี้คือตัวฉัน · คนอื่น = null */
+function personPaint(c, hide, pathB, me, acts) {
   const body = el('div', 'card panel'), who = el('div', 'who'), face = el('div', 'face'), id = el('div'), close = el('button', 'btn', SITE_UI.closeCard);
   face.style.background = VILLAGER.skin[c.look % VILLAGER.skin.length];
   close.type = 'button';
   close.addEventListener('click', hide);
   const age = c.age !== undefined ? ` ${PERSON_UI.ageYears(c.age)}` : '';
-  id.append(el('h3', '', personName(c.id)), el('small', 'muted', `${PERSON_UI.stages[c.kind]}${age} · ${roleName(c.role)}`));
+  id.append(el('h3', '', c.pioneer || personName(c.id)), el('small', 'muted', `${me ? `${PIONEER_UI.me} · ` : ''}${PERSON_UI.stages[c.kind]}${age} · ${roleName(c.role)}`));
   who.append(face, id, close);
-  body.append(who, ...personRows(c));
+  body.append(who, ...personRows(c, pathB), ...(me ? [pioneerRow(me, acts)] : []));
   return body;
 }
 
-/** createSiteSheet(root, { getWorld(), getSnapshot(), run(cmd), editZone(id) }) → { show(id), showPerson(id), hide(), update(), shownId(), shownSite() } · แผงขวา (สิ่งปลูกสร้างหรือคน อย่างละหนึ่งการ์ด) สร้างใหม่เมื่อเนื้อหาเปลี่ยนจริง */
+// ====================== การ์ดช่องว่างที่มีของให้เก็บ (โลกหลังล่ม) ======================
+function tilePaint(card, hide, acts) {
+  const body = el('div', 'card panel'), head = el('div', 'row between'), G = PIONEER_UI.goods;
+  head.append(el('h3', '', PIONEER_UI.tileHead), actButton(SITE_UI.closeCard, '', hide));
+  body.append(head, ...Object.keys(G).filter((k) => card.goods[k] > 0).map((k) => kv(G[k], PIONEER_UI.goodsN(card.goods[k]))));
+  if (card.reason) body.append(el('div', 'note', REASON_TEXT[card.reason] || REASON_UNKNOWN));
+  else body.append(el('div', 'note', PIONEER_UI.tileMode(G[card.mode])), orderRow(card.ordered, PIONEER_UI.gather, { tile: card.tile }, acts));
+  return body;
+}
+
+// ====================== ตัวฉัน : ตั้งชื่อ และเลือกผู้สืบทอด (โลกหลังล่ม) ======================
+/** หน้าแก้ชื่อตัวฉัน : onSave(name) แล้วปิด */
+export function showRename(modal, name, onSave, onClose) {
+  const save = () => { onSave(input.value); modal.close(); }, input = nameInput(name, save), body = el('div', 'page start'), row = el('div', 'row');
+  row.append(input, pageButton(modal, PIONEER_UI.save, save));
+  body.append(row);
+  modal.open(PIONEER_UI.renameTitle, body, onClose);
+  input.focus();
+}
+
+/** หน้าเลือกผู้สืบทอด (ปิดเองไม่ได้) : ครอบครัวเดียวกันก่อน · มีผู้ใหญ่ = เลือกได้เฉพาะผู้ใหญ่ · ชื่อเริ่มต้น = ชื่อเดิมของคนที่เลือก · onPick(personId, name) → ปฏิเสธ = ข้อความเหตุผล · สำเร็จ = '' แล้วปิด */
+export function showHeir(modal, pioneer, onPick, onClose) {
+  const grown = pioneer.heirCandidates.filter((c) => c.stage === 'adult'), rows = grown.length ? grown : pioneer.heirCandidates;
+  const body = el('div', 'page start'), list = el('div', 'unlocked'), err = el('div', 'note', ''), row = el('div', 'row'), buttons = new Map();
+  let chosen = null;
+  const go = () => { err.textContent = onPick(chosen, input.value); if (!err.textContent) modal.close(); }, input = nameInput('', go);
+  const choose = (id) => { chosen = id; input.value = personName(id); for (const [k, b] of buttons) { b.classList.toggle('next', k === id); b.setAttribute('aria-pressed', String(k === id)); } };
+  for (const c of rows) {
+    const b = actButton('', '', () => choose(c.id));
+    b.className = 'goal';
+    b.append(el('span', '', PIONEER_UI.heirRow(personName(c.id), PERSON_UI.stages[c.stage], PERSON_UI.ageYears(c.age), roleName(c.role))), el('span', 'gold', c.sameFamily ? PIONEER_UI.heirKin : ''));
+    buttons.set(c.id, b);
+    list.append(b);
+  }
+  row.append(input, pageButton(modal, PIONEER_UI.heirGo, go));
+  body.append(el('p', '', PIONEER_UI.heirBody), list, el('label', 'muted', PIONEER_UI.nameLabel), row, err);
+  choose(rows[0].id);
+  modal.open(PIONEER_UI.heirTitle(pioneer.name), body, onClose, true);
+}
+
+/** createSiteSheet(root, { getWorld(), getSnapshot(), run(cmd), editZone(id), moveHome(id), onFollow(), isFollowing(), onRename() }) → { show(id), showPerson(id), showTile(idx), hide(), update(), shownId(), shownSite() } · แผงขวา (สิ่งปลูกสร้าง คน หรือช่องที่มีของให้เก็บ ครั้งละหนึ่งการ์ด) สร้างใหม่เมื่อเนื้อหาเปลี่ยนจริง */
 export function createSiteSheet(root, deps) {
-  const S = { kind: null, id: null, sig: '' };
+  const S = { kind: null, id: null, sig: '', err: '' };   // err = เหตุผลที่คำสั่งล่าสุดจากการ์ดนี้ถูกปฏิเสธ
 
   function hide() {
     S.kind = null;
@@ -425,30 +525,46 @@ export function createSiteSheet(root, deps) {
     demolish: (id) => { deps.run({ type: 'demolish', site: id }); hide(); },
     move: (id) => { hide(); deps.moveHome(id); },
     campUp: () => { deps.run({ type: 'camp_up' }); },
+    plan: (id, plan) => tell(deps.run({ type: 'crop_plan', site: id, plan })),
+    order: (target) => tell(deps.run({ type: 'pioneer_order', ...target })),
+    follow: () => { deps.onFollow(); update(); },
+    rename: () => deps.onRename(),
   };
+  const tell = (r) => { S.err = r.ok ? '' : REASON_TEXT[r.reason] || REASON_UNKNOWN; update(); };
 
   function present(sigSource, node) {
-    const sig = JSON.stringify(sigSource);
+    const sig = JSON.stringify([sigSource, S.err]);
     if (sig === S.sig) return;
     S.sig = sig;
-    root.replaceChildren(node());
+    const card = node();
+    if (S.err) card.append(el('div', 'note', S.err));
+    root.replaceChildren(card);
     root.hidden = false;
+  }
+
+  function updatePerson() {
+    const p = deps.getSnapshot().people.find((x) => x.id === S.id), world = deps.getWorld(), pathB = isPathB(world);
+    if (!p) return hide();
+    const c = personData(p, world), me = c.pioneer ? { following: deps.isFollowing(), ordered: deps.getSnapshot().pioneer.orderTile !== null } : null;
+    present({ id: c.id, kind: c.kind, role: c.role, look: c.look, doing: doingText(c, pathB), age: c.age, home: c.home, family: c.family, skill: c.skill, name: c.pioneer, me }, () => personPaint(c, hide, pathB, me, acts));
+  }
+
+  function updateTile() {
+    const card = summary.tileCard(deps.getWorld(), S.id);
+    if (!card) return hide();
+    present(card, () => tilePaint(card, hide, acts));
   }
 
   function update() {
     if (S.id === null) return;
-    if (S.kind === 'person') {
-      const p = deps.getSnapshot().people.find((x) => x.id === S.id);
-      if (!p) return hide();
-      const c = personData(p, deps.getWorld());
-      return present({ id: c.id, kind: c.kind, role: c.role, look: c.look, doing: doingText(c), age: c.age, home: c.home, family: c.family, skill: c.skill }, () => personPaint(c, hide));
-    }
+    if (S.kind === 'person') return updatePerson();
+    if (S.kind === 'tile') return updateTile();
     const card = summary.siteCard(deps.getWorld(), S.id);
     if (!card) return hide();
-    return present({ ...card, zone: card.zone.length, house: card.house, camp: card.camp, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, hide, acts, deps.editZone));
+    return present({ ...card, zone: card.zone.length, house: card.house, camp: card.camp, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, deps.getWorld(), hide, acts, deps.editZone));
   }
 
-  const open = (kind) => (id) => { S.kind = kind; S.id = id; S.sig = ''; update(); };
+  const open = (kind) => (id) => { S.kind = kind; S.id = id; S.sig = ''; S.err = ''; update(); };
   hide();
-  return { show: open('site'), showPerson: open('person'), hide, update, shownId: () => S.id, shownSite: () => (S.kind === 'site' ? S.id : null) };
+  return { show: open('site'), showPerson: open('person'), showTile: open('tile'), hide, update, shownId: () => S.id, shownSite: () => (S.kind === 'site' ? S.id : null) };
 }

@@ -2,11 +2,38 @@
 // Pure JS : 0 DOM · ตัวเลขและชื่อทั้งหมดมาจาก gameDb.js (โครงข้อมูลอธิบายใน docs/settlers/DESIGN.md หัวข้อ 3 และ 6)
 import {
   GAME_META, DAILY_PHASES, DAY_RULES, LIFE_STAGES, LIFE, START, NATURE, RESOURCES, BUILDINGS, POLICIES, STAGES, SEASONS, UNITS, BIOME_TILES,
-  HUB, OLD_GROWTH, TORCH,
+  HUB, OLD_GROWTH, PATH_B, TORCH,
 } from './gameDb.js';
 import { FOG_FRINGE, MAP, buildMap, clearRouteCache, forestDepths, findRoute, hexDist, isWalkable, moveStart, pickOreVeins, tileHash } from './map.js';
 import { initWildlife } from './wildlife.js';
 
+// ====================== ruleset : โหมดเดิม (ไม่มี w.ruleset) กับ Path B ======================
+// ตัวช่วยอ่านค่าตาม ruleset ของโลกหรือ site (site ของโลก Path B มี ruleset ติดตัว) · sim render ui อ่านตารางของอาคาร ของ ด่าน ผ่านที่นี่
+export const isPathB = (wOrSite) => wOrSite?.ruleset === PATH_B.id;
+export const daysPerSeasonOf = (wOrTick) => (isPathB(wOrTick) ? PATH_B.daysPerSeason : GAME_META.daysPerSeason);
+export const ticksPerYearOf = (w) => GAME_META.ticksPerDay * daysPerSeasonOf(w) * GAME_META.seasonsPerYear;
+export const realSecPerDayOf = (w) => (isPathB(w) ? PATH_B.realSecPerDay : GAME_META.realSecPerDay);
+export const startOf = (w) => (isPathB(w) ? PATH_B.start : START);
+export const stagesOf = (w) => (isPathB(w) ? PATH_B.stages : STAGES);
+export const tribeBefriendCostOf = (w) => (isPathB(w) ? PATH_B.tribeBefriendCost : UNITS.wild_tribe.befriendCost);
+/** แถวของทรัพยากร id (ของโหมดไหนก็ได้) · ไม่รู้จัก = null */
+export const resDef = (id) => RESOURCES[id] || PATH_B.resources[id] || null;
+const PATH_B_RES = Object.freeze([...Object.keys(RESOURCES).filter((k) => !PATH_B.retiredResources.includes(k)), ...Object.keys(PATH_B.resources)]);
+export const resourceIdsOf = (w) => (isPathB(w) ? [...PATH_B_RES] : Object.keys(RESOURCES));
+/** อาคารของ Path B : แถวเดิมทับด้วย buildingOverrides + อาคารใหม่ */
+const PATH_B_DEFS = Object.freeze({
+  ...Object.fromEntries(Object.entries(BUILDINGS).map(([id, def]) => [id, Object.freeze({ ...def, ...PATH_B.buildingOverrides[id] })])), ...PATH_B.buildings,
+});
+const defsOf = (wOrSite) => (isPathB(wOrSite) ? PATH_B_DEFS : BUILDINGS);
+/** แถวของอาคาร id ใน ruleset ของโลกหรือ site · ไม่มีในโหมดนั้น = null */
+export const bldgDef = (wOrSite, id) => { const defs = defsOf(wOrSite); return Object.hasOwn(defs, id) ? defs[id] : null; };
+/** แถวของอาคารที่ site นี้เป็นอยู่ */
+export const siteDef = (site) => bldgDef(site, site.type);
+export const isBuildingRetired = (wOrSite, id) => !!BUILDINGS[id]?.retired || (isPathB(wOrSite) && PATH_B.retiredBuildings.includes(id));
+/** อาคารที่ยังใช้อยู่ในโหมดนี้ (ไม่รวมแคมป์กลางและงานขยายแคมป์) */
+export const bldgListOf = (w) => Object.values(defsOf(w)).filter((b) => !isBuildingRetired(w, b.id) && b.id !== START.hub && !b.campLevel);
+
+/** tick ต่อปีของโหมดเดิม (โลก Path B ใช้ ticksPerYearOf) */
 export const TICKS_PER_YEAR = GAME_META.ticksPerDay * GAME_META.daysPerSeason * GAME_META.seasonsPerYear;
 /** รุ่นของสูตรอายุใน w.ageV (1 = เด็กโตเร็วตาม LIFE.growth) · ไม่มี = เซฟเก่า deserialize แปลง born ให้ */
 const AGE_VERSION = 1;
@@ -53,20 +80,22 @@ function lightAt(minute, phase) {
   return 1;
 }
 
-/** นาฬิกาจาก tick (รับโลกหรือตัวเลข tick) · year และ day นับจาก 1 · day = วันที่ในฤดู */
-export function clockOf(wOrTick) {
-  const tick = typeof wOrTick === 'number' ? wOrTick : wOrTick.tick;
+/** นาฬิกาของโลก w ณ tick ที่ระบุ (จำนวนวันต่อฤดูตาม ruleset) · year และ day นับจาก 1 · day = วันที่ในฤดู */
+export function clockAt(w, tick) {
+  const perSeason = daysPerSeasonOf(w);
   const dayIndex = Math.floor(tick / GAME_META.ticksPerDay);
   const minute = (tick % GAME_META.ticksPerDay) * GAME_META.minutesPerTick;
-  const seasonCount = Math.floor(dayIndex / GAME_META.daysPerSeason);
+  const seasonCount = Math.floor(dayIndex / perSeason);
   const phase = phaseAt(minute), seasonIndex = seasonCount % GAME_META.seasonsPerYear;
   return {
     tick, dayIndex, minute, phase: phase.id, light: lightAt(minute, phase),
-    day: (dayIndex % GAME_META.daysPerSeason) + 1,
+    day: (dayIndex % perSeason) + 1,
     seasonIndex, season: SEASONS[seasonIndex].id,
     year: Math.floor(seasonCount / GAME_META.seasonsPerYear) + 1,
   };
 }
+/** นาฬิกาตอนนี้ของโลก · รับตัวเลข tick ล้วนได้ = ปฏิทินของโหมดเดิม */
+export const clockOf = (wOrTick) => (typeof wOrTick === 'number' ? clockAt(null, wOrTick) : clockAt(wOrTick, wOrTick.tick));
 /** tick แรกของช่วงตื่น = ตอนที่งานประจำเช้าทำงาน */
 export const isDawn = (w) => clockOf(w).minute === WAKE_MINUTE;
 /** ช่วงมืด (นาทีของวัน) : คนถือคบเพลิง กองไฟติด */
@@ -81,9 +110,9 @@ const ageAfter = (years) => (years < fastYears() ? years * LIFE.growth.perYear :
 /** ปีเกมที่ต้องผ่านไปจากเกิดจนอายุ age (ฟังก์ชันผกผันของ ageAfter) */
 const yearsToAge = (age) => (age < LIFE.growth.untilAge ? age / LIFE.growth.perYear : fastYears() + (age - LIFE.growth.untilAge));
 /** อายุของคน (ปี ทศนิยม) : ที่เดียวที่แปลง born → อายุ */
-export const ageOf = (w, p) => ageAfter((w.tick - p.born) / TICKS_PER_YEAR);
+export const ageOf = (w, p) => ageAfter((w.tick - p.born) / ticksPerYearOf(w));
 /** tick เกิดของคนที่อายุ age ปีในตอนนี้ (ใช้สร้างคนและตั้งฉากเทส) */
-export const bornForAge = (w, age) => Math.round(w.tick - yearsToAge(age) * TICKS_PER_YEAR);
+export const bornForAge = (w, age) => Math.round(w.tick - yearsToAge(age) * ticksPerYearOf(w));
 /** วัยของคน : 'child' | 'adult' | 'elder' ตาม LIFE_STAGES.ageRange */
 export function lifeStageOf(w, p) {
   const age = ageOf(w, p);
@@ -130,19 +159,33 @@ function groupFamilies(adults, children, elders) {
 
 function startPeople(w, at) {
   const make = (n, stage) => Array.from({ length: n }, () => makePerson(w, stage, at));
-  const [lo, hi] = START.coupleAge, adults = [];
-  for (let i = 0; i < START.couples; i++) {   // คู่สามีภรรยา : ชายแล้วหญิง ติดกัน (groupFamilies จับคู่ตามลำดับ)
+  const start = startOf(w), [lo, hi] = start.coupleAge, adults = [];
+  for (let i = 0; i < start.couples; i++) {   // คู่สามีภรรยา : ชายแล้วหญิง ติดกัน (groupFamilies จับคู่ตามลำดับ)
     for (const sex of ['m', 'f']) adults.push(makePerson(w, 'adult', at, lo + rand(w) * (hi - lo), sex));
   }
-  const children = make(START.children, 'child'), elders = make(START.elders, 'elder');
+  const children = make(start.children, 'child'), elders = make(start.elders, 'elder');
   groupFamilies(adults, children, elders);
   return [...adults, ...children, ...elders].sort((a, b) => a.id - b.id);   // ไม่มีเตียงตอนเริ่ม (home = null) : ต้องสร้างกระโจมเอง
 }
 
+// ====================== ตัวฉัน (ผู้บุกเบิก · Path B) ======================
+/** ชื่อที่ใช้ได้ : ตัดช่องว่างซ้ำและหัวท้าย ไม่เกิน PATH_B.pioneer.maxNameLen อักษร · ว่าง = fallback */
+export function cleanPioneerName(name, fallback = PATH_B.pioneer.defaultName) {
+  const text = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
+  return [...text].slice(0, PATH_B.pioneer.maxNameLen).join('').trim() || fallback;
+}
+/** ผู้ใหญ่คนแรกของหมู่บ้าน (ไม่มีผู้ใหญ่ = คนแรก) · ไม่มีคน = null */
+const firstAdult = (w) => w.people.find((p) => lifeStageOf(w, p) === 'adult') || w.people[0] || null;
+/** w.pioneer = { id, name, order: null | { kind:'site', site } | { kind:'tile', tile, mode }, needsHeir } · ตายแล้วรอผู้สืบทอด = มี family (ครอบครัวของผู้ล่วงลับ) เพิ่ม · id null = ยังไม่มีคน (รอเลือกจุดตั้งแคมป์ หรือหมู่บ้านว่าง) */
+function makePioneer(w, name) {
+  const first = firstAdult(w);
+  return { id: first ? first.id : null, name: cleanPioneerName(name), order: null, needsHeir: false };
+}
+
 // ====================== ตัวโลก ======================
 export function makeSite(w, type, tile, stage = 'planned') {
-  const def = BUILDINGS[type];
-  return {
+  const def = bldgDef(w, type);
+  const site = {
     id: w.nextId++, type, tile, stage, progress: 0,
     need: { ...def.cost }, stock: {}, held: {}, coming: {}, workers: [],
     hp: def.hp ?? null, face: null, lit: false, crop: type === 'farm' ? 0 : null, herd: 0, blankets: 0,
@@ -151,6 +194,8 @@ export function makeSite(w, type, tile, stage = 'planned') {
     prod: { cycle: 0, craft: 0, growth: 0, tended: 0, tendDays: 0, feedDebt: 0, fed: true, burn: 0, order: null, meal: 0 },
     clear: null, cancelled: false,   // clear = แผนถางที่ (sites.js ใส่ตอนเข้าขั้น clearing) · cancelled = ยกเลิกแล้วรอขนของกลับ
   };
+  if (isPathB(w)) site.ruleset = PATH_B.id;   // ฟังก์ชันที่รับแค่ site อ่านแถวอาคารตาม ruleset ได้ · โหมดเดิมไม่มีฟิลด์นี้
+  return site;
 }
 
 function natureArrays(map) {
@@ -163,6 +208,10 @@ function natureArrays(map) {
   }
   return { trees, rocks, oldTier, oldTrees: Uint8Array.from(trees) };   // oldTrees = ต้นดั้งเดิมที่ยังยืนอยู่ (ดัชนี 0..oldTrees-1 · ต้นปลูกอยู่หลังจากนั้น)
 }
+
+/** อาหารป่าเต็มที่ต่อช่องตามชนิดช่อง (Path B · PATH_B.forage.cap) */
+export const forageCap = (t) => PATH_B.forage.cap[t.type] || 0;
+const initForage = (map) => Uint8Array.from(map.tiles, forageCap);
 
 /** หมอก : รัศมี START.visionRadius รอบจุดเริ่ม = 1 (เห็น) · วงถัดไป = 2 (ขอบหมอก) · นอกนั้น 0 */
 function startVision(map) {
@@ -191,21 +240,22 @@ function placeTribe(w) {
   for (let i = 0; i < TRIBE_SIZE; i++) w.animals.push(makeCreature(w, CREATURE.tribe, w.tribe.camp, TRIBE_ID));
 }
 
-/** โลกใหม่ : mapV 1 = หุบเขาเดิม · 2 = หุบเขาใหญ่ (size ช่องต่อด้าน) · pickStart (เฉพาะ mapV 2) = รอผู้เล่นเลือกจุดตั้งแคมป์ : ยังไม่มีคน ของ หรือสัตว์ หมอกทั้งแผนที่ เวลาไม่เดินจนคำสั่ง settle_camp */
-export function createWorld(seed, { mapV = 1, size, pickStart = false } = {}) {
-  const map = buildMap(seed, { mapV, size }), n = map.tiles.length;
+/** โลกใหม่ : mapV 1 = หุบเขาเดิม · 2 = หุบเขาใหญ่ (size ช่องต่อด้าน) · ruleset 'path_b' = โลกหลังล่ม (ใช้ mapV 2 เสมอ) · pickStart (เฉพาะ mapV 2) = รอผู้เล่นเลือกจุดตั้งแคมป์ : ยังไม่มีคน ของ หรือสัตว์ หมอกทั้งแผนที่ เวลาไม่เดินจนคำสั่ง settle_camp */
+export function createWorld(seed, { mapV = 1, size, pickStart = false, ruleset = 'legacy', pioneerName } = {}) {
+  const rules = { ruleset }, map = buildMap(seed, { mapV: isPathB(rules) ? PATH_B.mapV : mapV, size }), n = map.tiles.length;
   const w = {
     seed, rs: seed >>> 0, rt: (seed ^ RT_SALT) >>> 0, tick: tickOfMinute(WAKE_MINUTE), version: GAME_META.version, map,
     ...natureArrays(map), cover: new Uint8Array(n), wear: new Float32Array(n * 3), steps: new Uint16Array(n * 3), vis: new Uint8Array(n),
     people: [], sites: [], animals: [], gift: null,
     camps: [],        // แคมป์กลางคืน [{ id, tile, members: [id คน] }] (agents.js)
     ore: pickOreVeins(map, seed), oreChecked: [], oreSigns: [],   // สายแร่ที่ซ่อนอยู่ (map.js) · ช่องที่นักหาแร่เคาะแล้ว (รายการ idx เรียงตามเวลาเคาะ)
-    tribe: { camp: null, relation: 'unknown' }, policy: Object.keys(POLICIES)[0], stage: STAGES[0].id, stageSince: 0,
-    ledger: Object.fromEntries(Object.keys(RESOURCES).map((r) => [r, { gathered: 0, made: 0, eaten: 0, used: 0, lost: 0 }])),
+    tribe: { camp: null, relation: 'unknown' }, policy: Object.keys(POLICIES)[0], stage: stagesOf(rules)[0].id, stageSince: 0,
+    ledger: Object.fromEntries(resourceIdsOf(rules).map((r) => [r, { gathered: 0, made: 0, eaten: 0, used: 0, lost: 0 }])),
     weather: { flooded: [] },   // ช่องที่ท่วมอยู่ (hazards.js dailyWeather · เฉพาะฤดูฝน)
     rev: { wear: 0, nature: 0, vis: 0 }, history: [], nextId: 1, fieldsV: 1, ageV: AGE_VERSION,
     mapV: map.mapV, mapSize: map.w, pickingCamp: map.mapV >= 2 && !!pickStart,
   };
+  if (isPathB(rules)) Object.assign(w, { ruleset, forage: initForage(map), pendingMigrants: null, pioneer: makePioneer(w, pioneerName) });   // โหมดเดิมไม่มีสี่ฟิลด์นี้ : serialize/hashWorld เท่าเดิม
   if (!w.pickingCamp) foundCamp(w, map.start.idx);
   return w;
 }
@@ -218,10 +268,14 @@ export function foundCamp(w, tile) {
   w.vis = startVision(w.map);
   const pile = makeSite(w, START.hub, tile, 'done');
   pile.need = {};
-  pile.stock = { ...START.stock };
+  pile.stock = { ...startOf(w).stock };
   w.sites.push(pile);
   w.people = startPeople(w, tile);
   w.stageSince = w.tick;
+  if (isPathB(w)) {
+    w.pioneer = makePioneer(w, w.pioneer?.name);
+    w.history.push({ tick: w.tick, type: 'pioneer_start', id: w.pioneer.id, name: w.pioneer.name });
+  }
   placeTribe(w);
   initWildlife(w);   // ท้ายสุด : เลข id และสายสุ่มของสัตว์ป่าไม่ไปรบกวนของเดิม
   return pile;
@@ -229,12 +283,14 @@ export function foundCamp(w, tile) {
 
 // ====================== บันทึกและ hash ======================
 const TYPED = { trees: Uint8Array, oldTier: Uint8Array, oldTrees: Uint8Array, rocks: Uint8Array, cover: Uint8Array, wear: Float32Array, steps: Uint16Array, vis: Uint8Array };
+/** typed array ที่มีเฉพาะโลก Path B */
+const TYPED_B = { forage: Uint8Array };
 
 /** JSON ล้วน (ไม่รวมแผนที่ เพราะสร้างซ้ำจาก seed + mapV + mapSize ได้ · จุดเริ่มที่ผู้เล่นเลือกเก็บเป็น startTile) · typed array → array · ลำดับคีย์คงที่ */
 export function serialize(w) {
   const { map, ...rest } = w;
   const out = {};
-  for (const [k, v] of Object.entries(rest)) out[k] = k in TYPED ? Array.from(v) : v;
+  for (const [k, v] of Object.entries(rest)) out[k] = k in TYPED || k in TYPED_B ? Array.from(v) : v;
   if (w.mapV >= 2) out.startTile = map.start.idx;
   return JSON.parse(JSON.stringify(out));
 }
@@ -245,7 +301,7 @@ function migrateAges(w) {
   if (w.ageV === AGE_VERSION) return;
   const adultAt = LIFE_STAGES.adult.ageRange[0];
   for (const p of w.people) {
-    const old = (w.tick - p.born) / TICKS_PER_YEAR;
+    const old = (w.tick - p.born) / ticksPerYearOf(w);
     const grown = p.lifeStage === 'adult' || p.lifeStage === 'elder';
     p.born = bornForAge(w, grown && old < adultAt ? adultAt : old);
   }
@@ -259,10 +315,19 @@ export function deserialize(data) {
   const w = { ...rest, mapV, mapSize, pickingCamp: !!src.pickingCamp, map: buildMap(src.seed, { mapV, size: mapSize }) };
   if (startTile !== null) moveStart(w.map, startTile);
   for (const [k, Type] of Object.entries(TYPED)) w[k] = Type.from(src[k] || new Array(src.trees.length).fill(0));   // บันทึกเก่าไม่มี oldTier/oldTrees = ทุกต้นชั้น 0
+  if (isPathB(w)) restorePathB(w, src);
   migrateAges(w);
   migrateCamp(w);
   migrateL4(w);
   return w;
+}
+
+/** โลก Path B : คืน typed array ของโหมดนี้ และ ruleset ติดทุก site */
+function restorePathB(w, src) {
+  for (const [k, Type] of Object.entries(TYPED_B)) w[k] = src[k] ? Type.from(src[k]) : initForage(w.map);
+  w.pendingMigrants ??= null;
+  w.pioneer ??= makePioneer(w);   // เซฟก่อนมีตัวฉัน : ผู้ใหญ่คนแรกที่ยังมีชีวิต
+  for (const s of w.sites) s.ruleset = PATH_B.id;
 }
 
 /** เซฟก่อนใบ L4 : ผู้ใหญ่ได้ฝีมือเริ่มของอาชีพที่เพิ่งเพิ่มใน canWorkRoles · ล้างธงน้ำท่วมของอาคารที่ซ่อมเสร็จแล้ว · ดูวัยที่บันทึกไว้ : เด็กที่อายุถึงเกณฑ์กลางวันเลื่อนวัยตอนรุ่งสาง (life.js) เซฟไป-กลับจึงไม่เปลี่ยนโลก */

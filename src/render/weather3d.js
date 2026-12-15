@@ -94,11 +94,12 @@ function previewOf(q) {
 
 /** สัดส่วนของฤดูที่ผ่านไป 0..1 (รวมเศษของ tick ให้ไล่ต่อเนื่อง) · ฤดูแรกของเกม (ปี 1 ฤดูแรก) ไม่มีฤดูก่อนหน้า = ใช้ค่าปลายฤดูตลอด (ไม่มีหิมะละลาย) */
 function seasonFrac(snap, alpha, pv) {
-  if (pv && pv.day !== null) return clamp01((pv.day - 1) / GAME_META.daysPerSeason);
+  const days = snap.clock.daysPerSeason || GAME_META.daysPerSeason;
+  if (pv && pv.day !== null) return clamp01((pv.day - 1) / days);
   const c = snap.clock;
   if (c.year === 1 && c.season === SEASONS[0].id) return 1;
   const mins = (c.day - 1) * DAY_MIN + c.minute + alpha * GAME_META.minutesPerTick;
-  return clamp01(mins / (GAME_META.daysPerSeason * DAY_MIN));
+  return clamp01(mins / (days * DAY_MIN));
 }
 
 /** ค่าทุกช่องของวันนี้ลงใน out (ไม่สร้าง object ใหม่) */

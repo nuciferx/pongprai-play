@@ -1,6 +1,6 @@
 // camera3d.js — กล้อง Orthographic ของฉาก 3D : หมุนรอบจุดโฟกัส 360° · สลับมุมก้ม 40°/64° · ซูม · เลื่อน (ลาก/คีย์บอร์ด)
 // ไม่ import อะไรจาก sim · รับ element ที่จะฟังเหตุการณ์ · ส่งมุมกล้องให้ฉากผ่าน rig.camera
-import { OrthographicCamera } from '../../vendor/three.module.js';
+import { AmbientLight, Color, DirectionalLight, HemisphereLight, OrthographicCamera } from '../../vendor/three.module.js';
 
 /** viewHalf = ครึ่งความสูงจอ (หน่วยโลก) ที่ zoom 1 · zoomDefault = ซูมเริ่มต้น (ให้ px ต่อหน่วยบนจอใกล้เกม 2D) · dist = ระยะกล้องจากโฟกัส · tilts = มุมก้มที่สลับได้ (องศา) */
 export const CAM = Object.freeze({
@@ -11,11 +11,26 @@ export const CAM = Object.freeze({
 const RES = Object.freeze({ pixelDiv: 2, maxDpr: 2, shadowPixel: 1024, shadowCrisp: 2048 });
 const RAD = Math.PI / 180;
 const KEYS = Object.freeze({ yawL: 'KeyQ', yawR: 'KeyE', up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', tilt: 'KeyT' });
+const PAN_KEYS = Object.freeze([KEYS.up, KEYS.down, KEYS.left, KEYS.right]);
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+function stopFollow(st) {
+  if (!st.follow && st.personId == null) return;
+  st.follow = st.personId = null;
+  st.followCb?.(null);
+}
+
+/** คงซูมขณะตามคน ยกเว้นตอนออกจากภาพรวมทั้งแผนที่ */
+function startFollow(st) {
+  if (st.overview) st.zoom = st.normalZoom;
+  st.overview = false;
+  st.flight = null;
+}
+
 /** เลื่อนโฟกัสบนพื้นตามทิศกล้อง : right/forward เป็นหน่วยโลก */
 function panBy(st, right, forward) {
+  stopFollow(st);
   st.overview = false;
   st.flight = null;
   const s = Math.sin(st.yaw * RAD), c = Math.cos(st.yaw * RAD);
@@ -46,13 +61,13 @@ function fitValley(st, aspect) {
 
 function stepFocus(st, dt, aspect) {
   if (st.overview) return fitValley(st, aspect);
-  const f = st.flight;
+  const f = st.follow || st.flight;
   if (f) {
     const k = 1 - Math.exp(-CAM.flightSpeed * dt);
     st.fx += (f.x - st.fx) * k;
     st.fz += (f.z - st.fz) * k;
-    st.zoom *= (f.zoom / st.zoom) ** k;
-    if (Math.hypot(f.x - st.fx, f.z - st.fz, f.zoom - st.zoom) < 0.001) {
+    if (st.flight) st.zoom *= (f.zoom / st.zoom) ** k;
+    if (st.flight && Math.hypot(f.x - st.fx, f.z - st.fz, f.zoom - st.zoom) < 0.001) {
       st.fx = f.x; st.fz = f.z; st.zoom = f.zoom; st.flight = null;
     }
   }
@@ -86,6 +101,7 @@ export function resizeViewport(canvas, renderer, shadow, crisp) {
 
 /** เลื่อนตามการลากบนจอ dx,dy พิกเซล */
 function panPixels(el, st, dx, dy) {
+  if (!dx && !dy) return;
   const upp = (2 * CAM.viewHalf) / st.zoom / el.clientHeight;
   panBy(st, -dx * upp, (dy * upp) / Math.sin(st.tilt * RAD));
 }
@@ -147,6 +163,8 @@ function bindTouch(el, st) {
 
 function bindKeys(st, held) {
   window.addEventListener('keydown', (e) => {
+    if (e.target?.matches?.('input, textarea, select')) return;
+    if (PAN_KEYS.includes(e.code)) stopFollow(st);
     if (e.code === KEYS.tilt && !e.repeat) st.tiltIdx = (st.tiltIdx + 1) % CAM.tilts.length;
     held.add(e.code);
   });
@@ -167,13 +185,15 @@ function stepKeys(st, held, dt) {
   if (Math.abs(goal - st.tilt) < 0.05) st.tilt = goal;
 }
 
-/** สร้างกล้อง + ตัวควบคุม : { camera, state, update(dt, aspect), setBounds, focus } */
+/** followPerson เลือกคนให้ฉากป้อน follow(x,z) ทุกเฟรม · หยุดด้วย null หรือเลื่อนกล้องเอง */
 export function createCameraRig(element, opts = {}) {
   const camera = new OrthographicCamera(-1, 1, 1, -1, CAM.near, CAM.far), held = new Set();
   const tiltIdx = Math.max(0, CAM.tilts.indexOf(opts.tilt ?? CAM.tilts[0]));
+  const normalZoom = opts.zoom ?? CAM.zoomDefault;
   const st = {
-    fx: 0, fy: 0, fz: 0, yaw: opts.yaw ?? CAM.yawDefault, tilt: CAM.tilts[tiltIdx], tiltIdx, zoom: opts.zoom ?? CAM.zoomDefault,
+    fx: 0, fy: 0, fz: 0, yaw: opts.yaw ?? CAM.yawDefault, tilt: CAM.tilts[tiltIdx], tiltIdx, zoom: normalZoom, normalZoom,
     heightAt: opts.heightAt ?? (() => 0), flight: null, overview: false, padding: CAM.overviewPad,
+    follow: null, personId: null, followCb: null,
     bounds: { minX: -1e4, maxX: 1e4, minZ: -1e4, maxZ: 1e4 },
   };
   element.style.touchAction = 'none';
@@ -184,18 +204,115 @@ export function createCameraRig(element, opts = {}) {
     camera, state: st,
     update(dt, aspect) { stepKeys(st, held, dt); stepFocus(st, dt, aspect); applyCamera(camera, st, aspect); },
     setBounds(b) { st.bounds = b; },
+    onFollowChange(cb) { st.followCb = cb; },
+    followPerson(id) {
+      if (id == null) return stopFollow(st);
+      startFollow(st);
+      st.personId = id;
+      st.follow = null;
+    },
+    follow(x, z) {
+      if (x == null) return stopFollow(st);
+      startFollow(st);
+      st.follow = { x, z };
+    },
     focus(x, z) {
+      stopFollow(st);
       st.overview = false; st.flight = null;
       st.fx = x; st.fz = z; st.fy = st.heightAt(x, z);
     },
     setOverview(on, { padding = CAM.overviewPad } = {}) {
-      if (on) { st.padding = padding; st.flight = null; }
-      else if (st.overview) st.flight = { x: st.fx, z: st.fz, zoom: opts.zoom ?? CAM.zoomDefault };
+      if (on) { stopFollow(st); st.padding = padding; st.flight = null; }
+      else if (st.overview) st.flight = { x: st.fx, z: st.fz, zoom: normalZoom };
       st.overview = !!on;
     },
     flyTo(x, z, zoom = st.zoom) {
+      stopFollow(st);
       st.overview = false;
       st.flight = { x, z, zoom: clamp(zoom, CAM.zoomMin, CAM.zoomMax) };
     },
   };
+}
+
+// ====================== แสงและเงาของฉาก ======================
+const LIGHT = Object.freeze({
+  sun: '#FFE9C4', sunPower: 2.6, sunDir: [-0.55, 0.85, 0.5], sunDist: 120, hemiSky: '#CFE6FF', hemiGround: '#6B5B45', hemiPower: 1.15,
+  shadowBias: -0.0004, shadowNormal: 0.03, shadowPad: 1.1,
+});
+export const DAY_START = 12;   // เวลาเริ่มต้นถ้าไม่ตั้ง (เที่ยง)
+/** ตารางเวลา→แสง (ชั่วโมงในวัน 0–24 · ไล่ต่อเนื่องแบบ smoothstep ระหว่างแถว · ท้ายตารางวนกลับแถว 0)
+ *  dir = ทิศไปหาดวงอาทิตย์/จันทร์ · sunI/hemiI/amb = ความแรง · bg = สีพื้นหลัง · fire = ความแรง PointLight กองไฟ (ตัวคูณ) · glow = แสงเรืองของเปลว
+ *  smoke = สีแวดล้อมที่ย้อมควัน (rgb) · กลางวัน (09–15) = ค่าเดิมของฉากกลางวัน */
+/** แสงกลางคืน 2 แบบ (เจ้าของเกมให้ทำทั้งคู่) : dark = เดือนมืด มองลำบาก นอกรัศมีไฟแทบมองไม่เห็น · moon = แสงจันทร์น้ำเงิน แผนที่ยังอ่านออก */
+const MOON = Object.freeze({ sun: '#6F86C8', sunI: 1.15, dir: [0.6, 0.85, -0.4], sky: '#34477E', gnd: '#1C2238', hemiI: 0.9, amb: 0.14, bg: '#0B1224', fire: 1, glow: 1, smoke: [0.30, 0.36, 0.55] });
+const DARK = Object.freeze({ sun: '#26304A', sunI: 0.05, dir: [0.6, 0.85, -0.4], sky: '#141A2A', gnd: '#050608', hemiI: 0.1, amb: 0.02, bg: '#030407', fire: 1, glow: 1, smoke: [0.22, 0.2, 0.22] });
+export const NIGHT_KINDS = Object.freeze({ dark: DARK, moon: MOON });
+export const NIGHT_DEFAULT = 'dark';
+const DAY_KEYS = Object.freeze([
+  { h: 0,    night: true },
+  { h: 4.5,  night: true },
+  { h: 6,    sun: '#FFB080', sunI: 2.2,  dir: [-0.95, 0.3, 0.3],  sky: '#9CA8D0', gnd: '#5B4A45', hemiI: 0.75, amb: 0.12, bg: '#5E6288', fire: 0.7,  glow: 0.8,  smoke: [0.8, 0.75, 0.85] },
+  { h: 8,    sun: '#FFE2B4', sunI: 2.3,  dir: [-0.85, 0.65, 0.5], sky: '#CFE6FF', gnd: '#6B5B45', hemiI: 1.1,  amb: 0.12, bg: '#2D4452', fire: 0.12, glow: 0.4,  smoke: [1.4, 1.4, 1.5] },
+  { h: 10.5, sun: '#FFE9C4', sunI: 2.6,  dir: [-0.55, 0.85, 0.5], sky: '#CFE6FF', gnd: '#6B5B45', hemiI: 1.15, amb: 0.12, bg: '#2D4452', fire: 0.1,  glow: 0.35, smoke: [1.5, 1.5, 1.6] },
+  { h: 14.5, sun: '#FFE9C4', sunI: 2.6,  dir: [-0.3, 0.85, 0.55], sky: '#CFE6FF', gnd: '#6B5B45', hemiI: 1.15, amb: 0.12, bg: '#2D4452', fire: 0.1,  glow: 0.35, smoke: [1.5, 1.5, 1.6] },
+  { h: 16.5, sun: '#FFD2A0', sunI: 2.3,  dir: [0.5, 0.65, 0.5],   sky: '#E6E0E8', gnd: '#6B5545', hemiI: 1.0,  amb: 0.12, bg: '#4A4A5A', fire: 0.25, glow: 0.5,  smoke: [1.3, 1.2, 1.2] },
+  { h: 18,   sun: '#FF8A3C', sunI: 3.2,  dir: [0.9, 0.36, 0.4],   sky: '#F0A070', gnd: '#6A4535', hemiI: 1.0,  amb: 0.12, bg: '#7A4F52', fire: 0.7,  glow: 0.85, smoke: [1.0, 0.7, 0.55] },
+  { h: 19.5, sun: '#D8683C', sunI: 1.6,  dir: [0.95, 0.2, 0.3],   sky: '#7E5A86', gnd: '#3A2A3C', hemiI: 0.85, amb: 0.10, bg: '#3A2A4A', fire: 0.95, glow: 1,    smoke: [0.6, 0.45, 0.55] },
+  { h: 21,   night: true },
+]);
+/** ตาราง DAY ของแสงกลางคืนแต่ละแบบ (แถว night: true ใช้ค่าของแบบนั้น) */
+const DAY_BY_NIGHT = Object.freeze(Object.fromEntries(Object.entries(NIGHT_KINDS).map(([k, n]) => [k, Object.freeze(DAY_KEYS.map((r) => (r.night ? { ...n, h: r.h } : r)))])));
+
+export function makeLights(scene) {
+  const sun = new DirectionalLight(LIGHT.sun, LIGHT.sunPower);
+  sun.castShadow = true;
+  sun.shadow.bias = LIGHT.shadowBias;
+  sun.shadow.normalBias = LIGHT.shadowNormal;
+  const hemi = new HemisphereLight(LIGHT.hemiSky, LIGHT.hemiGround, LIGHT.hemiPower), amb = new AmbientLight('#FFFFFF', 0.12);
+  scene.add(sun, sun.target, hemi, amb);
+  return { sun, hemi, amb, dir: LIGHT.sunDir };
+}
+
+// ====================== กลางวัน–กลางคืน ======================
+const mixN = (a, b, t) => a + (b - a) * t;
+const smooth = (t) => t * t * (3 - 2 * t);
+const colorOf = (hex) => new Color(hex);
+/** ผสมสองแถวของ DAY ที่สัดส่วน t : สีผสมใน Color, เวกเตอร์ทิศ normalize */
+function mixKeys(a, b, t) {
+  const col = (k) => colorOf(a[k]).lerp(colorOf(b[k]), t);
+  const dir = a.dir.map((v, i) => mixN(v, b.dir[i], t)), len = Math.hypot(...dir);
+  return {
+    sun: col('sun'), sky: col('sky'), gnd: col('gnd'), bg: col('bg'), dir: dir.map((v) => v / len),
+    sunI: mixN(a.sunI, b.sunI, t), hemiI: mixN(a.hemiI, b.hemiI, t), amb: mixN(a.amb, b.amb, t),
+    fire: mixN(a.fire, b.fire, t), glow: mixN(a.glow, b.glow, t), smoke: a.smoke.map((v, i) => mixN(v, b.smoke[i], t)),
+  };
+}
+/** แสงของเวลา (นาทีของวัน 0–1440) : คืนค่าที่ผสมแล้ว · night = แบบกลางคืนใน NIGHT_KINDS */
+export function daylightAt(minute, night = NIGHT_DEFAULT) {
+  const DAY = DAY_BY_NIGHT[night] || DAY_BY_NIGHT[NIGHT_DEFAULT];
+  const h = (((minute / 60) % 24) + 24) % 24, last = DAY.length - 1;
+  if (h >= DAY[last].h) return mixKeys(DAY[last], { ...DAY[0], h: 24 }, smooth((h - DAY[last].h) / (24 - DAY[last].h)));
+  let i = 0;
+  while (DAY[i + 1].h <= h) i += 1;
+  return mixKeys(DAY[i], DAY[i + 1], smooth((h - DAY[i].h) / (DAY[i + 1].h - DAY[i].h)));
+}
+/** ตั้งแสง/สีพื้นหลังตามเวลา : คืน look (fire/glow/smoke ให้ระบบกองไฟใช้) */
+export function applyDaylight(ctx, minute) {
+  const L = daylightAt(minute, ctx.st.night), l = ctx.lights;
+  l.sun.color.copy(L.sun); l.sun.intensity = L.sunI; l.dir = L.dir;
+  l.hemi.color.copy(L.sky); l.hemi.groundColor.copy(L.gnd); l.hemi.intensity = L.hemiI; l.amb.intensity = L.amb;
+  ctx.scene.background.copy(L.bg);
+  ctx.st.look = { fire: L.fire, glow: L.glow, smoke: L.smoke, minute };
+  return ctx.st.look;
+}
+/** วางแสงอาทิตย์ตามโฟกัสกล้อง และคลุมเงาเฉพาะส่วนที่เห็น */
+export function aimSun(lights, rig, aspect) {
+  const st = rig.state, d = lights.dir, len = Math.hypot(...d), sun = lights.sun;
+  const half = viewRadius(st, aspect) * LIGHT.shadowPad, dist = Math.max(LIGHT.sunDist, half + 2);
+  sun.target.position.set(st.fx, st.fy, st.fz);
+  sun.position.set(...d).multiplyScalar(dist / len).add(sun.target.position);
+  const sc = sun.shadow.camera;
+  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = dist - half; sc.far = dist + half;
+  sc.updateProjectionMatrix();
+  sun.target.updateMatrixWorld();
 }

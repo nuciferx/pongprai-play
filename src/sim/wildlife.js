@@ -6,7 +6,7 @@
 // กวาง ต้นไม้ และของที่นอนบนพื้นยังเป็นธรรมชาติ ไม่นับใน ledger : ledger.gathered นับตอนคนหยิบขึ้นบ่า
 import { FISHING, FORESTRY, GAME_META, HUNT, LICK, NATURE, OLD_GROWTH, PROSPECT, SEASONS, START, UNITS, WILDLIFE, BUILDINGS, WORK_ZONE } from './gameDb.js';
 import { canStep, cliffFace, findRoute, hasSite, hexDist, isRim, isWalkable, neighbor, reachFromStart, tilesWithin } from './map.js';
-import { clockOf, rand, randInt } from './state.js';
+import { clockAt, clockOf, rand, randInt } from './state.js';
 import { consumeAt, isDone, ledgerAdd, natureOf, rawWanted, release, reserveRoom, roomFor } from './sites.js';
 import { fieldAt } from './fields.js';
 import { carryLimit } from './agents.js';
@@ -370,7 +370,7 @@ function rotStumps(w) {
 /** งานประจำเช้า : กล้าโต (ตามฤดูของเมื่อวาน) · ตอผุ · วันแรกของเกมยังไม่ทำ */
 export function dailyForest(w) {
   if (w.tick < GAME_META.ticksPerDay) return;
-  growYoung(w, FORESTRY.seasonMult[clockOf(w.tick - GAME_META.ticksPerDay).season]);
+  growYoung(w, FORESTRY.seasonMult[clockAt(w, w.tick - GAME_META.ticksPerDay).season]);
   rotStumps(w);
 }
 
@@ -433,6 +433,23 @@ function tilesAround(w, site, keep, zoned = false) {
 export function treesNear(w, s) {
   const young = forestOf(w).young;
   return tilesWithin(w.map, w.map.tiles[s.tile], BUILDINGS[s.type].workRadius).reduce((n, t) => n + (w.trees[t.idx] || 0) + lenAt(young, t.idx), 0);
+}
+
+/** คนของกระท่อม hut ยังมีไม้ให้ทำไหม (เดินถึงได้ · เงื่อนไขช่องเดียวกับ pickFell) : ท่อนไม้หรือต้นที่ล้มในรัศมี หรือต้นโตเต็มในเขต · กล้าไม่นับ */
+export function woodNear(w, hut) {
+  const f = forestOf(w), reach = reachFromStart(w);
+  const standing = (t) => w.trees[t.idx] > 0 && inZone(hut, t.idx) && !hasSite(w, t) && !inTribeLand(w, t.idx);
+  return tilesAround(w, hut, (t) => reach[t.idx] === 1 && (groundOf(w, t.idx, WOOD) > 0 || lenAt(f.fallen, t.idx) > 0 || standing(t))).length > 0;
+}
+/** ไม้ที่นอนอยู่ที่ช่อง (ท่อนไม้ + ต้นที่ล้มแล้ว) กี่หน่วย */
+export const looseWood = (w, tile) => groundOf(w, tile, WOOD) + (forestOf(w).fallen[tile] || []).reduce((n, e) => n + logOf(e).units, 0);
+/** หยิบไม้ที่นอนอยู่ขึ้นบ่าไม่เกิน n หน่วย (ledger.gathered) · ท่อนบนพื้นไม่พอ = ตัดท่อนจากต้นที่ล้มต้นสุดท้าย · คืนจำนวนที่ได้ */
+export function takeLooseWood(w, tile, n) {
+  const f = forestOf(w), want = Math.min(n, looseWood(w, tile));
+  while (groundOf(w, tile, WOOD) < want) groundAdd(w, tile, WOOD, logOf(f.fallen[tile].pop()).units);
+  dropEmpty(f.fallen, tile);
+  if (want > 0) { groundAdd(w, tile, WOOD, -want); ledgerAdd(w, WOOD, 'gathered', want); }
+  return want;
 }
 
 /** จำนวนงานของคนอื่นที่จองช่องนี้อยู่ (ชนิด kind · step ตาม filter) */

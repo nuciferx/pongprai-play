@@ -3,8 +3,8 @@
 // ฝาบนสลับ 4 ท่า (กลับแกน x/y ไม่หมุน เพราะหมุนแล้วขอบไม่ต่อ) ตาม hash ของแผ่นที่วน · ลายเม็ดเล็กในเทกเจอร์ · หย่อมโทนใหญ่คำนวณใน shader จากพิกัดโลก (ไม่วนซ้ำ)
 // ผนังกลับแนวนอนอย่างเดียว (ชั้นดินต้องนอน) · น้ำเลื่อนทีละเท็กเซล
 import { BoxGeometry, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, Float32BufferAttribute, InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NearestFilter, Object3D, Quaternion, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector2, Vector3 } from '../../vendor/three.module.js';
-import { FARM_SOW } from '../sim/gameDb.js';
-import { S3, tileHash } from '../sim/map.js';
+import { FARM_SOW, WEAR } from '../sim/gameDb.js';
+import { S3, edgeIndex, isCliff, neighbor, tileHash } from '../sim/map.js';
 
 // ====================== ค่าคงที่ ======================
 export const TEX = Object.freeze({ size: 96, grid: 4, units: 6, scrollX: 2, scrollY: 1, patchStep: 0.12, patchA: 6, patchB: 13 });
@@ -428,19 +428,26 @@ gl_Position = projectionMatrix * mvPosition;`;
 }
 
 // ====================== นา : ผืนดินวงรี + ต้นพืชหนาแน่นโยกตามลม (H7) ======================
-// สองแบบตามช่อง (gameDb FIELD_OF_TILE) : paddy = นาดำริมน้ำ มีคันนาล้อม น้ำขังสีขุ่น กอข้าวเป็นแถว · wheat = นาข้าวสาลีที่ราบ ดินไถขอบนุ่มจางเข้าหญ้า ต้นข้าวสาลีมีรวง
+// นาดำและข้าวสาลีตามช่องเดิม ส่วนแปลงยังชีพเปลี่ยนผืนและกอตามพืชที่หว่าน
 /** ผืน (หน่วยโลก) : axes = แกนยาว/แกนสั้น · wobble = ขอบเบี้ยว · rings = [สัดส่วนรัศมี, สูง, สี] จากกลางไปตีนขอบ · grow = สัดส่วนผืนตามขั้นก่อสร้าง [เริ่ม, ถึง] · rim = จุดขอบ */
 const FIELD_GROUND = Object.freeze({
   axes: [0.8, 0.56], wobble: 0.025, rim: 48, salt: 71,
   grow: Object.freeze({ clearing: [0.3, 0.5], framing: [0.5, 0.75], finishing: [0.75, 1] }),
   paddy: Object.freeze([[0, 0.025, '#6A5238'], [0.78, 0.025, '#6F563B'], [0.86, 0.02, '#5E4C34'], [0.9, 0.07, '#7A7E42'], [0.98, 0.07, '#86904A'], [1.1, 0.005, '#6F8C3F']]),
   wheat: Object.freeze([[0, 0.02, '#7C6243'], [0.82, 0.02, '#836A47'], [0.97, 0.012, '#7D7A45'], [1.12, 0.004, '#6F8C3F']]),
+  tubers: Object.freeze([[0, 0.018, '#6E5438'], [0.84, 0.018, '#62472E'], [0.96, 0.012, '#866740'], [1.1, 0.004, '#738C41']]),
+  taro: Object.freeze([[0, 0.022, '#544634'], [0.62, 0.019, '#453E33'], [0.79, 0.021, '#526259'], [0.9, 0.033, '#615339'], [1.08, 0.005, '#688148']]),
+  beans: Object.freeze([[0, 0.018, '#6C593D'], [0.83, 0.018, '#786043'], [0.98, 0.008, '#827748'], [1.1, 0.004, '#728A43']]),
 });
 /** ต้นพืช : gap = ระยะกอ · rows = เรียงเป็นแถว (ไม่สุ่มเหลื่อม · ปักดำและเกี่ยวไล่ทีละแถวแบบงูเลื้อย) · stubble = ตอซังหลังเกี่ยว { scale, color } (null = ไม่วาด) · fill = ส่วนของรัศมีที่มีกอ · blade = [รัศมี, สูง] · blades = ใบ/ต้นต่อกอ · tilt = มุมเอน · head = รวง [รัศมี, ยาว] (null = ไม่มี)
  *  young/gold = สีอ่อน/สุก · colorCurve = ยกกำลังของ grow ตอนผสมสี · minScale = ขนาดตอนเพิ่งงอก · jitter = สีต่างรายกอ · root = ความสว่างโคน */
 const FIELD_PLANT = Object.freeze({
   paddy: Object.freeze({ gap: 0.1, rows: true, fill: 0.8, blade: [0.014, 0.24], blades: 6, tilt: 0.3, head: null, young: '#8CC45A', gold: '#DDBE4E', colorCurve: 2, minScale: 0.32, jitter: 0.06, root: 0.55, stubble: Object.freeze({ scale: 0.2, color: '#B49C5C' }) }),
   wheat: Object.freeze({ gap: 0.055, rows: false, fill: 0.9, blade: [0.009, 0.3], blades: 4, tilt: 0.18, head: [0.016, 0.07], young: '#A6C76A', gold: '#E7C25A', colorCurve: 1.6, minScale: 0.15, jitter: 0.08, root: 0.6 }),
+  // leaf = [ระยะแผ่ก้าน, สูงก้าน, ยาวใบ, ครึ่งความกว้าง, สันใบ, ระดับปลายใบ] · ridge = [สูง, สีสันร่อง]
+  tubers: Object.freeze({ gap: 0.21, rows: true, fill: 0.84, ridge: [0.065, '#A57B50'], blades: 5, leaf: [0.04, 0.065, 0.12, 0.055, 0.035, -0.02], young: '#4F913E', gold: '#6FA843', colorCurve: 1, minScale: 0.35, jitter: 0.12 }),
+  taro: Object.freeze({ gap: 0.28, rows: false, fill: 0.78, blades: 3, leaf: [0.065, 0.32, 0.16, 0.105, 0.075, -0.05], young: '#3D7E4C', gold: '#5F9E58', colorCurve: 1.4, minScale: 0.25, jitter: 0.09, blue: 1.45 }),
+  beans: Object.freeze({ gap: 0.17, rows: true, fill: 0.84, ridge: [0.035, '#93764E'], blades: 5, leaf: [0.038, 0.19, 0.075, 0.042, 0.045, 0.01], pod: '#FFE694', young: '#6BA848', gold: '#B5B24A', colorCurve: 2, minScale: 0.3, jitter: 0.1 }),
 });
 /** ลม (ทุกนาใช้ร่วม) : amp = เอนสุดที่ปลาย · speed · len = ความยาวคลื่น · dir · flutter · sheen = สว่างที่ยอดคลื่น · height = ความสูงที่ถือว่าเป็นปลาย */
 const FIELD_WIND = Object.freeze({ amp: 0.07, speed: 1.6, len: 1.4, dir: [0.8, 0.6], flutter: 0.18, sheen: 0.16, height: 0.3 });
@@ -453,7 +460,29 @@ function fieldEdge(a, phase) {
   return (A * B) / Math.hypot(B * Math.cos(u), A * Math.sin(u)) * (1 + FIELD_GROUND.wobble * Math.sin(3 * a + phase));
 }
 
-/** ผืนนาของ site (kind = paddy | wheat) : วงแหวนจากกลางถึงตีนขอบ · ขยายตามขั้นก่อสร้าง · สีต่อ vertex · rel(x, z) = ความสูงพื้นเทียบจุดวาง */
+/** สันดินพูนตามแนวแถวเดียวกับ plantSpots ปลายสอบตามขอบวงรี */
+function addRidges(P, phase, k, rel, pos, col) {
+  const [A, B] = FIELD_GROUND.axes, [height, tint] = P.ridge, c = Math.cos(phase), s = Math.sin(phase);
+  const crest = new Color(tint), soil = crest.clone().multiplyScalar(0.38);
+  const put = (u, v, top) => {
+    const x = (u * c - v * s) * k, z = (u * s + v * c) * k;
+    pos.push(x, (rel ? rel(x, z) : 0) + (top ? height : 0.012), z);
+    col.push(...(top ? crest : soil).toArray());
+  };
+  const rows = Math.floor(B * P.fill / P.gap);
+  for (let i = -rows; i <= rows; i++) {
+    const v = i * P.gap, len = A * Math.sqrt(0.88 ** 2 - (v / B) ** 2);
+    for (const side of [-1, 1]) {
+      const edge = v + side * P.gap * 0.46, u = side * len;
+      put(-u, v, true); put(-u, edge, false); put(u, v, true);
+      put(u, v, true); put(-u, edge, false); put(u, edge, false);
+      put(u, v, true); put(u, edge, false); put(u * 1.1, v, false);
+      put(-u, v, true); put(-u * 1.1, v, false); put(-u, edge, false);
+    }
+  }
+}
+
+/** ผืนแปลงของ site : วงแหวนจากกลางถึงตีนขอบ · ขยายตามขั้นก่อสร้าง · rel(x, z) = ความสูงพื้นเทียบจุดวาง */
 export function fieldGeometry(site, kind, rel) {
   const range = FIELD_GROUND.grow[site.stage], k = range ? range[0] + (range[1] - range[0]) * Math.max(0, Math.min(1, site.progress)) : 1, phase = fieldPhase(site.id);
   const rings = FIELD_GROUND[kind] || FIELD_GROUND.wheat, cols = rings.map((r) => new Color(r[2])), pos = [], col = [];
@@ -466,11 +495,45 @@ export function fieldGeometry(site, kind, rel) {
       if (ring) { put(a0, ring); put(b0, ring); put(b1, ring + 1); }
     }
   }
+  if (FIELD_PLANT[kind]?.ridge) addRidges(FIELD_PLANT[kind], phase, k, rel, pos, col);
+  return fieldMeshGeometry(pos, col);
+}
+
+function fieldMeshGeometry(pos, col) {
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
   return g;
+}
+
+/** ใบกว้างพับสัน มีพูคู่ที่โคน ก้านแผ่รอบกอ ฝักถั่วห้อยใต้ใบเมื่อสุก */
+function leafyPlant(P, ripe) {
+  const pos = [], col = [], [reach, height, len, width, fold, tip] = P.leaf;
+  const gold = new Color(P.gold).toArray();
+  const pod = ripe && P.pod ? new Color(P.pod).toArray().map((v, i) => v / gold[i]) : null;
+  for (let i = 0; i < P.blades; i++) {
+    const a = TWO_PI * i / P.blades, c = Math.cos(a), s = Math.sin(a), h = height * (1 - 0.16 * (i % 3));
+    const put = (u, y, v, shade) => {
+      pos.push(u * c - v * s, y, u * s + v * c);
+      col.push(...(Array.isArray(shade) ? shade : [shade, shade, shade * (P.blue ?? 1)]));
+    };
+    const length = Math.hypot(reach, h), stem = new ConeGeometry(0.012, length, 4, 1, true).toNonIndexed();
+    const p = stem.translate(0, length / 2, 0).rotateZ(-Math.atan2(reach, h)).attributes.position;
+    for (let j = 0; j < p.count; j++) put(p.getX(j), p.getY(j), p.getZ(j), 0.65);
+    for (const side of [-1, 1]) {
+      const base = [reach, h, 0, 0.65], vein = [reach + len * 0.42, h + fold, 0, 1.18];
+      const back = [reach - len * 0.2, h + fold * 0.55, side * width * 0.62, 0.82];
+      const edge = [reach + len * 0.37, h + fold * 0.44, side * width, 0.9];
+      const end = [reach + len, h + tip, 0, 1];
+      const fan = side > 0 ? [base, back, edge, end] : [end, edge, back, base];
+      for (let j = 0; j < 3; j++) { put(...vein); put(...fan[j]); put(...fan[j + 1]); }
+    }
+    if (!pod || i % 2) continue;
+    const pods = new ConeGeometry(0.022, 0.102, 4).toNonIndexed().rotateZ(Math.PI + 0.34).attributes.position;
+    for (let j = 0; j < pods.count; j++) put(reach + 0.04 + pods.getX(j), h - 0.03 + pods.getY(j), pods.getZ(j), pod);
+  }
+  return fieldMeshGeometry(pos, col);
 }
 
 /** กอพืช : ใบ/ต้นแหลมเปิดก้นเอนออกรอบโคน (+ รวงที่ปลายถ้ามี head) · สีต่อ vertex มืดที่โคนสว่างที่ปลาย */
@@ -482,17 +545,17 @@ function plantGeometry(P) {
     add(new ConeGeometry(r, h, 3, 1, true).toNonIndexed().translate(0, h / 2, 0));
     if (P.head) add(new ConeGeometry(P.head[0], P.head[1], 4, 1).toNonIndexed().rotateX(Math.PI).translate(0, h - P.head[1] * 0.2, 0));
   }
-  const geo = new BufferGeometry(), col = [];
+  const col = [];
   for (let i = 1; i < pos.length; i += 3) { const v = P.root + (1 - P.root) * Math.min(1, Math.max(0, pos[i] / h)); col.push(v, v, v); }
-  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new Float32BufferAttribute(col, 3));
-  geo.computeVertexNormals();
-  return geo;
+  return fieldMeshGeometry(pos, col);
 }
 
 let fieldShared = null;
 const fieldParts = () => (fieldShared ??= { mat: createWindMaterial(FIELD_WIND.height, FIELD_WIND), geo: {}, tmp: new Object3D(), col: new Color(), base: new Color() });
-const plantGeo = (kind) => (fieldParts().geo[kind] ??= plantGeometry(FIELD_PLANT[kind]));
+function plantGeo(kind, ripe = false) {
+  const P = FIELD_PLANT[kind] || FIELD_PLANT.wheat, key = ripe && P.pod ? kind + '-pods' : kind;
+  return (fieldParts().geo[key] ??= P.leaf ? leafyPlant(P, ripe) : plantGeometry(P));
+}
 /** วัสดุต้นพืชในนา (ใช้ร่วมทุกนา) : weather3d แปะ shader ฤดู */
 export const fieldMaterial = () => fieldParts().mat;
 /** เวลาของลม (วินาที) : เรียกทุกเฟรม */
@@ -677,8 +740,20 @@ function fieldWorkSpot(st, task) {
   return at(dir * (f * 2 - 1) * A * V.sweep[0], ((lane / (n - 1)) * 2 - 1) * Bv * V.sweep[1], dir, 0);
 }
 
-/** กอข้าวของนา : n กอแรกของรายการ (ปลูก/ยังไม่เกี่ยว) · นาที่มีตอซัง (stubble) วาดกอที่เกี่ยวแล้วเป็นตอสั้นสีฟาง */
+/** ทิ้งเฉพาะ instance ของแปลง ส่วน geometry และวัสดุใช้ร่วมกับแปลงอื่น */
+function clearPlants(st, scene) {
+  if (st.mesh) { scene.remove(st.mesh); st.mesh.dispose(); }
+  st.mesh = null;
+  st.spots = null;
+  st.key = '';
+}
+
+/** พืช n กอแรกของรายการ (ปลูก/ยังไม่เกี่ยว) · นาที่มีตอซังวาดกอที่เกี่ยวแล้วเป็นตอสั้นสีฟาง */
 function drawPlants(st, scene, pose, sow, crop, rel, kind) {
+  if (st.kind !== kind) {
+    clearPlants(st, scene);
+    st.kind = kind;
+  }
   const F = fieldParts(), P = FIELD_PLANT[kind] || FIELD_PLANT.wheat, ripe = crop === RIPE_CROP, g = !sow ? 0 : ripe ? 1 : sow.grow, have = sow ? sow.spots.length : 0;
   st.spots ??= plantSpots(P, st.phase);
   st.list = ripe ? st.spots.reap : st.spots.sow;
@@ -686,12 +761,18 @@ function drawPlants(st, scene, pose, sow, crop, rel, kind) {
   const k = `${pose.x}|${pose.y}|${pose.z}|${have}|${Math.round(g * GROW_STEP)}|${kind}|${ripe ? 1 : 0}`;
   if (k === st.key) return;
   st.key = k;
-  if (!st.mesh) { st.mesh = new InstancedMesh(plantGeo(kind), F.mat, st.spots.sow.length); st.mesh.frustumCulled = false; st.mesh.receiveShadow = true; scene.add(st.mesh); }
+  const geo = plantGeo(kind, ripe);
+  if (!st.mesh) {
+    st.mesh = new InstancedMesh(geo, F.mat, st.spots.sow.length);
+    st.mesh.frustumCulled = false;
+    st.mesh.receiveShadow = true;
+    scene.add(st.mesh);
+  } else st.mesh.geometry = geo;
   const stub = ripe && P.stubble && st.n < st.list.length ? P.stubble : null, grow = P.minScale + (1 - P.minScale) * g, total = stub ? st.list.length : st.n;
   F.base.set(P.young).lerp(F.col.set(P.gold), g ** P.colorCurve);
   for (let i = 0; i < total; i++) {
     const c = st.list[i], cut = i >= st.n;
-    F.tmp.position.set(pose.x + c.x, pose.y + (rel ? rel(c.x, c.z) : 0), pose.z + c.z);
+    F.tmp.position.set(pose.x + c.x, pose.y + (rel ? rel(c.x, c.z) : 0) + (P.ridge?.[0] ?? 0), pose.z + c.z);
     F.tmp.rotation.set(0, c.rot, 0);
     F.tmp.scale.setScalar(c.s * (cut ? stub.scale : grow));
     F.tmp.updateMatrix();
@@ -706,17 +787,111 @@ function drawPlants(st, scene, pose, sow, crop, rel, kind) {
 /** นาของ site หนึ่ง : update(pose, sow, crop, id, rel, kind, paddy) วางกอใหม่เมื่อกุญแจเปลี่ยน (จำนวนกอตามสัดส่วนที่ปลูก/ยังไม่เกี่ยว)
  *  นาดำ (paddy = snapshot site.paddy) วาดน้ำ แปลงกล้า ฟ่อนข้าวเพิ่ม · workSpot(task) = ที่ยืนของชาวไร่ที่ทำงาน task (rig3d · null = ยืนตามปกติ) · คืน { update, workSpot, dispose } */
 export function createSowField(scene) {
-  const st = { key: '', spots: null, mesh: null, pose: null, phase: 0, list: null, n: 0, paddy: null, extras: null };
+  const st = { kind: null, key: '', spots: null, mesh: null, pose: null, phase: 0, list: null, n: 0, paddy: null, extras: null };
   return {
     update(pose, sow, crop, id, rel, kind = 'wheat', paddy = null) {
       st.pose = pose;
       st.phase = fieldPhase(id);
       st.paddy = paddy;
       if (paddy) (st.extras ??= createPaddyExtras(scene)).update(pose, st.phase, rel, crop, paddy);
+      else if (st.extras) { st.extras.dispose(); st.extras = null; }
       drawPlants(st, scene, pose, sow, crop, rel, kind);
     },
     workSpot: (task) => fieldWorkSpot(st, task),
-    dispose() { if (st.mesh) { scene.remove(st.mesh); st.mesh.dispose(); } if (st.extras) st.extras.dispose(); },
+    dispose() { clearPlants(st, scene); st.extras?.dispose(); },
   };
 }
 
+
+// ====================== ทางเดิน ======================
+export const SEEN = 1;
+/** ทางเดิน (snap.wear รายขอบ) : เริ่มเห็นจางๆ ที่ PATH.show (ต่ำกว่า WEAR.faint เพราะช่วงต้นเกมคนน้อย ขอบที่ใช้บ่อยสุดถึงค่านี้ราววันที่ 5–7) · เข้มและกว้างสุดที่ WEAR.packed
+ *  ไม่ให้เป็นเส้นหกเหลี่ยม : ทางผ่านจุดแวะของแต่ละช่อง (กลางช่องเยื้องสุ่มคงที่ ±jitter) และโก่งข้าง ±bend · ความกว้างแกว่งตามระยะ (wobble) · ขอบรุ่ยไม่เท่ากัน (fray)
+ *  patch = ลานดินโล่งที่ช่องทางแยกคนเดินมาก (ผลรวมความสึกของขอบรอบช่อง ÷ WEAR.packed ถึง from = เริ่มเห็น · full = เต็มขนาด) ขอบเป็นก้อนไม่กลม (lumpy)
+ *  alpha/width = [ที่ show, ที่ packed] · วัสดุรับแสงฉาก กลางคืนจึงมืดตามพื้น · ไม่วาดข้ามผา */
+const PATH = Object.freeze({ show: 30, color: ['#8C6A44', '#6B4E32'], alpha: [0.34, 0.68], width: [0.2, 0.42], jitter: 0.32, bend: 0.28, wobble: 0.45, fray: 0.6, samples: 12, lift: 0.025,
+  patch: { from: 0.6, full: 3, radius: [0.5, 0.95], rim: 16, lumpy: 0.3, alpha: 0.55 } });
+
+const mixN = (pair, f) => pair[0] + (pair[1] - pair[0]) * f;
+
+/** ขอบที่สึกถึงเกณฑ์และเห็นทั้งสองฝั่ง : [{ a, b, f }] (f = 0 ที่ PATH.show · 1 ที่ packed) */
+function wornEdges(snap) {
+  const { map, vis, wear } = snap, out = [];
+  for (const a of map.tiles) {
+    for (let e = 0; e < 3; e++) {
+      const i = edgeIndex(map, a.idx, e), b = neighbor(map, a, e);
+      if (!b || !(wear[i] >= PATH.show) || vis[a.idx] !== SEEN || vis[b.idx] !== SEEN || isCliff(a, b)) continue;
+      out.push({ a, b, i, f: Math.min(1, (wear[i] - PATH.show) / (WEAR.packed - PATH.show)) });
+    }
+  }
+  return out;
+}
+
+/** จุดแวะของทางในช่อง t : กลางช่องเยื้องคงที่ตาม hash ของช่อง */
+const waypoint = (t, tileCenter) => { const [x, z] = tileCenter(t); return [x + (tileHash(t.x, t.y, 21) - 0.5) * 2 * PATH.jitter, z + (tileHash(t.x, t.y, 22) - 0.5) * 2 * PATH.jitter]; };
+/** สัญญาณเรียบ 0..1 ตามระยะ u ของขอบ i (ผลรวมไซน์สองความถี่ เฟสจาก hash) */
+const wave = (i, u, salt) => 0.5 + 0.3 * Math.sin(u * 7.1 + tileHash(i, salt) * 6.3) + 0.2 * Math.sin(u * 15.7 + tileHash(i, salt + 1) * 6.3);
+
+/** ริบบิ้นหนึ่งเส้น : โค้ง quadratic จากจุดแวะช่อง a ถึงช่อง b · หน้าตัด 5 จุด (ขอบโปร่ง · กลางทึบ · ไหล่รุ่ยตาม fray) · ครึ่งแรกอยู่บนช่อง a ครึ่งหลังบนช่อง b */
+function pushRibbon(out, snap, { a, b, i, f }, groundOn, tileCenter) {
+  const [ax, az] = waypoint(a, tileCenter), [bx, bz] = waypoint(b, tileCenter), len = Math.hypot(bx - ax, bz - az) || 1;
+  const off = (tileHash(i, 7) - 0.5) * 2 * PATH.bend, kx = (ax + bx) / 2 - ((bz - az) / len) * off, kz = (az + bz) / 2 + ((bx - ax) / len) * off;
+  const w0 = mixN(PATH.width, f) / 2, al = mixN(PATH.alpha, f), c = new Color(PATH.color[0]).lerp(new Color(PATH.color[1]), f);
+  const row = (u) => {
+    const m = 1 - u, x = m * m * ax + 2 * m * u * kx + u * u * bx, z = m * m * az + 2 * m * u * kz + u * u * bz;
+    const tx = m * (kx - ax) + u * (bx - kx), tz = m * (kz - az) + u * (bz - kz), tl = Math.hypot(tx, tz) || 1, on = u < 0.5 ? a : b;
+    const hw = w0 * (1 - PATH.wobble / 2 + PATH.wobble * wave(i, u, 31)), shoulder = al * (1 - PATH.fray * wave(i, u, 41));
+    return [[-1, 0], [-0.5, shoulder], [0, al], [0.5, al * (1 - PATH.fray * wave(i, u, 51))], [1, 0]].map(([k, alpha]) => {
+      const px = x - (tz / tl) * hw * k, pz = z + (tx / tl) * hw * k;
+      return [px, groundOn(snap, on, px, pz).y + PATH.lift, pz, alpha];
+    });
+  };
+
+  let prev = row(0);
+  for (let s = 1; s <= PATH.samples; s++) {
+    const cur = row(s / PATH.samples);
+    for (let k = 0; k < 4; k++) for (const v of [prev[k], cur[k], prev[k + 1], prev[k + 1], cur[k], cur[k + 1]]) { out.pos.push(v[0], v[1], v[2]); out.col.push(c.r, c.g, c.b, v[3]); }
+    prev = cur;
+  }
+}
+
+/** ลานดินที่ทางแยก : ช่องที่ผลรวมความสึกของ 6 ขอบ ÷ WEAR.packed (k) ถึง from · [{ t, k, f }] */
+export function wornPlazas(snap, from = PATH.patch.from) {
+  const { map, vis, wear } = snap, P = PATH.patch, out = [];
+  for (const t of map.tiles) {
+    if (vis[t.idx] !== SEEN) continue;
+    let sum = 0;
+    for (let e = 0; e < 6; e++) { const i = edgeIndex(map, t.idx, e); if (i >= 0) sum += wear[i]; }
+    const k = sum / WEAR.packed;
+    if (k >= from) out.push({ t, k, f: Math.min(1, Math.max(0, (k - P.from) / (P.full - P.from))) });
+  }
+  return out;
+}
+
+/** ลานดินหนึ่งช่อง : พัดรอบจุดแวะ ขอบเป็นก้อน (รัศมีแกว่งตาม hash) โปร่งที่ขอบ */
+function pushPlaza(out, snap, { t, f }, groundOn, tileCenter) {
+  const P = PATH.patch, [cx, cz] = waypoint(t, tileCenter), r = mixN(P.radius, f), al = P.alpha * (0.5 + 0.5 * f), c = new Color(PATH.color[0]).lerp(new Color(PATH.color[1]), f);
+  const at = (x, z, a) => [x, groundOn(snap, t, x, z).y + PATH.lift, z, a];
+  const rim = Array.from({ length: P.rim }, (_, k) => {
+    const ang = (k / P.rim) * Math.PI * 2, rr = r * (1 - P.lumpy / 2 + P.lumpy * wave(t.idx, k / P.rim, 61));
+    return [at(cx + Math.cos(ang) * rr * 0.55, cz + Math.sin(ang) * rr * 0.55, al), at(cx + Math.cos(ang) * rr, cz + Math.sin(ang) * rr, 0)];
+  });
+  const mid = at(cx, cz, al);
+  for (let k = 0; k < P.rim; k++) {
+    const [ia, oa] = rim[k], [ib, ob] = rim[(k + 1) % P.rim];
+    for (const v of [mid, ia, ib, ia, oa, ib, ib, oa, ob]) { out.pos.push(v[0], v[1], v[2]); out.col.push(c.r, c.g, c.b, v[3]); }
+  }
+}
+
+/** geometry ของทางทั้งแผนที่ (ไม่มีทาง = null) */
+export function pathGeometry(snap, groundOn, tileCenter) {
+  const edges = wornEdges(snap), plazas = wornPlazas(snap);
+  if (!edges.length && !plazas.length) return null;
+  const out = { pos: [], col: [] };
+  edges.forEach((e) => pushRibbon(out, snap, e, groundOn, tileCenter));
+  plazas.forEach((p) => pushPlaza(out, snap, p, groundOn, tileCenter));
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(out.pos, 3));
+  g.setAttribute('color', new Float32BufferAttribute(out.col, 4));
+  return g;
+}

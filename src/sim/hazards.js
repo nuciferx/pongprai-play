@@ -1,13 +1,14 @@
 // hazards.js — ความเป็นอยู่ของคน (DESIGN 8 "ความเป็นอยู่" · ใบ D3) : มื้อเย็น · จัดบ้านตามครอบครัว · หนาว · หมอยา · ตาย
 // Pure JS : 0 DOM · ไม่สุ่ม · ตัวเลขมาจาก gameDb.js (NEEDS · LIFE_STAGES · BUILDINGS · SEASONS) · ลงมือผ่านฟังก์ชัน consumeAt/consumeStored ของ sites.js เพื่อให้ ledger (I1) ตรง
 // งานรายเช้า dailyNeeds ประเมิน "เมื่อวาน/คืนที่ผ่านมา" · stepMeals ทำทุก tick ตอนคนนั่งล้อมกองไฟ · ฤดู (ใบ E1) : dailyWeather (น้ำท่วม) + ขาดน้ำในฤดูแล้งใน dailyNeeds · ชีวิต (ใบ E2) : dailyLife (โต แก่ ตายด้วยอายุ เกิด ย้ายเข้า) + stepTeaching (เด็กเรียนรู้ที่กองไฟ) · สัตว์ป่า ฯลฯ รอใบ E3
-import { BIOME_TILES, BUILD, BUILDINGS, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, EXPOSURE, GAME_META, LIFE_STAGES, MOVE, NEEDS, RECIPES, SEASONS, START, THREATS, TORCH, UNITS } from './gameDb.js';
+import { BIOME_TILES, BUILD, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, EXPOSURE, GAME_META, LIFE_STAGES, MOVE, NEEDS, PATH_B, RECIPES, SEASONS, START, THREATS, TORCH, UNITS } from './gameDb.js';
 import { addStep, canStep, clearRouteCache, findRouteAvoiding, hasSite, hexDist, isWalkable, neighbor, revealAround, stepCost } from './map.js';
-import { CREATURE, THREAT_STREAM, clockOf, lifeStageOf, makeCreature, rand, randInt } from './state.js';
+import { CREATURE, THREAT_STREAM, clockAt, clockOf, daysPerSeasonOf, isPathB, lifeStageOf, makeCreature, rand, randInt, siteDef, tribeBefriendCostOf } from './state.js';
 import { behaviorOf, foesOf, removePerson } from './agents.js';
 import { PATIENT_BELOW, available, bump, consumeAt, consumeStored, deliver, findSink, isDone, isFireSite, ledgerAdd, natureOf, retireIfEmpty, roomFor, storedOf } from './sites.js';
 
 import { bedSites, perDay, pickEdge, spawnMigrants } from './life.js';
+import { cropDef } from './fields.js';
 export { assignHomes, birthsToday, dailyLife, demolishHome, migrationToday, moveHome, planCamp, planHomes, upgradeCamp, setExpand, stepTeaching } from './life.js';   // ผู้ใช้เดิม import จาก hazards.js ได้ต่อ
 
 const EPS = 1e-9;
@@ -49,7 +50,7 @@ function eatUp(w, p, fire, hub) {
 }
 
 /** มีอาหารเหลือพอให้ "ได้กินครึ่งมื้อ" ไหม (วันที่ส่วนของมื้อไม่ถึงหน่วยเต็ม · เด็กกินวันเว้นวัน) */
-const hasAnyFood = (w, fire) => [...(fire ? [fire] : []), ...w.sites.filter((s) => isDone(s) && !s.cancelled && BUILDINGS[s.type].storageCap)].some((s) => available(s, FOOD) >= 1);
+const hasAnyFood = (w, fire) => [...(fire ? [fire] : []), ...w.sites.filter((s) => isDone(s) && !s.cancelled && siteDef(s).storageCap)].some((s) => available(s, FOOD) >= 1);
 
 function eatMeal(w, p, day, fire, hub) {
   if (p.mealDay !== day) openMeal(w, p, day);
@@ -80,10 +81,11 @@ export function stepMeals(w) {
 }
 
 // ====================== ผ้าห่ม ======================
-/** วางผ้าห่ม : บ้านที่มี hide ใน stock และยังไม่มีผ้าห่ม ใช้ hide 1 ผืน (ลง ledger.used) เป็น site.blankets = 1 */
+/** วางผ้าห่ม (โหมดเดิม · Path B ใช้ชุดกันหนาวแทน) : บ้านที่มี hide ใน stock และยังไม่มีผ้าห่ม ใช้ hide 1 ผืน (ลง ledger.used) เป็น site.blankets = 1 */
 function layBlankets(w) {
+  if (isPathB(w)) return;
   for (const s of bedSites(w)) {
-    if (s.blankets > 0 || !(s.stock[HIDE] >= 1) || BUILDINGS[s.type].storageCap) continue;
+    if (s.blankets > 0 || !(s.stock[HIDE] >= 1) || siteDef(s).storageCap) continue;
     bump(s.stock, HIDE, -1);
     ledgerAdd(w, HIDE, 'used', 1);
     s.blankets = 1;
@@ -95,7 +97,7 @@ function layBlankets(w) {
 function isWarmTile(w, tile) {
   const at = w.map.tiles[tile];
   return w.sites.some((s) => {
-    const r = BUILDINGS[s.type].warmRadius;
+    const r = siteDef(s).warmRadius;
     return r !== undefined && isDone(s) && !s.cancelled && s.lit && hexDist(at, w.map.tiles[s.tile]) <= r;
   }) || (w.camps || []).some((c) => hexDist(at, w.map.tiles[c.tile]) <= CAMP.warmRadius);
 }
@@ -103,10 +105,10 @@ function isWarmTile(w, tile) {
 /** ที่นอนของคน : บ้านที่ได้เตียง ไม่มี = null (นอนข้างกองไฟหรือที่กองของ) */
 const bedOf = (w, p) => (p.home === null ? null : siteById(w, p.home));
 
-/** hp ที่เสียจากคืนฤดูหนาวที่ผ่านมา : มีเตียงและอุ่น (รัศมีอุ่น หรือบ้านมีผ้าห่ม) = 0 · มีเตียงแต่ไม่อุ่น = bedOutsideWarm · ไม่มีเตียง = bedOutsideWarm ถ้านอนในรัศมีอุ่น ไม่งั้น noBed */
-function coldLoss(w, p) {
+/** hp ที่เสียจากคืนฤดูหนาวที่ผ่านมา : มีเตียงและอุ่น (รัศมีอุ่น หรือบ้านมีผ้าห่ม) = 0 · มีเตียงแต่ไม่อุ่น = bedOutsideWarm · ไม่มีเตียง = bedOutsideWarm ถ้านอนในรัศมีอุ่น ไม่งั้น noBed · มีชุดกันหนาว (clothed · Path B) = อุ่น */
+function coldLoss(w, p, clothed) {
   const bed = bedOf(w, p), tile = bed ? bed.tile : p.at;   // ไม่มีเตียง = ที่ที่ตื่นขึ้นมา
-  const warm = isWarmTile(w, tile) || (bed !== null && bed.blankets > 0), loss = NEEDS.coldHpPerNight;
+  const warm = isWarmTile(w, tile) || (bed !== null && bed.blankets > 0) || clothed.has(p.id), loss = NEEDS.coldHpPerNight;
   if (bed) return warm ? 0 : loss.bedOutsideWarm;
   return warm ? loss.bedOutsideWarm : loss.noBed;
 }
@@ -143,8 +145,7 @@ export function stepExposure(w) {
 // ====================== ตัวตนรายเช้า ======================
 /** หนึ่งคนหนึ่งเช้า : หิว (hungryDays hp) · หนาว (ถ้าฤดูของเมื่อวานคือหนาว) · ขาดน้ำ (ฤดูแล้งที่โอ่งไม่พอ) · ได้กินและไม่หนาวและไม่ขาดน้ำ = ฟื้น healHpPerDay · คืนสาเหตุที่ทำให้เสีย hp มากสุด (เท่ากัน : หิว หนาว ขาดน้ำ) หรือ null */
 function bodyDay(w, p, yesterday, env) {
-  const fed = p.fedDay === yesterday, hunger = fed ? 0 : NEEDS.hungerHpPerDay, cold = env.winter ? coldLoss(w, p) : 0;
-  const thirst = env.thirsty ? NEEDS.thirstHpPerDay : 0;
+  const fed = p.fedDay === yesterday, hunger = fed ? 0 : NEEDS.hungerHpPerDay, cold = env.winter ? coldLoss(w, p, env.clothed) : 0, thirst = env.thirst;
   p.hungryDays = fed ? 0 : p.hungryDays + 1;
   p.hp -= hunger + cold + thirst;
   if (fed && cold === 0 && thirst === 0 && !p.outLast) p.hp = Math.min(maxHpOf(w, p), p.hp + NEEDS.healHpPerDay);
@@ -155,7 +156,7 @@ function bodyDay(w, p, yesterday, env) {
 /** ตาย : เอาออกจากโลก (ปล่อยงานและการจอง) แล้วจดสาเหตุลง history */
 export function die(w, p, cause) {
   w.history.push({ tick: w.tick, type: 'death', id: p.id, cause });
-  removePerson(w, p.id);
+  removePerson(w, p.id, cause);
 }
 
 /** หมอยารักษาคนไข้ (hp < PATIENT_BELOW ของเต็ม · hp ต่ำสุดก่อน) : หมอหนึ่งคนไม่เกิน PATIENTS_PER_HEALER คน ใช้สมุนไพรคนไข้ละ 1 จากคลัง (ลง used) · ฟื้น herbHealHp */
@@ -175,8 +176,8 @@ export function dailyNeeds(w) {
   for (const s of doneSites(w, 'campfire')) s.prod.meal = s === eatAt ? meals : 0;
   layBlankets(w);
   if (w.tick < GAME_META.ticksPerDay) return;
-  const yesterday = clockOf(w).dayIndex - 1, past = seasonOf(w.tick - GAME_META.ticksPerDay);
-  const env = { winter: past.id === WINTER, thirsty: past.hazard === HAZARD.drought && waterShort(w, past) };
+  const yesterday = clockOf(w).dayIndex - 1, past = SEASONS[clockAt(w, w.tick - GAME_META.ticksPerDay).seasonIndex];
+  const env = { winter: past.id === WINTER, thirst: past.hazard === HAZARD.drought ? thirstLoss(w, past) : 0, clothed: warmSleepers(w) };
   for (const p of [...w.people]) {
     const cause = bodyDay(w, p, yesterday, env);
     if (p.hp <= 0) die(w, p, cause);
@@ -190,7 +191,41 @@ const STAGE_REPAIR = BUILD.stages[3];
 const seasonOf = (tickOrWorld) => SEASONS[clockOf(tickOrWorld).seasonIndex];
 
 /** โอ่งในคลังไม่พอสำหรับฤดูแล้งนี้ไหม : pottery ที่เก็บในคลัง < potteryPerPop × จำนวนคน (ใช้ตั้งคำเตือนได้) */
-export const waterShort = (w, season = seasonOf(w)) => storedOf(w, POTTERY) < season.potteryPerPop * w.people.length - EPS;
+export const waterShort = (w, season = seasonOf(w)) => (isPathB(w) ? waterCoverage(w) < 1 - EPS : storedOf(w, POTTERY) < season.potteryPerPop * w.people.length - EPS);
+
+// ====================== ชุดกันหนาวและน้ำฝน (PATH_B · STEP2A 3.5) ======================
+const CLOTHES = 'clothes', CISTERN = 'cistern', ADULT = 'adult', NOBODY = Object.freeze(new Set());
+/** น้ำพอกี่ส่วนของหมู่บ้าน (0..1) : ฐานธรรมชาติ drought.baseCap คน + waterCap ของหอเก็บน้ำฝนที่เสร็จแล้ว */
+export const waterCoverage = (w) => Math.min(1, (PATH_B.drought.baseCap + doneSites(w, CISTERN).reduce((n, s) => n + siteDef(s).waterCap, 0)) / Math.max(1, w.people.length));
+/** hp ที่เสียต่อคนจากวันแล้งที่น้ำไม่พอ : โหมดเดิมเต็มค่าเมื่อโอ่งไม่พอ · Path B ตามสัดส่วนน้ำที่ขาด (ทศนิยม 1 ตำแหน่ง) */
+function thirstLoss(w, season) {
+  if (isPathB(w)) return Math.round(NEEDS.thirstHpPerDay * (1 - waterCoverage(w)) * 10) / 10;
+  return waterShort(w, season) ? NEEDS.thirstHpPerDay : 0;
+}
+/** ตัวคูณแรงงานวันนี้ : Path B ฤดูแล้งที่น้ำไม่พอ ช้าลงตามสัดส่วนที่ขาด (เดินตักน้ำไกล) · นอกนั้น 1 */
+export const droughtWorkMult = (w) => (isPathB(w) && seasonOf(w).hazard === HAZARD.drought ? 1 - (1 - waterCoverage(w)) * PATH_B.drought.maxSlow : 1);
+
+/** เช้า (Path B) : หนังดิบในคลังที่เกิน PATH_B.hideKeep เน่าทิ้ง (ledger.lost) · หนังจากการล่าจึงไม่กินที่คลังจนไม้และหินเข้าไม่ได้ */
+export function dailyHides(w) {
+  const extra = isPathB(w) ? Math.floor(storedOf(w, HIDE)) - PATH_B.hideKeep : 0;
+  if (extra > 0) consumeStored(w, HIDE, extra, hubOf(w).tile, 'lost');
+}
+
+/** id ของ n คนแรกใน list (n = ชุดกันหนาวในคลัง · ชุดไม่ผูกกับคน) ที่ first(p) เป็นจริงก่อน แล้ว id น้อยไปมาก */
+function wearers(w, list, first) {
+  const n = Math.floor(storedOf(w, CLOTHES));
+  return n > 0 ? new Set([...list].sort((a, b) => first(b) - first(a) || a.id - b.id).slice(0, n).map((p) => p.id)) : NOBODY;
+}
+/** คนที่นอนอุ่นเพราะมีชุด (คนมีเตียงก่อน) · โหมดเดิม = ไม่มี */
+export const warmSleepers = (w) => (isPathB(w) ? wearers(w, w.people, (p) => p.home !== null) : NOBODY);
+/** ผู้ใหญ่ที่มีชุดออกทำงานไกลกองไฟ (อาชีพกลางแจ้ง PATH_B.cold.outdoorRoles ก่อน) · โหมดเดิม = ไม่มี */
+export const warmWorkers = (w) => (isPathB(w) ? wearers(w, w.people.filter((p) => lifeStageOf(w, p) === ADULT), (p) => PATH_B.cold.outdoorRoles.includes(p.role)) : NOBODY);
+/** ข้อจำกัดงานฤดูหนาวของ Path B : ฟังก์ชัน (คน) → ตัวกรองช่องที่อยู่ในรัศมี nearFireRadius ของ anchor สำหรับผู้ใหญ่ที่ไม่มีชุด · มีชุด = null · ไม่ใช่ฤดูหนาว Path B = null ทั้งตัว */
+export function winterStay(w, anchor) {
+  if (!isPathB(w) || clockOf(w).season !== WINTER) return null;
+  const dressed = warmWorkers(w), near = (idx) => distIdx(w, idx, anchor) <= PATH_B.cold.nearFireRadius;
+  return (p) => (lifeStageOf(w, p) !== ADULT || dressed.has(p.id) ? null : near);
+}
 
 /** อากาศของวันนี้ที่ render ใช้ : ฤดูฝน = ฝนตก · ฤดูหนาว = หิมะ · ฤดูแล้ง = drought · flooded = ช่องที่ท่วมอยู่ (เฉพาะในฤดูฝน) */
 export function weatherToday(w) {
@@ -198,8 +233,10 @@ export function weatherToday(w) {
   return { rain: hazard === HAZARD.flood, flood: flooded.length > 0, snow: hazard === HAZARD.cold, drought: hazard === HAZARD.drought, flooded };
 }
 
+/** โอกาสท่วมต่อช่องต่อเช้า : FLOOD_CHANCE คิดกับฤดูแบบเดิม (GAME_META.daysPerSeason วัน) · ฤดูยาวกว่า = โอกาสต่อวันน้อยลง ผลรวมทั้งฤดูเท่าเดิม */
+const floodChanceOf = (w) => 1 - (1 - FLOOD_CHANCE) ** (GAME_META.daysPerSeason / daysPerSeasonOf(w));
 /** ช่องที่ท่วมเช้านี้ (idx เรียงตามช่อง) : ช่องชนิดของ floodBiomes แต่ละช่องสุ่มผ่าน rand(w) ตาม chance */
-export function rollFlood(w, season, chance = FLOOD_CHANCE) {
+export function rollFlood(w, season, chance = floodChanceOf(w)) {
   const types = new Set(season.floodBiomes.flatMap((b) => BIOME_TILES[b] || []));
   return w.map.tiles.filter((t) => types.has(t.type) && rand(w) < chance).map((t) => t.idx);
 }
@@ -219,11 +256,11 @@ function loseStock(w, s) {
 function wreck(w, s) {
   s.stage = STAGE_REPAIR;
   s.progress = 0;
-  s.need = { ...BUILDINGS[s.type].cost };
+  s.need = { ...siteDef(s).cost };
   s.workers = [];
   s.lit = false;
   s.wrecked = true;
-  if (BUILDINGS[s.type].climbs) clearRouteCache(w);   // นั่งร้านที่เสียหายปิดผาทันที
+  if (siteDef(s).climbs) clearRouteCache(w);   // นั่งร้านที่เสียหายปิดผาทันที
   if (s.type === 'farm') { s.crop = 0; s.prod.growth = 0; s.prod.tended = 0; }
   w.history.push({ tick: w.tick, type: 'flood', site: s.id, building: s.type });
 }
@@ -232,7 +269,7 @@ function wreck(w, s) {
 export function applyFlood(w, flooded) {
   const wet = new Set(flooded);
   for (const s of [...w.sites]) {
-    if (!wet.has(s.tile) || BUILDINGS[s.type].floodProof) continue;
+    if (!wet.has(s.tile) || siteDef(s).floodProof || cropDef(w, s)?.wetTolerant) continue;   // เผือกแช่น้ำได้ (PATH_B.crops)
     loseStock(w, s);
     if (isDone(s) && !s.cancelled) wreck(w, s);
   }
@@ -287,9 +324,9 @@ function addDisc(w, out, center, radius) {
 /** บริบทของ tick : เวลาที่สัตว์ป่าออกหากิน (กลางคืน/ฤดูหนาว ตาม UNITS.wildlife.activeAt) · ช่องกำแพงหิน (ศัตรูทุกชนิดผ่านไม่ได้) · ช่องในรัศมีกลัวไฟ (เฉพาะสัตว์ป่า) */
 function threatCtx(w) {
   const clock = clockOf(w), at = UNITS.wildlife.activeAt;
-  const walls = new Set(w.sites.filter((s) => BUILDINGS[s.type].blocksHostiles && isDone(s) && !s.cancelled).map((s) => s.tile));
+  const walls = new Set(w.sites.filter((s) => siteDef(s).blocksHostiles && isDone(s) && !s.cancelled).map((s) => s.tile));
   const scared = new Set();
-  for (const s of fireSites(w)) if (s.lit) addDisc(w, scared, s.tile, BUILDINGS[s.type].scareWildlifeRadius);
+  for (const s of fireSites(w)) if (s.lit) addDisc(w, scared, s.tile, siteDef(s).scareWildlifeRadius);
   for (const c of w.camps || []) addDisc(w, scared, c.tile, CAMP.scareRadius);   // แคมป์มีกองไฟอัตโนมัติ
   for (const p of w.people) if (p.torch) addDisc(w, scared, p.at, TORCH.scareRadius);   // คนถือคบเพลิง
   const wildActive = (at.includes('night') && clock.phase === NIGHT_PHASE.id) || (at.includes('winter') && clock.season === 'winter');
@@ -509,9 +546,9 @@ function checkProvoked(w) {
 }
 
 // ---------- ของกำนัลและการผูกมิตร ----------
-/** คำสั่ง gift : ตั้งคำสั่งส่ง UNITS.wild_tribe.befriendCost ให้ค่ายคนป่า (คนแบกไปส่งจริง) · ไม่มีค่าย/เป็นมิตรแล้ว/มีคำสั่งค้าง/ของในคลังไม่พอ = ปฏิเสธ */
+/** คำสั่ง gift : ตั้งคำสั่งส่ง tribeBefriendCostOf ให้ค่ายคนป่า (คนแบกไปส่งจริง) · ไม่มีค่าย/เป็นมิตรแล้ว/มีคำสั่งค้าง/ของในคลังไม่พอ = ปฏิเสธ */
 export function giftCommand(w) {
-  const cost = UNITS.wild_tribe.befriendCost;
+  const cost = tribeBefriendCostOf(w);
   if (w.tribe.camp === null) return { ok: false, reason: 'no_tribe' };
   if (w.tribe.relation === FRIENDLY) return { ok: false, reason: 'already_friendly' };
   if (w.gift) return { ok: false, reason: 'in_progress' };
@@ -534,17 +571,17 @@ function befriend(w) {
 const giftComplete = (w) => !!w.gift && Object.entries(w.gift.need).every(([res, n]) => (w.gift.given[res] || 0) >= n);
 
 // ---------- โจร ----------
-/** คะแนนทรัพย์ของหมู่บ้าน = ของในคลังคูณน้ำหนักต่อชนิด THREATS.wealth (อาหารทุก 10 หน่วยนับ foodPer10) */
+const wealthOf = (wOrSite) => (isPathB(wOrSite) ? PATH_B.wealth : THREATS.wealth);
+/** คะแนนทรัพย์ของหมู่บ้าน = ของในคลังคูณน้ำหนักต่อชนิด (THREATS.wealth หรือ PATH_B.wealth · อาหารทุก 10 หน่วยนับ foodPer10) */
 export function wealthScore(w) {
-  const W = THREATS.wealth;
+  const W = wealthOf(w);
   const goods = Object.entries(W).filter(([res]) => res !== 'foodPer10').reduce((sum, [res, weight]) => sum + storedOf(w, res) * weight, 0);
   return goods + Math.floor(storedOf(w, FOOD) / 10) * W.foodPer10;
 }
 
-const lootWeight = (res) => THREATS.wealth[res] ?? 0;
 /** ของที่ควรขโมยจากไซต์ : ชนิดที่ทรัพย์มีน้ำหนักมากสุดที่ว่างอยู่ (อาหารนับ foodPer10 ÷ 10) · ไม่มี = null */
 function bestLoot(site) {
-  const weight = (res) => (res === FOOD ? THREATS.wealth.foodPer10 / 10 : lootWeight(res));
+  const W = wealthOf(site), weight = (res) => (res === FOOD ? W.foodPer10 / 10 : W[res] ?? 0);
   const cand = Object.keys(site.stock).filter((res) => available(site, res) > 0 && weight(res) > 0).sort((x, y) => weight(y) - weight(x) || (x < y ? -1 : 1));
   return cand[0] || null;
 }
@@ -554,7 +591,7 @@ function pickLootSite(w, a) {
   const T = UNITS.bandits.targets, ok = (s) => isDone(s) && !s.cancelled && bestLoot(s) !== null;
   const order = (x, y) => distIdx(w, a.at, x.tile) - distIdx(w, a.at, y.tile) || x.id - y.id;
   const direct = w.sites.filter((s) => T.includes(s.type) && ok(s)).sort(order);
-  return direct[0] || w.sites.filter((s) => BUILDINGS[s.type].storageCap && ok(s)).sort(order)[0] || null;
+  return direct[0] || w.sites.filter((s) => siteDef(s).storageCap && ok(s)).sort(order)[0] || null;
 }
 
 function grab(w, a, site) {
@@ -600,7 +637,7 @@ function actBandit(w, a, ctx) {
 function rollRaid(w) {
   const C = UNITS.bandits.spawnCondition, B = THREATS.bandits;
   if (clockOf(w).year < C.minYear || wealthScore(w) < C.minWealthScore || w.animals.some((a) => a.type === CREATURE.bandit)) return;
-  if (rand(w, THREAT_STREAM) >= perDay(B.raidChancePerSeason)) return;
+  if (rand(w, THREAT_STREAM) >= perDay(B.raidChancePerSeason, w)) return;
   const at = pickEdge(w, THREAT_STREAM);
   if (at === null) return;
   const n = randInt(w, B.party[0], B.party[1], THREAT_STREAM);

@@ -1,23 +1,48 @@
-// fields.js — นาและบ้านเพาะปลูก : งานของนา (หว่าน · นาดำ ตกกล้า ทำเทือก ถอนกล้า ปักดำ · ดูแล เกี่ยว) · นาโตรายวัน · เขตนาของบ้านเพาะปลูก (นาเกิดและเลิกตามเขต) · แปลงบันทึกเก่า · สวนผักหลังบ้านจั่ว
-// ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ FARM FARM_SOW PADDY SEASONS GARDEN ใน gameDb.js
-import { BUILDINGS, FARM, FARM_SOW, FIELD_DEFAULT, FIELD_OF_TILE, GAME_META, GARDEN, LIFE_STAGES, PADDY, SEASONS, WORK_ZONE } from './gameDb.js';
+// fields.js — นา บ้านเพาะปลูก และคอกสัตว์ (กิน ออกลูก เชือด · งานประจำเช้าของแปลงกับคอก) : พืชไร่ 3 อย่างและแผนปลูกของ Path B (PATH_B.crops) · งานของนา (หว่าน · นาดำ ตกกล้า ทำเทือก ถอนกล้า ปักดำ · ดูแล เกี่ยว) · นาโตรายวัน · เขตนาของบ้านเพาะปลูก (นาเกิดและเลิกตามเขต) · แปลงบันทึกเก่า · สวนผักหลังบ้านจั่ว
+// ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ FARM FARM_SOW PADDY PEN SEASONS GARDEN ใน gameDb.js
+import { FARM, FARM_SOW, FIELD_DEFAULT, FIELD_OF_TILE, GAME_META, GARDEN, LIFE_STAGES, PADDY, PATH_B, PEN, SEASONS, WORK_ZONE } from './gameDb.js';
 import { hexDist } from './map.js';
-import { ageOf, lifeStageOf, rand } from './state.js';
-import { addTended, isDone, ledgerBump, placeSite, retireIfEmpty, TEND_MIN } from './sites.js';
-import { zoneAccepts } from './wildlife.js';
+import { ageOf, clockAt, clockOf, daysPerSeasonOf, isPathB, lifeStageOf, rand, siteDef } from './state.js';
+import { available, canPlace, isDone, ledgerBump, occupiedTiles, placeSite, retireIfEmpty } from './sites.js';
+import { setWorkZone, zoneAccepts, zoneMask as wildZoneMask } from './wildlife.js';
 
-const MIN_PER_HOUR = 60, EPS = 1e-9, FOOD = 'food';
-const FIELD = 'farm', FARMSTEAD = 'farmstead';
+const MIN_PER_HOUR = 60, EPS = 1e-9, FOOD = 'food', HIDE = 'hide';
+const FIELD = 'farm', FARMSTEAD = 'farmstead', PEN_SITE = 'pen';
 export const CROP = Object.freeze({ empty: 0, sown: 1, growing: 2, ripe: 3 });
 
 /** ค่าที่ไม่อยู่ใน gameDb : โตเท่าไรเมื่อวันนั้นไม่มีคนดูแลเลย (ตามสเปก "ครึ่งเดียว") · โตครบกี่ส่วนของ growDays ถึงเปลี่ยนจาก "หว่าน" เป็น "โต" */
 const UNTENDED_GROWTH = 0.5, SPROUT_SHARE = 0.5;
+/** นาทีดูแลต่อวันที่ถือว่าครบ (ตาม FARM / PEN) */
+const TEND_MIN = { farm: FARM.tendHoursPerDay * MIN_PER_HOUR, pen: PEN.tendHoursPerDay * MIN_PER_HOUR };
 
 // ====================== งานของนา ======================
 const PADDY_KIND = 'paddy';
-/** แบบนาของ site ตามชนิดช่อง : 'paddy' นาดำ | 'wheat' นาข้าวสาลี (gameDb FIELD_OF_TILE) */
-export const fieldKind = (w, s) => FIELD_OF_TILE[w.map.tiles[s.tile].type] || FIELD_DEFAULT;
-const isPaddy = (w, s) => fieldKind(w, s) === PADDY_KIND;
+const CROPS = PATH_B.crops, [STAPLE_PLAN, ROTATE_PLAN] = PATH_B.cropPlans;
+/** พืชหลักของช่อง (Path B) : ที่ลุ่ม = เผือก · ที่อื่น = หัวมัน */
+const stapleOf = (w, s) => (w.map.tiles[s.tile].type === CROPS.taro.tile ? CROPS.taro.id : CROPS.tubers.id);
+/** แบบแปลงของ site · โหมดเดิมตามชนิดช่อง : 'paddy' นาดำ | 'wheat' นาข้าวสาลี (gameDb FIELD_OF_TILE) · Path B : พืชที่หว่านไว้ (s.cropKind) หรือพืชหลักของช่อง */
+export function fieldKind(w, s) {
+  if (!isPathB(w)) return FIELD_OF_TILE[w.map.tiles[s.tile].type] || FIELD_DEFAULT;
+  return Object.hasOwn(CROPS, s.cropKind || '') ? s.cropKind : stapleOf(w, s);
+}
+const isPaddy = (w, s) => !isPathB(w) && fieldKind(w, s) === PADDY_KIND;
+/** แถวของพืชในแปลงนี้ (Path B · PATH_B.crops) · โหมดเดิมหรือไม่ใช่แปลง = null */
+export const cropDef = (w, s) => (isPathB(w) && s.type === FIELD ? CROPS[fieldKind(w, s)] : null);
+/** แผนปลูกของบ้านเพาะปลูก home ('staple' | 'rotate') */
+export const cropPlanOf = (home) => home?.cropPlan || STAPLE_PLAN;
+/** เริ่มหว่าน (Path B) : บ้านที่ใช้แผน rotate และดินจืดถึงเกณฑ์ = ถั่ว · นอกนั้น = พืชหลักของช่อง */
+function chooseCrop(w, s) {
+  const home = s.home == null ? null : w.sites.find((h) => h.id === s.home);
+  s.cropKind = cropPlanOf(home) === ROTATE_PLAN && soilAt(w, s.tile) <= PATH_B.soil.rotateBelow ? CROPS.beans.id : stapleOf(w, s);
+}
+/** คำสั่ง crop_plan { site, plan } (เฉพาะ Path B) : ตั้งแผนปลูกของบ้านเพาะปลูก · มีผลตอนหว่านรอบถัดไป */
+export function setCropPlan(w, { site, plan }) {
+  const home = w.sites.find((s) => s.id === site && s.type === FARMSTEAD && !s.cancelled);
+  if (!home) return { ok: false, reason: 'bad_site' };
+  if (!PATH_B.cropPlans.includes(plan)) return { ok: false, reason: 'bad_command' };
+  home.cropPlan = plan;
+  return { ok: true };
+}
 /** ขั้นก่อนปักดำของนาดำที่ว่างอยู่ (prod.paddy = ลำดับใน PADDY.steps · บันทึกเก่าไม่มี = ขั้นแรก) */
 const paddyStep = (s) => PADDY.steps[s.prod.paddy ?? 0];
 /** กล้าโตแล้วกี่ส่วน 0..1 (นับจาก tick ที่ตกกล้าเสร็จ prod.seedAt) */
@@ -34,14 +59,48 @@ export function cropAction(s, w) {
   return s.prod.tended < TEND_MIN.farm - EPS ? 'tend' : null;
 }
 
-/** เกี่ยวเสร็จ : ข้าวที่ยังไม่เข้า stock ระหว่างเกี่ยว (prod.reaped) เข้าทั้งหมด รวมทั้งรอบ = FARM.yield */
+// ---------- ดินจืด (PATH_B.soil) : ปลูกซ้ำช่องเดิมได้ข้าวน้อยลง · พักช่องแล้วดินคืน ----------
+// w.soil = { [idx ช่อง]: จำนวนรอบเกี่ยวที่ดินยังไม่ฟื้น } (เฉพาะ Path B · ช่องที่ไม่มีในนี้ = ดินเต็ม)
+/** ความสมบูรณ์ของดินช่อง idx (PATH_B.soil.min..1) · โหมดเดิม = 1 เสมอ */
+export const soilAt = (w, idx) => (isPathB(w) ? Math.max(PATH_B.soil.min, 1 - PATH_B.soil.lossPerHarvest * (w.soil?.[idx] || 0)) : 1);
+/** อาหารที่แปลงนี้ได้ต่อรอบเกี่ยว · Path B : yield ของพืช × ดิน (ไม่ต่ำกว่า minSoilMult) · ดินหมดและพืชไม่มีขั้นต่ำ = 0 */
+function yieldOf(w, s) {
+  if (!isPathB(w)) return FARM.yield;
+  const def = cropDef(w, s), mult = Math.max(def.minSoilMult, soilAt(w, s.tile));
+  return mult > 0 ? Math.max(1, Math.round(def.yield * mult)) : 0;
+}
+/** เกี่ยวแล้วดินเปลี่ยนตาม soilDelta ของพืช : + จืดลง · − ฟื้น (ดินเต็มแล้ว = ไม่เก็บคีย์) */
+function tireSoil(w, s) {
+  if (!isPathB(w)) return;
+  w.soil ??= {};
+  w.soil[s.tile] = (w.soil[s.tile] || 0) + cropDef(w, s).soilDelta;
+  if (w.soil[s.tile] <= 0) delete w.soil[s.tile];
+}
+/** ต้นฤดู (Path B) : ช่องที่ไม่มีนาแล้วดินฟื้น restPerSeason รอบ */
+function restSoil(w) {
+  const planted = new Set(w.sites.filter((s) => s.type === FIELD && !s.cancelled).map((s) => s.tile));
+  for (const idx of Object.keys(w.soil || {}).map(Number)) {
+    if (planted.has(idx)) continue;
+    w.soil[idx] -= PATH_B.soil.restPerSeason;
+    if (w.soil[idx] <= 0) delete w.soil[idx];
+  }
+}
+/** ดินของนา หรือค่าเฉลี่ยของนาทุกแปลงในบ้านเพาะปลูก (0..1) · อาคารอื่น โหมดเดิม บ้านที่ยังไม่มีนา = null */
+export function soilView(w, s) {
+  if (!isPathB(w) || ![FIELD, FARMSTEAD].includes(s.type)) return null;
+  const fields = s.type === FIELD ? [s] : w.sites.filter((f) => f.type === FIELD && f.home === s.id && !f.cancelled);
+  return fields.length ? fields.reduce((n, f) => n + soilAt(w, f.tile), 0) / fields.length : null;
+}
+
+/** เกี่ยวเสร็จ : ข้าวที่ยังไม่เข้า stock ระหว่างเกี่ยว (prod.reaped) เข้าทั้งหมด รวมทั้งรอบ = yieldOf */
 function harvest(w, s) {
-  const rest = FARM.yield - (s.prod.reaped || 0);
+  const rest = yieldOf(w, s) - (s.prod.reaped || 0);
   if (rest > 0) ledgerBump(w, s, FOOD, rest, 'made');
   if ('reaped' in s.prod) s.prod.reaped = 0;   // นาข้าวสาลีไม่มีค่านี้ (ไม่เพิ่มช่องในบันทึก)
   s.crop = CROP.empty;
   s.prod.growth = 0;
   s.seeds = [];
+  tireSoil(w, s);
 }
 
 function sow(w, s) {
@@ -52,7 +111,7 @@ function sow(w, s) {
 
 /** นาดำเกี่ยวไปแล้ว share ส่วน : ข้าวเข้า stock ตามแถวที่เกี่ยวแล้ว (ปัดลง) */
 function reapShare(w, s, share) {
-  const due = Math.floor(FARM.yield * share), add = due - (s.prod.reaped || 0);
+  const due = Math.floor(yieldOf(w, s) * share), add = due - (s.prod.reaped || 0);
   if (add <= 0) return;
   ledgerBump(w, s, FOOD, add, 'made');
   s.prod.reaped = due;
@@ -111,6 +170,7 @@ export function farmStep(w, s, minutes) {
   if (!action) return 0;
   if (action === 'tend') return addTended(s, minutes);
   paddyKeep(w, s, action);
+  if (action === 'sow' && s.prod.cycle <= 0 && isPathB(w)) chooseCrop(w, s);   // เลือกพืชตอนลงมือหว่าน : ภาพระหว่างหว่านถูกชนิด
   const total = hoursOf(action) * MIN_PER_HOUR;
   const step = Math.max(0, Math.min(minutes, total - s.prod.cycle));
   s.prod.cycle += step;
@@ -157,11 +217,27 @@ export function fieldAt(w, home, idx) {
   return w.sites.find((s) => s.type === FIELD && s.home === home.id && s.tile === idx && !s.cancelled) || null;
 }
 
+/** ช่อง idx วางนาของบ้าน home ได้จริงไหม (Path B) : zoneAccepts ไม่ดูขอบลาด ช่องแบบนั้นอยู่ในเขตแล้วไม่มีวันได้นา · มีนาของบ้านนี้อยู่แล้ว = ได้ · โหมดเดิมและอาคารอื่น = true */
+const fieldFits = (w, home, idx, occ) => !isPathB(w) || home?.type !== FARMSTEAD || fieldAt(w, home, idx) !== null || canPlace(w, FIELD, idx, occ, true).ok;
+/** zoneMask ที่ตัดช่องวางนาไม่ได้ออก (มาสก์ที่ UI ไฮไลต์) */
+export function zoneMask(w, siteId) {
+  const mask = wildZoneMask(w, siteId), home = w.sites.find((s) => s.id === siteId), occ = occupiedTiles(w);
+  if (mask) mask.forEach((ok, idx) => { if (ok && !fieldFits(w, home, idx, occ)) mask[idx] = 0; });
+  return mask;
+}
+/** คำสั่ง work_zone : ช่องที่วางนาไม่ได้ถูกข้ามและนับเหมือนช่องอื่นที่ไม่รับ */
+export function orderZone(w, cmd) {
+  if (!isPathB(w) || !Array.isArray(cmd.tiles)) return setWorkZone(w, cmd);
+  const home = w.sites.find((s) => s.id === cmd.site), occ = occupiedTiles(w), asked = new Set(cmd.tiles), tiles = [...asked].filter((idx) => fieldFits(w, home, idx, occ));
+  const r = setWorkZone(w, { ...cmd, tiles });
+  return r.ok ? { ...r, skipped: asked.size - r.kept } : r;
+}
+
 /** เขตนาเริ่มต้นของบ้านที่เพิ่งเสร็จ : start ช่องที่รับได้ใกล้บ้านที่สุด (เท่ากัน = idx น้อยกว่า) */
 function startZone(w, home) {
-  const at = w.map.tiles[home.tile], near = (t) => hexDist(t, at);
-  return w.map.tiles.filter((t) => near(t) <= BUILDINGS[home.type].workRadius && zoneAccepts(w, home, t.idx))
-    .sort((a, b) => near(a) - near(b) || a.idx - b.idx).slice(0, BUILDINGS[home.type].fields.start).map((t) => t.idx).sort((a, b) => a - b);
+  const at = w.map.tiles[home.tile], near = (t) => hexDist(t, at), occ = occupiedTiles(w);
+  return w.map.tiles.filter((t) => near(t) <= siteDef(home).workRadius && zoneAccepts(w, home, t.idx) && fieldFits(w, home, t.idx, occ))
+    .sort((a, b) => near(a) - near(b) || a.idx - b.idx).slice(0, siteDef(home).fields.start).map((t) => t.idx).sort((a, b) => a - b);
 }
 
 /** เลิกนา : ยกเลิก (ข้าวที่ค้างหาย) แล้วลบเมื่อของในกองหมด */
@@ -271,3 +347,71 @@ export function gardenView(s) {
   return { crop: g.crop, grow: g.crop === CROP.ripe ? 1 : r(g.growth / GARDEN.growDays), shown: r(shown) };
 }
 
+// ====================== คอกสัตว์ ======================
+/** จำนวนวันอาหารสัตว์ที่ขนไว้ในคอก (ไม่อยู่ใน gameDb) และอาหารสัตว์ที่คอกควรมีไว้ในกอง */
+const PEN_FEED_DAYS = 2;
+export const PEN_FEED_KEEP = Math.ceil(PEN.maxHerd * PEN.foodPerAnimalDay * PEN_FEED_DAYS);
+/** วันที่ดูแลคอกครบในฤดูหนึ่ง ๆ ขั้นต่ำเพื่อให้สัตว์ออกลูก */
+const breedTendDays = (w) => Math.ceil(daysPerSeasonOf(w) / 2);
+
+/** คอกนี้มีงานดูแลเหลือของวันนี้ไหม : มีสัตว์และวันนี้ดูแลยังไม่ครบ */
+export const penWants = (s) => s.herd > 0 && s.prod.tended < TEND_MIN.pen - EPS;
+
+/** สัตว์กินอาหารจาก stock ของคอก (ลง eaten · เศษเก็บใน feedDebt · จ่ายไม่ครบ = วันนั้นหิว) */
+function feedHerd(w, s) {
+  const p = s.prod;
+  p.feedDebt += s.herd * PEN.foodPerAnimalDay;
+  const whole = Math.floor(p.feedDebt + EPS), eat = Math.min(whole, available(s, FOOD));
+  if (eat > 0) ledgerBump(w, s, FOOD, -eat, 'eaten');
+  p.fed = eat >= whole;
+  p.feedDebt -= whole;
+}
+
+/** ต้นฤดู : ลูกเกิดตาม breedPerSeason แต่ไม่เกิน maxHerd ส่วนที่เกินถูกเชือด (slaughter) · ต้องกินครบเมื่อวานและดูแลครบอย่างน้อย breedTendDays วันในฤดูที่แล้ว */
+function breedHerd(w, s) {
+  const p = s.prod;
+  const ok = s.herd >= 2 && p.fed && p.tendDays >= breedTendDays(w);
+  p.tendDays = 0;
+  if (!ok) return;
+  const total = s.herd + PEN.breedPerSeason, excess = Math.max(0, total - PEN.maxHerd);
+  s.herd = total - excess;
+  if (excess > 0) {
+    ledgerBump(w, s, FOOD, PEN.slaughter.food * excess, 'made');
+    ledgerBump(w, s, HIDE, PEN.slaughter.hide * excess, 'made');
+  }
+}
+
+function dayPen(w, s, newSeason) {
+  const p = s.prod;
+  feedHerd(w, s);
+  if (p.tended >= TEND_MIN.pen - EPS) p.tendDays += 1;
+  p.tended = 0;
+  if (newSeason) breedHerd(w, s);
+}
+
+// ====================== งานดูแลและงานประจำเช้าของแปลงกับคอก ======================
+/** เพิ่มนาทีดูแลของวันนี้ (ไม่เกินที่ครบวัน) · คืนนาทีที่ใช้จริง */
+function addTended(s, minutes) {
+  const step = Math.max(0, Math.min(minutes, TEND_MIN[s.type] - s.prod.tended));
+  s.prod.tended += step;
+  return step;
+}
+
+/** ชาวไร่/คนเลี้ยงสัตว์ลงมือ `minutes` นาที (งาน tend) · ไม่มีอะไรให้ทำ = 0 */
+export function tendStep(w, s, minutes) {
+  if (s.type === FIELD) return farmStep(w, s, minutes);
+  return s.herd > 0 ? addTended(s, minutes) : 0;
+}
+
+/** งานประจำเช้า (ก่อนแบ่งอาชีพ) : แปลงโต · สัตว์กิน · ออกลูกต้นฤดู · วันแรกของเกมยังไม่มีเมื่อวานให้นับ */
+export function dailyProduction(w) {
+  if (w.tick < GAME_META.ticksPerDay) return;
+  const season = clockAt(w, w.tick - GAME_META.ticksPerDay).season, newSeason = clockOf(w).day === 1;
+  if (newSeason) restSoil(w);
+  for (const s of w.sites) {
+    if (!isDone(s) || s.cancelled) continue;
+    if (s.type === FIELD) growCrop(w, s, season);
+    else if (s.type === PEN_SITE) dayPen(w, s, newSeason);
+    else if (s.garden) growGarden(s, season);   // สวนผักหลังบ้าน
+  }
+}

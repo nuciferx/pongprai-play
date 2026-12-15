@@ -419,3 +419,70 @@ export const WILDLIFE = {
     seasonMult: { spring: 1, summer: 1, rain: 1.5, winter: 0.5 },
   },
 };
+
+// ====================== Path B : โลกหลังล่ม (STEP2A_SURVIVAL_CORE.md) ======================
+/** ค่าทั้งหมดของ ruleset 'path_b' (ข้อมูลล้วน) · ตารางข้างบนเป็นของโหมดเดิมและไม่ถูกแก้ · โค้ดอ่านผ่านตัวช่วยใน state.js (bldgDef resDef stagesOf ...)
+ *  buildingOverrides = ค่าที่ทับแถวใน BUILDINGS · retired* = ของที่ปิดใช้ · waterCap = เลี้ยงคนได้กี่คนในหน้าแล้ง
+ *  forage : อาหารป่าจำกัด · cap = หน่วยสูงสุดต่อช่องตามชนิดช่อง · regrowChance = โอกาสงอกคืน 1 หน่วยต่อช่องต่อวันตามฤดู
+ *  migrants : คนเร่ร่อนขอเข้า · chance = โอกาสต่อฤดู · waitDays = รอคำตอบกี่วัน · minDay = วันแรกที่มาได้
+ *  crops : พืชไร่ 3 อย่าง · yield = อาหารต่อรอบเกี่ยวตอนดินเต็ม · soilDelta = +1 ดินจืดลง −1 ดินฟื้น หนึ่งขั้น · minSoilMult = ดินจืดแค่ไหนก็ยังได้ส่วนนี้ · wetTolerant = น้ำหลากไม่ล้างแปลง
+ *  cropPlans : แผนปลูกของบ้านเพาะปลูก · staple = พืชหลักซ้ำ · rotate = ดินถึง soil.rotateBelow แล้วสลับปลูกถั่ว · pioneer : ตัวฉัน · orderTimeoutDays 0 = คำสั่งไม่หมดอายุ
+ *  cold : คนไม่มีชุดกันหนาวรับงานหน้าหนาวได้ไม่เกิน nearFireRadius ช่องจากแคมป์ · drought : baseCap = คนที่แหล่งน้ำธรรมชาติเลี้ยงได้ · maxSlow = งานช้าลงมากสุดเมื่อขาดน้ำทั้งหมด */
+export const PATH_B = Object.freeze({
+  id: 'path_b', mapV: 2, daysPerSeason: 5, realSecPerDay: 150,
+  start: {
+    couples: 2, coupleAge: [20, 36], adults: 4, children: 1, elders: 0, hub: 'camp_pile',
+    stock: { food: 18, wood: 7, herb: 2, clothes: 2 },
+    visionRadius: 6,
+  },
+  retiredResources: ['clay', 'pottery', 'leather', 'copper_ore', 'tin_ore', 'bronze', 'charcoal', 'spear_brz'],
+  retiredBuildings: ['clay_pit', 'kiln', 'prospector', 'mine', 'charcoal_kiln', 'smelter', 'monument'],
+  resources: { clothes: { id: 'clothes', name: 'ชุดกันหนาว', tier: 1, category: 'crafted', weight: 1 } },
+  buildings: {
+    cistern: { id: 'cistern', name: 'หอเก็บน้ำฝน', stage: 1, cost: { wood: 5, stone: 3 }, workTime: 7, biomes: ['plain', 'riverbank', 'cliff_cave'], waterCap: 10, floodProof: false },
+  },
+  buildingOverrides: {
+    gable_house: { cost: { wood: 6, stone: 2 } },
+    family_house: { cost: { wood: 8, stone: 6 } },
+    camp_up2: { cost: { wood: 6, stone: 2 } },
+    camp_up3: { cost: { wood: 8, stone: 6 } },
+    camp_up4: { cost: { wood: 10, stone: 10 } },
+    storehouse: { cost: { wood: 5, stone: 2 } },
+    farmstead: { stage: 1, cost: { wood: 6, stone: 2 } },
+    farm: { name: 'แปลงพืช', stage: 1 },
+    pen: { stage: 1, cost: { wood: 5 } },
+    quarry: { stage: 1, cost: { wood: 4 } },
+    tannery: { name: 'โรงเย็บชุดกันหนาว', stage: 1, cost: { wood: 5 }, inputs: { hide: 2, wood: 1 }, outputs: { clothes: 1 }, cycleMin: 180, outputCap: 10, keep: { clothes: 12 } },
+    smokehouse: { cost: { wood: 5, stone: 3 } },
+    salt_works: { cost: { wood: 4, stone: 3 } },
+    outpost: { stage: 2, cost: { wood: 5, stone: 4 } },
+    bridge: { stage: 2, cost: { wood: 8, stone: 4 } },
+    stone_wall: { stage: 2 },
+    forge: { name: 'โรงช่างเหล็กเก็บกู้', stage: 2, cost: { stone: 4, wood: 5 } },
+  },
+  stages: [
+    { id: 1, name: 'กรอบที่ 1: เอาชนะสิ่งแวดล้อม', goals: { minYear: 2, campLevel: 2, buildings: { tent: 1, woodcutter: 1, cistern: 1 }, minRes: { clothes: 4 } }, unlocks: ['smokehouse', 'salt_works', 'outpost', 'bridge', 'forge', 'stone_wall', 'camp_up3'] },
+    { id: 2, name: 'กรอบที่ 2: ขยายเขตตั้งถิ่นฐาน', goals: { minPop: 10, buildings: { storehouse: 1, smokehouse: 1, outpost: 1 }, hasCrossing: true }, unlocks: ['family_house', 'salt_lick', 'camp_up4'] },
+    { id: 3, name: 'กรอบที่ 3: อยู่รอดยืนระยะ', goals: { minYear: 5, minPop: 16, campLevel: 4, minRevealedRatio: 0.35 }, unlocks: [] },
+    { id: 4, name: 'กรอบที่ 4: เล่นไม่รู้จักจบ', endless: true, scaling: { raidStrengthPerYear: 0.15, hazardIntensityPerYear: 0.08 } },
+  ],
+  tribeBefriendCost: { food: 6, salt: 2 },
+  wealth: { clothes: 2, hide: 1, salt: 2, foodPer10: 1 },
+  forage: { reach: 6, cap: { forest: 1, lowland: 1, plain: 0 }, regrowChance: { spring: 0.002, summer: 0.001, rain: 0.002, winter: 0 } },
+  migrants: { waitDays: 2, minDay: 3, chance: 0.45, skill: 0.6, age: 24, roles: ['woodcutter', 'hunter', 'fisher', 'farmer', 'tanner', 'builder', 'forager'] },
+  soil: { lossPerHarvest: 0.6, min: 0, restPerSeason: 1, warnBelow: 0.5, rotateBelow: 0.55 },
+  crops: {
+    tubers: { id: 'tubers', name: 'หัวมัน', tile: 'plain', yield: 36, soilDelta: 1, minSoilMult: 0, wetTolerant: false },
+    taro: { id: 'taro', name: 'เผือก', tile: 'lowland', yield: 34, soilDelta: 1, minSoilMult: 0, wetTolerant: true },
+    beans: { id: 'beans', name: 'ถั่ว', tile: 'any', yield: 16, soilDelta: -1, minSoilMult: 0.75, wetTolerant: false },
+  },
+  cropPlans: ['staple', 'rotate'],
+  pioneer: { defaultName: 'ฉัน', maxNameLen: 20, orderTimeoutDays: 0 },
+  hideKeep: 6,
+  cold: { nearFireRadius: 3, outdoorRoles: ['forager', 'hunter', 'fisher', 'woodcutter', 'forester', 'digger', 'farmer', 'herder', 'scout', 'warrior', 'builder'] },
+  drought: { baseCap: 2, maxSlow: 0.45 },
+});
+
+/** อาคารที่มีเฉพาะใน Path B อ่านผ่านโปรโตไทป์ของ BUILDINGS ได้ (ไม่ใช่คีย์ของตาราง : Object.keys / hasOwn / JSON ของ BUILDINGS เท่าเดิมทุกตัว)
+ *  เพราะโค้ดเส้นทาง ป่า และภาพ (map.js wildlife.js world3d.js) อ่าน BUILDINGS[site.type] ตรง ๆ กับทุก site ในโลก */
+Object.setPrototypeOf(BUILDINGS, Object.create(Object.prototype, Object.fromEntries(Object.entries(PATH_B.buildings).map(([id, value]) => [id, { value }]))));
