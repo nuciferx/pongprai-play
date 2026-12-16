@@ -4,17 +4,18 @@
 // อ่านจาก snapshot (นาฬิกา อาคาร) และ summary เท่านั้น · ผูก event ใน JS ที่นี่ที่เดียว · ข้อความมาจาก strings.js
 import { GAME_META, HOMES, HUB, LIFE, POLICIES, START, UNITS } from '../sim/gameDb.js';
 import { bldgDef, isPathB, resDef, resourceIdsOf } from '../sim/state.js';
+import { phoneQuery } from './modal.js';
 import { icon } from '../../assets/icons/icons.js';
-import { SEASON_TEXT, UI, SPEED_TEXT, RES_BAR, GOAL_UI, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, MIGRANT_UI, PATH_B_UI, PIONEER_UI, POP_UI, purposeText, resWhatText } from './strings.js';
+import { SEASON_TEXT, UI, SPEED_CYCLE, SPEED_TEXT, RES_BAR, GOAL_UI, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, MIGRANT_UI, PATH_B_UI, PIONEER_UI, POP_UI, PROTO_UI, purposeText, resWhatText } from './strings.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const timeText = (minute) => `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
-const dateText = (c) => `${UI.year} ${c.year} · ${SEASON_TEXT[c.season]} · ${UI.day} ${c.day}/${c.daysPerSeason}`;
+const dateText = (c) => c.protoDays ? PROTO_UI.head(Math.min(c.day, c.protoDays), c.protoDays) : `${UI.year} ${c.year} · ${SEASON_TEXT[c.season]} · ${UI.day} ${c.day}/${c.daysPerSeason}`;
 /** อาหารเหลือน้อยกว่านี้ (วัน) ขึ้นสีเตือน */
 const FOOD_WARN_DAYS = 2;
 /** ของที่ใช้สร้างแทบทุกอาคาร : จำนวนอยู่บนแถบตลอด (ชนิดอื่นดูในเมนูแท็บทรัพยากร) */
-const BAR_RES = Object.freeze({ legacy: ['wood', 'clay', 'stone'], pathB: ['wood', 'stone', 'clothes'] });
-const barResOf = (sum) => (isPathB(sum) ? BAR_RES.pathB : BAR_RES.legacy);
+const BAR_RES = Object.freeze({ legacy: ['wood', 'clay', 'stone'], pathB: ['wood', 'stone', 'clothes'], proto: ['wood', 'stone', 'clothes', 'tools'] });
+const barResOf = (sum) => (sum.proto ? BAR_RES.proto : isPathB(sum) ? BAR_RES.pathB : BAR_RES.legacy);
 const TAB = Object.freeze({ res: 'res', goals: 'goals', people: 'people' });
 /** อาคารแรกของเกม : กองไฟ แล้วกระโจม */
 const FIRST_FIRE = START.hub, FIRST_BED = 'tent';   // กองไฟของหมู่บ้าน = แคมป์กลาง (K8)
@@ -43,12 +44,15 @@ function pairRow(name, value, valueCls = '') {
 function clockPanel(onSpeed) {
   const sun = el('div', 'sun'), time = el('b'), date = el('small'), buttons = new Map(), speedRow = el('div', 'speed');
   for (const n of GAME_META.speeds) {
-    const b = button('', SPEED_TEXT(n), () => onSpeed(n));
+    const b = button(n === 0 ? '' : 'sp-n', SPEED_TEXT(n), () => onSpeed(n));
     b.title = n === 0 ? UI.pause : UI.speedLabel(n);
     buttons.set(n, b);
     speedRow.append(b);
   }
-  const text = el('div'), panel = el('div', 'panel clock'), last = { time: '', date: '', speed: -1, sun: -1, wx: '' };
+  /** จอมือถือ : ปุ่มเดียววนความเร็วแทนปุ่มตัวเลข (CSS เลือกว่าแสดงชุดไหน) */
+  const running = GAME_META.speeds.filter((n) => n > 0), cycle = button('sp-cycle', '', () => onSpeed(last.speed === 0 ? last.run : running[(running.indexOf(last.speed) + 1) % running.length]));
+  speedRow.append(cycle);
+  const text = el('div'), panel = el('div', 'panel clock'), last = { time: '', date: '', speed: -1, run: 1, sun: -1, wx: '' };
   text.append(time, date);
   panel.append(sun, text, speedRow);
   function paintWeather(wx) {
@@ -68,6 +72,8 @@ function clockPanel(onSpeed) {
     if (speed !== last.speed) {
       for (const [n, b] of buttons) b.classList.toggle('on', n === speed);
       last.speed = speed;
+      if (speed > 0) last.run = speed;
+      cycle.textContent = SPEED_CYCLE(speed);
     }
   }
   return { panel, update };
@@ -92,7 +98,7 @@ function vitalsOf(snap, sum, go) {
     { label: RES_BAR.food, value: RES_BAR.foodDays(sum.foodDays), bad: sum.foodDays < FOOD_WARN_DAYS, tip: RES_BAR.foodTip(Math.floor(sum.stock.food || 0)), run: () => go.tab(TAB.res) },
     { label: RES_BAR.people, value: String(sum.pop.total), bad: false, tip: RES_BAR.peopleTip, run: () => go.tab(TAB.people) },
     { label: short ? RES_BAR.bedsShort : RES_BAR.bedsFree, value: String(short || sum.beds.free), bad: short > 0, tip: RES_BAR.bedsTip(sum.beds.used, sum.beds.total), run: () => go.tab(TAB.people) },
-    { label: RES_BAR.fire, value: fireText(sum.fire, !!camp), bad: !!camp && !sum.fire.fuel, tip: camp ? RES_BAR.fireTip : RES_BAR.fireNoneTip, at: camp ? camp.tile : -1, run: () => (camp ? go.focus(camp.tile) : go.build(FIRST_FIRE)) },
+    { label: RES_BAR.fire, value: fireText(sum.fire, !!camp), short: camp && sum.fire.fuel ? String(sum.fire.wood) : '', bad: !!camp && !sum.fire.fuel, tip: camp ? RES_BAR.fireTip : RES_BAR.fireNoneTip, at: camp ? camp.tile : -1, run: () => (camp ? go.focus(camp.tile) : go.build(FIRST_FIRE)) },
   ];
 }
 
@@ -101,7 +107,7 @@ function vitalChip(v) {
   const chip = button('vital', undefined, v.run);
   chip.classList.toggle('bad', v.bad);
   chip.title = v.tip;
-  chip.append(el('small', '', v.label), el('b', '', v.value));
+  chip.append(el('small', '', v.label), el('b', v.short ? 'wide' : '', v.value), ...(v.short ? [el('b', 'narrow', v.short)] : []));
   return chip;
 }
 
@@ -203,10 +209,11 @@ function progressBar(stage) {
 }
 
 /** แท็บเป้าหมาย : ชื่อด่าน + แถบความคืบหน้า + เป้าทุกข้อ (เป้าอาคารแตะแล้วเปิดลิ้นชักสร้าง) */
-function goalsTab(onBuild) {
+function goalsTab(onBuild, onFocus) {
   return {
-    sig: (snap, sum) => JSON.stringify([sum.stage, sum.unlocked, sum.shelterFirst, hasFireSite(snap)], round2),
+    sig: (snap, sum) => (sum.proto ? protoSig(sum.proto) : '') + JSON.stringify([sum.stage, sum.unlocked, sum.shelterFirst, hasFireSite(snap)], round2),
     nodes(snap, sum) {
+      if (sum.proto) return [...protoLead(sum.proto), ...protoHouses(sum.proto, onFocus)];
       const stage = sum.stage, next = nextGoal(sum), total = stage.goals.length;
       const head = el('div', 'menu-head', GOAL_UI.stageTitle(stage.id, stage.name) + (total ? GOAL_UI.progress(doneCount(stage), total) : ''));
       if (!total) return [head, el('div', 'goal', GOAL_UI.noGoals)];
@@ -216,10 +223,30 @@ function goalsTab(onBuild) {
   };
 }
 
+// ====================== ต้นแบบ 5 วัน : พายุอีกนานไหม ใครรอด ซากไหนยังไม่เลือก ======================
+const protoSig = (p) => JSON.stringify([p.day, Math.ceil(p.stormHours), p.storm, p.safe, p.hold, p.risk, p.houses.map((h) => h.state)]);
+const protoLead = (p) => [
+  el('div', 'menu-head', p.storm ? PROTO_UI.stormNow : PROTO_UI.storm(p.stormHours)),
+  pairRow(p.storm ? PROTO_UI.outlookNow : PROTO_UI.outlook, PROTO_UI.safe(p.safe), 'gold'), ...(p.hold ? [pairRow('', PROTO_UI.hold(p.hold))] : []), ...(p.risk ? [pairRow('', PROTO_UI.risk(p.risk), 'bad')] : []),
+];
+/** ซากทุกหลัง : ชื่อ + สถานะ (แตะ = พากล้องไปที่ซาก) */
+const protoHouses = (p, onFocus) => [el('div', 'menu-sub', PROTO_UI.houses), ...p.houses.map((h) => {
+  const row = button('goal', undefined, () => onFocus(h.tile));
+  row.append(el('span', '', PROTO_UI.find(h.find)), el('span', h.state === 'ruin' ? 'muted' : 'gold', PROTO_UI.states[h.state]));
+  return row;
+})];
+
 /** แถบเป้าถัดไป (ใต้นาฬิกา) : หัว = ด่าน + ความคืบหน้า (แตะ = เมนูแท็บเป้าหมาย) · หนึ่งบรรทัดของงานที่ควรทำต่อ (เป้าอาคารแตะ = เปิดลิ้นชักสร้าง) */
 function nextPanel(onBuild, openGoals) {
-  const panel = el('div', 'panel next-goal'), last = { sig: '' };
+  const panel = el('div', 'panel next-goal goal-bar'), last = { sig: '' };
+  panel.addEventListener('click', (e) => { if (!e.target.closest('button')) openGoals(); });
   function update(snap, sum) {
+    if (sum.proto) {
+      const sig = protoSig(sum.proto);
+      if (sig !== last.sig) panel.replaceChildren(...protoLead(sum.proto), ...(sum.proto.ruins ? [el('small', 'muted', PROTO_UI.ruinsLeft(sum.proto.ruins))] : []));
+      last.sig = sig;
+      return;
+    }
     const stage = sum.stage, next = nextGoal(sum), total = stage.goals.length, fire = hasFireSite(snap);
     const sig = JSON.stringify([stage.id, doneCount(stage), total, next, sum.shelterFirst, fire], round2);
     if (sig === last.sig) return;
@@ -276,7 +303,7 @@ function giftRows(g, ico, onGift) {
 
 /** สวิตช์หยุด/ขยายหมู่บ้าน (บ้านที่ชาวบ้านสร้างเอง) : แสดงเมื่อบ้านเป็นงานของชาวบ้าน */
 function expandRow(sum, onExpand) {
-  if (!sum.selfBuilt) return [];
+  if (!sum.selfBuilt || sum.proto) return [];
   const b = button(`btn${sum.expandStop ? ' bad' : ''}`, sum.expandStop ? POP_UI.expandOff : POP_UI.expandOn, () => onExpand(sum.expandStop));
   b.title = POP_UI.expandTip;
   const row = pairRow(POP_UI.expand, '');
@@ -285,7 +312,7 @@ function expandRow(sum, onExpand) {
 }
 
 /** ความน่าอยู่มีผลเฉพาะโหมดเดิม · โลกหลังล่ม : คนเร่ร่อนมาเป็นเหตุการณ์ให้ตอบ */
-const joinRows = (sum) => (isPathB(sum) ? [el('small', 'muted', PATH_B_UI.migrantNote)] : appealRows(sum.appeal));
+const joinRows = (sum) => (sum.proto ? [] : isPathB(sum) ? [el('small', 'muted', PATH_B_UI.migrantNote)] : appealRows(sum.appeal));
 const giftIcon = (sum) => (isPathB(sum) ? 'salt' : 'pottery');
 
 function peopleTab(onGift, onExpand) {
@@ -327,7 +354,7 @@ function villageMenu(tabs, onChronicle) {
   x.title = UI.close;
   head.append(...tabBtns.values(), book, x);
   panel.append(head, body);
-  document.addEventListener('pointerdown', (e) => { if (e.target instanceof HTMLCanvasElement) close(); });
+  document.addEventListener('pointerdown', (e) => { if (e.target instanceof HTMLCanvasElement || e.target.closest?.('.build-open')) close(); });
   function update(snap, sum) {
     S.world = [snap, sum];
     paint();
@@ -385,18 +412,22 @@ function alertPill(w, sum, onFocus) {
 /** แถบแจ้งเตือน : หนึ่งแถบต่อคำเตือนที่ยืนอยู่ · ปุ่มไปดูพากล้องไปช่องที่เกิดเหตุ */
 function alertsPanel(onFocus) {
   const box = el('div', 'alerts'), last = { sig: '' };
+  box.addEventListener('click', (e) => { if (!e.target.closest('button')) box.classList.toggle('all'); });   // จอมือถือเห็นอันแรก แตะ = กางทั้งหมด
   function update(warnings, sum) {
     const sig = warnings.map((w) => `${w.kind}@${w.tile ?? ''}:${warnText(w, sum)}`).join(',');
     if (sig === last.sig) return;
     last.sig = sig;
     box.replaceChildren(...warnings.map((w) => alertPill(w, sum, onFocus)));
+    if (warnings.length > 1) box.firstChild.append(el('b', 'more', `+${warnings.length - 1}`));
   }
   return { box, update };
 }
 
 /** คำเตือนโอ่งน้ำแสดงเมื่อมีเตาเผาสร้างเสร็จแล้ว (ก่อนนั้นผู้เล่นยังแก้ไม่ได้) · โลกหลังล่มแก้ได้ตั้งแต่ต้น (หอเก็บน้ำฝน) จึงแสดงเสมอ */
 const hasKiln = (snap) => snap.sites.some((s) => s.type === 'kiln' && s.stage === 'done');
-const visibleWarnings = (snap, sum) => sum.warnings.filter((w) => w.kind !== 'water_short' || isPathB(sum) || hasKiln(snap));
+/** คำเตือนที่ต้นแบบ 5 วันไม่ใช้ : ทำนายพายุอยู่บนแถบแล้ว และไม่ถึงหน้าแล้ง */
+const PROTO_MUTE = Object.freeze(['water_short', 'no_bed', 'clothes_short', 'soil_poor', 'ore_missed', 'policy_idle']);
+const visibleWarnings = (snap, sum) => sum.warnings.filter((w) => sum.proto ? !PROTO_MUTE.includes(w.kind) : w.kind !== 'water_short' || isPathB(sum) || hasKiln(snap));
 
 // ====================== คนเร่ร่อนขอเข้าหมู่บ้าน (โลกหลังล่ม) ======================
 /** การ์ดใต้เป้าถัดไป : อาชีพ ฝีมือ อาหารตอนนี้ → ถ้ารับ เตียงว่าง เวลาที่เหลือ · ปุ่มรับ/ปฏิเสธ · ไม่มีใครรอ = ซ่อน */
@@ -434,7 +465,7 @@ function orderText(snap, sum) {
 
 /** แถบใต้นาฬิกา : ชื่อตัวฉัน (แตะ = การ์ด) + ปุ่มตามฉัน · มีงานที่สั่งไว้ = บอกงาน + ปุ่มปล่อยอิสระ · ไม่มีตัวฉัน (โหมดเดิม หรือรอผู้สืบทอด) = ซ่อน */
 function pioneerPanel({ onMe, onFollow, onFree }) {
-  const panel = el('div', 'panel next-goal'), last = { sig: null };
+  const panel = el('div', 'panel next-goal me-bar'), last = { sig: null };
   function rows(name, order, following) {
     const top = el('div', 'row between'), me = button('btn', undefined, onMe), follow = button(following ? 'btn primary' : 'btn', following ? PIONEER_UI.followOn : PIONEER_UI.follow, onFollow);
     me.title = PIONEER_UI.openCard;
@@ -459,14 +490,23 @@ function pioneerPanel({ onMe, onFollow, onFree }) {
   return { panel, update };
 }
 
-/** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onPolicy(id), onChronicle(), onGift(), onMigrants(accept), onBuild(id), onResource(id), onMe(), onFollow(), onFree() }) → { update(snap, summary, speed, following), escape() → ปิดรายการนโยบายหรือเมนูที่เปิดอยู่ (จริง = ปิดไปหนึ่งอย่าง) } */
-export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onPolicy, onExpand, onChronicle, onGift, onMigrants, onBuild, onResource, onMe, onFollow, onFree }) {
+/** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onHouse(tileIdx), onPolicy(id), onChronicle(), onGift(), onMigrants(accept), onBuild(id), onResource(id), onMe(), onFollow(), onFree() }) → { update(snap, summary, speed, following), escape() → ปิดรายการนโยบายหรือเมนูที่เปิดอยู่ (จริง = ปิดไปหนึ่งอย่าง) } */
+export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onHouse, onPolicy, onExpand, onChronicle, onGift, onMigrants, onBuild, onResource, onMe, onFollow, onFree }) {
   const build = (id) => { menu.close(); onBuild(id); };
-  const menu = villageMenu({ [TAB.res]: resTab(onResource), [TAB.goals]: goalsTab(build), [TAB.people]: peopleTab(onGift, onExpand) }, onChronicle);
+  const menu = villageMenu({ [TAB.res]: resTab(onResource), [TAB.goals]: goalsTab(build, (tile) => { menu.close(); onHouse(tile); }), [TAB.people]: peopleTab(onGift, onExpand) }, onChronicle);
   const clock = clockPanel(onSpeed), status = statusBar(menu.btn, { tab: menu.open, focus: onFocus, build }), next = nextPanel(build, () => menu.open(TAB.goals)), alerts = alertsPanel(onFocus), guests = migrantPanel(onMigrants), mine = pioneerPanel({ onMe, onFollow, onFree }), policy = policyPanel(onPolicy);
   mountLeft.replaceChildren(clock.panel, mine.panel, next.panel, guests.panel, alerts.box);
   mountRight.replaceChildren(status.bar, menu.panel);
-  mountPolicy.replaceChildren(policy.root);
+  const me = button('btn me-btn', MENU_UI.me, () => { menu.close(); onMe(); });
+  /** จอมือถือ : แถวล่าง = เมนู + ฉัน (+ ปุ่มสร้างของ buildMenu) · นโยบายย้ายเข้าท้ายเมนู · จอใหญ่ = ที่เดิม */
+  function arrange() {
+    const phone = phoneQuery.matches;
+    (phone ? menu.panel : mountPolicy).append(policy.root);
+    if (phone) mountPolicy.replaceChildren(menu.btn, me);
+    else { me.remove(); status.bar.append(menu.btn); }
+  }
+  arrange();
+  phoneQuery.addEventListener('change', arrange);
   return {
     escape: () => policy.close() || menu.close(),
     update(snap, sum, speed, following = false) {
@@ -475,6 +515,7 @@ export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus
       alerts.update(visibleWarnings(snap, sum), sum);
       guests.update(sum.pendingMigrants, sum.pioneer?.name);
       mine.update(snap, sum, following);
+      me.hidden = !sum.pioneer?.alive;
       status.update(snap, sum);
       menu.btn.classList.toggle('dot', giftState(snap, sum).ready);   // จุดบนปุ่มเมนู = มอบของกำนัลได้ตอนนี้
       menu.update(snap, sum);

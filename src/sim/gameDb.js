@@ -483,6 +483,32 @@ export const PATH_B = Object.freeze({
   drought: { baseCap: 2, maxSlow: 0.45 },
 });
 
+/** ต้นแบบ 5 วัน (docs/settlers/PROTO_5DAY.md) : โลก Path B ที่มี w.proto · เริ่มกลางซากหมู่บ้าน ซ่อมหรือรื้อซากก่อนพายุหนาวคืนที่ 5
+ *  ruins : จำนวนซาก ระยะจากกองไฟ (ช่อง) · finds : ของที่รื้อได้ของแต่ละหลัง (หลังละแบบ ไม่ซ้ำ) · toolSpeed = งานเร็วขึ้นของผู้ใหญ่ที่มีเครื่องมือ 1 ชิ้นต่อคน
+ *  storm : fromMinute = นาทีของวันสุดท้ายที่หิมะเริ่มตก · hitMinute = นาทีหลังเที่ยงคืนที่คิดผล · hp = ที่เสีย (open ไม่มีที่อุ่น · fire นอนข้างกองไฟที่ติดอยู่) · clothesSave = ที่ชุดกันหนาวช่วยลด */
+export const PROTO = Object.freeze({
+  id: 'five_days', days: 5, daysPerSeason: 6,   // ฤดูยาวกว่าเกม 1 วัน : คืนพายุ (หลังเที่ยงคืนวันสุดท้าย) ยังอยู่ฤดูเดิม
+  stock: { food: 12, wood: 4, herb: 2 },
+  ruins: { count: 5, dist: [2, 4], gap: 2 },
+  ruin: 'ruin_house', home: 'ruin_home', bare: 'ruin_bare',
+  buildings: ['woodcutter', 'hunter', 'fisher'],
+  finds: {
+    smith: { id: 'smith', name: 'บ้านช่าง', gives: { tools: 3 } },
+    kitchen: { id: 'kitchen', name: 'บ้านครัว', gives: { food: 10 } },
+    tailor: { id: 'tailor', name: 'บ้านช่างเย็บ', gives: { clothes: 2 } },
+    timber: { id: 'timber', name: 'บ้านไม้เก่า', gives: { wood: 6, stone: 2 } },
+    healer: { id: 'healer', name: 'บ้านหมอ', gives: { herb: 4, clothes: 1 } },
+  },
+  toolSpeed: 1.35,
+  storm: { fromMinute: 960, hitMinute: 180, hp: { open: 22, fire: 20 }, clothesSave: 11 },
+  resources: { tools: { id: 'tools', name: 'เครื่องมือเหล็ก', tier: 1, category: 'crafted', weight: 1 } },
+  sites: {
+    ruin_house: { id: 'ruin_house', name: 'ซากบ้าน', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], auto: true, proto: true, floodProof: true },
+    ruin_home: { id: 'ruin_home', name: 'บ้านที่ซ่อมแล้ว', stage: 1, cost: { wood: 6, stone: 2 }, workTime: 24, biomes: ['plain', 'riverbank'], auto: true, proto: true, beds: 3, floodProof: true },
+    ruin_bare: { id: 'ruin_bare', name: 'ซากที่รื้อแล้ว', stage: 1, cost: {}, workTime: 18, biomes: ['plain', 'riverbank'], auto: true, proto: true, floodProof: true },
+  },
+});
+
 /** อาคารที่มีเฉพาะใน Path B อ่านผ่านโปรโตไทป์ของ BUILDINGS ได้ (ไม่ใช่คีย์ของตาราง : Object.keys / hasOwn / JSON ของ BUILDINGS เท่าเดิมทุกตัว)
  *  เพราะโค้ดเส้นทาง ป่า และภาพ (map.js wildlife.js world3d.js) อ่าน BUILDINGS[site.type] ตรง ๆ กับทุก site ในโลก */
-Object.setPrototypeOf(BUILDINGS, Object.create(Object.prototype, Object.fromEntries(Object.entries(PATH_B.buildings).map(([id, value]) => [id, { value }]))));
+Object.setPrototypeOf(BUILDINGS, Object.create(Object.prototype, Object.fromEntries(Object.entries({ ...PATH_B.buildings, ...PROTO.sites }).map(([id, value]) => [id, { value }]))));

@@ -2,36 +2,39 @@
 // Pure JS : 0 DOM · ตัวเลขและชื่อทั้งหมดมาจาก gameDb.js (โครงข้อมูลอธิบายใน docs/settlers/DESIGN.md หัวข้อ 3 และ 6)
 import {
   GAME_META, DAILY_PHASES, DAY_RULES, LIFE_STAGES, LIFE, START, NATURE, RESOURCES, BUILDINGS, POLICIES, STAGES, SEASONS, UNITS, BIOME_TILES,
-  HUB, OLD_GROWTH, PATH_B, TORCH,
+  HUB, OLD_GROWTH, PATH_B, PROTO, TORCH,
 } from './gameDb.js';
-import { FOG_FRINGE, MAP, buildMap, clearRouteCache, forestDepths, findRoute, hexDist, isWalkable, moveStart, pickOreVeins, tileHash } from './map.js';
+import { FOG_FRINGE, MAP, buildMap, clearRouteCache, forestDepths, findRoute, hexDist, isRim, isWalkable, moveStart, pickOreVeins, planOf, reachFromStart, tileHash, tilesWithin } from './map.js';
 import { initWildlife } from './wildlife.js';
 
 // ====================== ruleset : โหมดเดิม (ไม่มี w.ruleset) กับ Path B ======================
 // ตัวช่วยอ่านค่าตาม ruleset ของโลกหรือ site (site ของโลก Path B มี ruleset ติดตัว) · sim render ui อ่านตารางของอาคาร ของ ด่าน ผ่านที่นี่
 export const isPathB = (wOrSite) => wOrSite?.ruleset === PATH_B.id;
-export const daysPerSeasonOf = (wOrTick) => (isPathB(wOrTick) ? PATH_B.daysPerSeason : GAME_META.daysPerSeason);
+export const daysPerSeasonOf = (wOrTick) => (isProto(wOrTick) ? PROTO.daysPerSeason : isPathB(wOrTick) ? PATH_B.daysPerSeason : GAME_META.daysPerSeason);
 export const ticksPerYearOf = (w) => GAME_META.ticksPerDay * daysPerSeasonOf(w) * GAME_META.seasonsPerYear;
 export const realSecPerDayOf = (w) => (isPathB(w) ? PATH_B.realSecPerDay : GAME_META.realSecPerDay);
-export const startOf = (w) => (isPathB(w) ? PATH_B.start : START);
+/** ต้นแบบ 5 วัน : โลก Path B ที่มี w.proto */
+export const isProto = (w) => !!w?.proto;
+export const startOf = (w) => (isProto(w) ? PROTO_START : isPathB(w) ? PATH_B.start : START);
+const PROTO_START = Object.freeze({ ...PATH_B.start, stock: PROTO.stock });
 export const stagesOf = (w) => (isPathB(w) ? PATH_B.stages : STAGES);
 export const tribeBefriendCostOf = (w) => (isPathB(w) ? PATH_B.tribeBefriendCost : UNITS.wild_tribe.befriendCost);
 /** แถวของทรัพยากร id (ของโหมดไหนก็ได้) · ไม่รู้จัก = null */
-export const resDef = (id) => RESOURCES[id] || PATH_B.resources[id] || null;
+export const resDef = (id) => RESOURCES[id] || PATH_B.resources[id] || PROTO.resources[id] || null;
 const PATH_B_RES = Object.freeze([...Object.keys(RESOURCES).filter((k) => !PATH_B.retiredResources.includes(k)), ...Object.keys(PATH_B.resources)]);
-export const resourceIdsOf = (w) => (isPathB(w) ? [...PATH_B_RES] : Object.keys(RESOURCES));
+export const resourceIdsOf = (w) => (isPathB(w) ? [...PATH_B_RES, ...(isProto(w) ? Object.keys(PROTO.resources) : [])] : Object.keys(RESOURCES));
 /** อาคารของ Path B : แถวเดิมทับด้วย buildingOverrides + อาคารใหม่ */
 const PATH_B_DEFS = Object.freeze({
-  ...Object.fromEntries(Object.entries(BUILDINGS).map(([id, def]) => [id, Object.freeze({ ...def, ...PATH_B.buildingOverrides[id] })])), ...PATH_B.buildings,
+  ...Object.fromEntries(Object.entries(BUILDINGS).map(([id, def]) => [id, Object.freeze({ ...def, ...PATH_B.buildingOverrides[id] })])), ...PATH_B.buildings, ...PROTO.sites,
 });
 const defsOf = (wOrSite) => (isPathB(wOrSite) ? PATH_B_DEFS : BUILDINGS);
 /** แถวของอาคาร id ใน ruleset ของโลกหรือ site · ไม่มีในโหมดนั้น = null */
 export const bldgDef = (wOrSite, id) => { const defs = defsOf(wOrSite); return Object.hasOwn(defs, id) ? defs[id] : null; };
 /** แถวของอาคารที่ site นี้เป็นอยู่ */
 export const siteDef = (site) => bldgDef(site, site.type);
-export const isBuildingRetired = (wOrSite, id) => !!BUILDINGS[id]?.retired || (isPathB(wOrSite) && PATH_B.retiredBuildings.includes(id));
+export const isBuildingRetired = (wOrSite, id) => !!BUILDINGS[id]?.retired || (isPathB(wOrSite) && PATH_B.retiredBuildings.includes(id)) || (isProto(wOrSite) && !PROTO.buildings.includes(id));
 /** อาคารที่ยังใช้อยู่ในโหมดนี้ (ไม่รวมแคมป์กลางและงานขยายแคมป์) */
-export const bldgListOf = (w) => Object.values(defsOf(w)).filter((b) => !isBuildingRetired(w, b.id) && b.id !== START.hub && !b.campLevel);
+export const bldgListOf = (w) => Object.values(defsOf(w)).filter((b) => !isBuildingRetired(w, b.id) && b.id !== START.hub && !b.campLevel && !b.proto);
 
 /** tick ต่อปีของโหมดเดิม (โลก Path B ใช้ ticksPerYearOf) */
 export const TICKS_PER_YEAR = GAME_META.ticksPerDay * GAME_META.daysPerSeason * GAME_META.seasonsPerYear;
@@ -240,9 +243,30 @@ function placeTribe(w) {
   for (let i = 0; i < TRIBE_SIZE; i++) w.animals.push(makeCreature(w, CREATURE.tribe, w.tribe.camp, TRIBE_ID));
 }
 
+/** ซากบ้านรอบกองไฟ (ต้นแบบ 5 วัน) : กระจายรอบทิศในระยะ PROTO.ruins.dist · ไม่สุ่ม (ของในบ้านหมุนตาม seed) · ถางต้นไม้และหินในช่องออก */
+function placeRuins(w) {
+  const { count, dist: [near, far], gap } = PROTO.ruins, hub = w.map.start, c = planOf(hub.x, hub.y), finds = Object.keys(PROTO.finds), taken = [];
+  const trail = new Set((w.map.trails || []).flatMap((tr) => tr.tiles)), reach = reachFromStart(w), lot = new Set(['plain', 'lowland', 'forest']);
+  const open = tilesWithin(w.map, hub, far).filter((t) => hexDist(t, hub) >= near && lot.has(t.type) && reach[t.idx] && !trail.has(t.idx) && !isRim(w.map, t));
+  const away = (t, want) => { const p = planOf(t.x, t.y), d = Math.abs(Math.atan2(p.py - c.py, p.px - c.px) - want) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
+  for (let i = 0; i < count; i++) {
+    const want = (i / count) * Math.PI * 2, score = (t) => away(t, want) * 2 + Math.abs(hexDist(t, hub) - (near + (i % 2)));
+    const spot = open.filter((t) => taken.every((x) => hexDist(x, t) >= gap)).sort((a, b) => score(a) - score(b) || a.idx - b.idx)[0];
+    if (!spot) break;
+    taken.push(spot);
+    for (const arr of [w.trees, w.oldTrees, w.oldTier, w.rocks]) arr[spot.idx] = 0;
+    w.cover[spot.idx] = 1;
+    const site = makeSite(w, PROTO.ruin, spot.idx, 'done');
+    site.need = {};
+    site.find = finds[(i + w.seed) % finds.length];
+    w.sites.push(site);
+  }
+  w.proto.start = w.people.length;
+}
+
 /** โลกใหม่ : mapV 1 = หุบเขาเดิม · 2 = หุบเขาใหญ่ (size ช่องต่อด้าน) · ruleset 'path_b' = โลกหลังล่ม (ใช้ mapV 2 เสมอ) · pickStart (เฉพาะ mapV 2) = รอผู้เล่นเลือกจุดตั้งแคมป์ : ยังไม่มีคน ของ หรือสัตว์ หมอกทั้งแผนที่ เวลาไม่เดินจนคำสั่ง settle_camp */
-export function createWorld(seed, { mapV = 1, size, pickStart = false, ruleset = 'legacy', pioneerName } = {}) {
-  const rules = { ruleset }, map = buildMap(seed, { mapV: isPathB(rules) ? PATH_B.mapV : mapV, size }), n = map.tiles.length;
+export function createWorld(seed, { mapV = 1, size, pickStart = false, ruleset = 'legacy', pioneerName, proto = false } = {}) {
+  const rules = { ruleset, ...(proto ? { proto } : {}) }, map = buildMap(seed, { mapV: isPathB(rules) ? PATH_B.mapV : mapV, size }), n = map.tiles.length;
   const w = {
     seed, rs: seed >>> 0, rt: (seed ^ RT_SALT) >>> 0, tick: tickOfMinute(WAKE_MINUTE), version: GAME_META.version, map,
     ...natureArrays(map), cover: new Uint8Array(n), wear: new Float32Array(n * 3), steps: new Uint16Array(n * 3), vis: new Uint8Array(n),
@@ -256,6 +280,7 @@ export function createWorld(seed, { mapV = 1, size, pickStart = false, ruleset =
     mapV: map.mapV, mapSize: map.w, pickingCamp: map.mapV >= 2 && !!pickStart,
   };
   if (isPathB(rules)) Object.assign(w, { ruleset, forage: initForage(map), pendingMigrants: null, pioneer: makePioneer(w, pioneerName) });   // โหมดเดิมไม่มีสี่ฟิลด์นี้ : serialize/hashWorld เท่าเดิม
+  if (proto) w.proto = { id: PROTO.id, ended: false, start: 0, stormHit: false };
   if (!w.pickingCamp) foundCamp(w, map.start.idx);
   return w;
 }
@@ -276,7 +301,7 @@ export function foundCamp(w, tile) {
     w.pioneer = makePioneer(w, w.pioneer?.name);
     w.history.push({ tick: w.tick, type: 'pioneer_start', id: w.pioneer.id, name: w.pioneer.name });
   }
-  placeTribe(w);
+  if (isProto(w)) placeRuins(w); else placeTribe(w);
   initWildlife(w);   // ท้ายสุด : เลข id และสายสุ่มของสัตว์ป่าไม่ไปรบกวนของเดิม
   return pile;
 }

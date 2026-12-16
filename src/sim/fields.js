@@ -5,9 +5,11 @@ import { hexDist } from './map.js';
 import { ageOf, clockAt, clockOf, daysPerSeasonOf, isPathB, lifeStageOf, rand, siteDef } from './state.js';
 import { available, canPlace, isDone, ledgerBump, occupiedTiles, placeSite, retireIfEmpty } from './sites.js';
 import { setWorkZone, zoneAccepts, zoneMask as wildZoneMask } from './wildlife.js';
+import { endJob, laborPerTick, localMinute } from './agents.js';
 
 const MIN_PER_HOUR = 60, EPS = 1e-9, FOOD = 'food', HIDE = 'hide';
 const FIELD = 'farm', FARMSTEAD = 'farmstead', PEN_SITE = 'pen';
+const siteById = (w, id) => w.sites.find((s) => s.id === id) || null;
 export const CROP = Object.freeze({ empty: 0, sown: 1, growing: 2, ripe: 3 });
 
 /** ค่าที่ไม่อยู่ใน gameDb : โตเท่าไรเมื่อวันนั้นไม่มีคนดูแลเลย (ตามสเปก "ครึ่งเดียว") · โตครบกี่ส่วนของ growDays ถึงเปลี่ยนจาก "หว่าน" เป็น "โต" */
@@ -345,6 +347,32 @@ export function gardenView(s) {
   const g = s.garden || { crop: CROP.empty, work: 0, growth: 0 }, r = (v) => Math.round(Math.max(0, Math.min(1, v)) * GARDEN_DIGITS) / GARDEN_DIGITS;
   const shown = g.crop === CROP.empty ? g.work / GARDEN.sowMin : g.crop === CROP.ripe ? 1 - g.work / GARDEN.harvestMin : 1;
   return { crop: g.crop, grow: g.crop === CROP.ripe ? 1 : r(g.growth / GARDEN.growDays), shown: r(shown) };
+}
+
+// ---------- งานแปลงผักของผู้ดูแล (agents.js เรียก) ----------
+export const GARDEN_KIND = 'garden';
+const GARDEN_TASK = 'garden_', ROLE_FARMER = 'farmer';
+/** ดูแลแปลงของบ้าน house ได้ตอนนี้ไหม : ต้องเป็นผู้ดูแลของบ้านนั้น (gardenKeepers) · เด็กโต = ช่วงทำงาน · แม่ = ช่วงสั้น GARDEN.motherWindows (เช้าก่อนงาน · เย็นท้ายงาน) */
+export function mayGarden(w, p, behavior, house) {
+  if (!house || !hasGarden(house) || p.home !== house.id) return false;
+  const k = gardenKeepers(w, house);
+  if (!k || !k.people.includes(p)) return false;
+  return k.kind === 'kid' ? behavior === 'WORK' : motherHours(localMinute(w, p));
+}
+/** งานแปลงผักของบ้านตัวเอง : มีงานในแปลง และยังไม่มีคนอื่นทำอยู่ · ไม่มี = null */
+export function pickGarden(w, p, behavior, near = null) {
+  const house = p.home === null ? null : siteById(w, p.home);
+  if (!house || (near && !near(house.tile)) || !gardenAction(house) || !mayGarden(w, p, behavior, house)) return null;
+  if (w.people.some((q) => q !== p && q.job && q.job.kind === GARDEN_KIND && q.job.site === house.id)) return null;
+  return { kind: GARDEN_KIND, site: house.id };
+}
+/** ผู้ดูแลลงมือ 1 tick ที่แปลง (ฝีมือชาวไร่) · ไม่มีงานเหลือ = จบงาน */
+export function runGarden(w, p, j) {
+  const site = siteById(w, j.site), task = site ? gardenAction(site) : null, spent = task ? gardenStep(w, site, laborPerTick(w, p, ROLE_FARMER)) : 0;
+  if (spent <= 0) return endJob(p);
+  p.state = 'work';
+  p.task = GARDEN_TASK + task;
+  return undefined;
 }
 
 // ====================== คอกสัตว์ ======================

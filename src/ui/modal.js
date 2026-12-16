@@ -1,11 +1,11 @@
 // modal.js — หน้าต่างลอย (โครงเปิด/ปิด) + แผงการ์ดด้านขวา (แบบ ข) : การ์ดสิ่งปลูกสร้าง/อาคารผลิต และการ์ดคน
 // open(title, body) : body เป็น Node · ปิดด้วยปุ่ม ✕ · คลิกฉากหลัง · Esc จัดการที่ app.js (ปุ่มลัดอยู่ที่เดียว)
-import { BUILDINGS, GATHER, PATH_B, PEN, RECIPES, UNITS, WORK_ZONE } from '../sim/gameDb.js';
-import { bldgDef, clockAt, isBuildingRetired, isPathB, resDef, resourceIdsOf, stagesOf } from '../sim/state.js';
+import { BUILDINGS, GATHER, PATH_B, PEN, PROTO, RECIPES, UNITS, WORK_ZONE } from '../sim/gameDb.js';
+import { bldgDef, clockAt, isBuildingRetired, isPathB, isProto, resDef, resourceIdsOf, stagesOf } from '../sim/state.js';
 import { icon } from '../../assets/icons/icons.js';
 import * as summary from '../sim/summary.js';
 import { VILLAGER } from '../render/isoMap.js';
-import { CHRONICLE_UI, PATH_B_UI, PERSON_UI, PIONEER_UI, REASON_TEXT, REASON_UNKNOWN, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, UI, personName, resDescText, taskText, zoneLabel } from './strings.js';
+import { CHRONICLE_UI, PATH_B_UI, PERSON_UI, PIONEER_UI, PROTO_UI, REASON_TEXT, REASON_UNKNOWN, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, UI, personName, resDescText, taskText, zoneLabel } from './strings.js';
 
 /** สร้าง element (ตัวช่วยร่วมของไฟล์ ui) */
 export function el(tag, cls, text) {
@@ -14,6 +14,9 @@ export function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+
+/** จอมือถือ (ตั้งหรือนอน) : เงื่อนไขเดียวกับ @media ชุดมือถือใน index.html */
+export const phoneQuery = window.matchMedia('(max-width: 560px), (max-height: 520px)');
 
 /** createModal(root) → { open(title, body, onClose?, locked?), close(), isOpen(), isLocked() } · onClose เรียกหลังปิด (ทุกทางที่ปิด) · locked = ไม่มีปุ่ม ✕ และคลิกฉากหลังไม่ปิด (หน้าเริ่มเกม) */
 export function createModal(root) {
@@ -369,7 +372,55 @@ function orderRow(on, label, order, acts) {
   return row;
 }
 
+// ---------- ซากบ้าน (ต้นแบบ 5 วัน) ----------
+/** ทางเลือกหนึ่งทางบนการ์ดซาก : ปุ่ม + ได้อะไร ใช้อะไร เสียอะไร */
+function ruinChoice(label, [gain, cost, lose], onPick) {
+  const box = el('div', 'ruin-choice'), row = el('div', 'row acts');
+  row.append(actButton(label, gain, onPick, 'primary'));
+  box.append(el('b', '', gain), el('div', 'muted', cost), el('div', 'muted', lose), row);
+  return box;
+}
+/** การ์ดซาก : ยังไม่เลือก = สองทางเลือก · กำลังทำ = ความคืบหน้า + หยุด · เสร็จ = สรุป */
+function ruinPaint(card, world, hide, acts) {
+  const r = card.ruin, body = el('div', 'card panel'), head = el('div', 'row between'), items = costText(r.gives), uses = Object.keys(r.gives).map((k) => PROTO_UI.uses[k]).filter(Boolean);
+  head.append(el('h3', '', r.name), actButton(SITE_UI.closeCard, '', hide));
+  body.append(head, el('div', 'muted', PROTO_UI.states[r.state]));
+  if (r.state === 'ruin') {
+    body.append(kv(PROTO_UI.inside, items), el('div', 'note', uses[0]),
+      ruinChoice(PROTO_UI.repair, [PROTO_UI.repairGain(r.beds), PROTO_UI.repairCost(costText(r.cost), r.repairHours), PROTO_UI.repairLose(items)], () => acts.ruin(card.id, 'repair')),
+      ruinChoice(PROTO_UI.strip, [PROTO_UI.stripGain(items), PROTO_UI.stripCost(r.stripHours), PROTO_UI.stripLose(r.beds)], () => acts.ruin(card.id, 'strip')));
+    return body;
+  }
+  if (card.done) {
+    body.append(el('div', 'note', r.state === 'home' ? PROTO_UI.homeNote(card.house.residents, card.house.beds) : PROTO_UI.bareNote));
+    return body;
+  }
+  body.append(stageBar(card), kv(SITE_UI.progress, `${Math.round(card.progress * PCT)}%`), ...materialRows(card), kv(SITE_UI.workers, SITE_UI.workersN(card.workers)));
+  for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(resDef(x.res).name, x.n, x.why, x.building && bldgDef(world, x.building).name)));
+  if (card.canHelp) body.append(orderRow(card.helping, PIONEER_UI.help, { site: card.id }, acts));
+  body.append(actButton(PROTO_UI.stop, '', () => acts.cancel(card.id), 'danger'));
+  return body;
+}
+
+/** หน้าเปิดต้นแบบ 5 วัน */
+export function showProtoIntro(modal, onClose) {
+  const body = el('div', 'page');
+  body.append(...PROTO_UI.intro.map((t) => el('p', '', t)), pageButton(modal, PROTO_UI.introGo));
+  modal.open(PROTO_UI.introTitle, body, onClose);
+}
+/** หน้าจบต้นแบบ : ผลที่เลือก ของที่ไม่ได้ · เล่นแผนที่เดิม แผนที่ใหม่ หรือดูแผนที่ต่อ */
+export function showProtoEnd(modal, proto, { onAgain, onFresh }) {
+  const body = el('div', 'page'), row = el('div', 'row'), lost = {}, kept = proto.houses.filter((h) => h.state !== 'bare');
+  for (const h of kept) for (const [res, n] of Object.entries(PROTO.finds[h.find].gives)) lost[res] = (lost[res] || 0) + n;
+  body.append(el('p', '', PROTO_UI.endBody(proto.homes, proto.bare, proto.houses.length - proto.homes - proto.bare)));
+  if (kept.length) body.append(el('p', 'muted', PROTO_UI.endLost(costText(lost))));
+  row.append(pageButton(modal, PROTO_UI.again, onAgain), pageButton(modal, PROTO_UI.fresh, onFresh), pageButton(modal, STAGE_UI.viewMap));
+  body.append(el('p', '', PROTO_UI.endAsk), row);
+  modal.open(PROTO_UI.endTitle(proto.alive, proto.start), body);
+}
+
 function sitePaint(card, world, hide, acts, editZone) {
+  if (card.ruin) return ruinPaint(card, world, hide, acts);
   const head = el('div', 'row between'), close = el('button', 'btn', SITE_UI.closeCard), body = el('div', 'card panel');
   close.type = 'button';
   close.addEventListener('click', hide);
@@ -382,7 +433,7 @@ function sitePaint(card, world, hide, acts, editZone) {
   if (note) body.append(el('div', 'note', note));
   for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(resDef(x.res).name, x.n, x.why, x.building && bldgDef(world, x.building).name)));
   if (card.house) body.append(...houseRows(card, acts));
-  if (card.camp) body.append(...campRows(card.camp, acts));
+  if (card.camp) body.append(...campRows(isProto(world) ? { ...card.camp, next: null } : card.camp, acts, isProto(world)));
   if (card.canHelp) body.append(orderRow(card.helping, PIONEER_UI.help, { site: card.id }, acts));
   if (!card.done && !card.cancelled) body.append(actButton(SITE_UI.cancel, '', () => acts.cancel(card.id), 'danger'));
   return body;
@@ -409,8 +460,9 @@ function houseRows(card, acts) {
 }
 
 /** การ์ดแคมป์กลาง : ระดับ ของในคลัง ขั้นถัดไป และปุ่มขยายเอง */
-function campRows(c, acts) {
+function campRows(c, acts, brief = false) {
   const rows = [kv(SITE_UI.campLevel, SITE_UI.campLevelN(c.level, c.name)), kv(SITE_UI.campStore, `${c.held}/${c.cap}`)];
+  if (brief) return rows;   // ต้นแบบ 5 วันไม่ขยายแคมป์
   if (!c.next) return [...rows, el('div', 'note', SITE_UI.campMax)];
   rows.push(kv(SITE_UI.campNext(c.next.name, c.next.cap), c.locked ? SITE_UI.campLocked(c.next.stage) : costText(c.next.cost)));
   if (c.upgrading !== null) return [...rows, el('div', 'note', SITE_UI.campUpgrading)];
@@ -524,6 +576,7 @@ export function createSiteSheet(root, deps) {
     cancel: (id) => { deps.run({ type: 'cancel', site: id }); hide(); },
     demolish: (id) => { deps.run({ type: 'demolish', site: id }); hide(); },
     move: (id) => { hide(); deps.moveHome(id); },
+    ruin: (id, act) => tell(deps.run({ type: 'ruin', site: id, act })),
     campUp: () => { deps.run({ type: 'camp_up' }); },
     plan: (id, plan) => tell(deps.run({ type: 'crop_plan', site: id, plan })),
     order: (target) => tell(deps.run({ type: 'pioneer_order', ...target })),

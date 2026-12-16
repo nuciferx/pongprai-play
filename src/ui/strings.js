@@ -1,4 +1,5 @@
 // strings.js — ข้อความทั้งหมดที่ผู้เล่นเห็น (ภาษาไทย) · ที่เดียวของโปรเจกต์
+import { PROTO } from '../sim/gameDb.js';
 
 export const TITLE = 'พงไพร';
 
@@ -75,6 +76,8 @@ export const STAGE_UI = {
 
 /** ปุ่มความเร็วบนปุ่ม : 0 = หยุด */
 export const SPEED_TEXT = (n) => (n === 0 ? '❚❚' : String(n));
+/** ปุ่มความเร็วปุ่มเดียวของจอมือถือ : แตะวน · หยุดอยู่ = เล่นต่อ */
+export const SPEED_CYCLE = (n) => (n === 0 ? '▶' : `×${n}`);
 
 // ====================== เมนูสร้าง ======================
 export const BUILD_UI = {
@@ -98,6 +101,13 @@ export const BUILD_UI = {
   beds: (n) => `${n} เตียง`,
   tabCount: (open, total) => `${open}/${total}`,
   zoneEditHint: (label, name, n) => `${label}ของ${name} · แตะช่องเพื่อเพิ่มหรือลบ (ครั้งละ 7 ช่อง) · เลือกไว้ ${n} ช่อง`,
+  /** จอสัมผัส : แตะช่อง = เลือก · ปุ่ม = ยืนยัน */
+  spotPick: (name) => `${name} · แตะช่องเขียวที่ต้องการ`,
+  spotReady: (name) => `${name} · แตะช่องเขียวอื่นเพื่อย้ายที่`,
+  spotOk: 'สร้างตรงนี้',
+  spotMove: 'ย้ายมาตรงนี้',
+  spotCancel: 'ยกเลิก',
+  closeMark: '✕',
   zoneOk: 'ตกลง',
   zoneCancel: 'ยกเลิก',
   zoneSaved: (label, n, skipped) => (n ? `บันทึก${label} ${n} ช่อง${skipped ? ` · ข้าม ${skipped} ช่องที่ใช้ไม่ได้` : ''}` : `ล้าง${label}แล้ว · กลับไปทำงานทั่วรัศมี`),
@@ -149,6 +159,10 @@ export const BUILDING_PURPOSE = {
 
 /** เหตุผลที่ command ปฏิเสธ (คีย์ตามค่า reason ที่ sim ส่งกลับ) */
 export const REASON_TEXT = {
+  no_ruin: 'ตรงนี้ไม่มีซากบ้านให้ลงมือ',
+  ruin_busy: 'ซากหลังนี้ลงมือไปแล้ว',
+  proto_off: 'ต้นแบบ 5 วันไม่ใช้คำสั่งนี้',
+  proto_ended: 'ครบ 5 วันแล้ว',
   camp_max: 'แคมป์ขยายเต็มขั้นแล้ว',
   camp_locked: 'ระดับถัดไปของแคมป์ยังไม่ปลดในด่านนี้',
   camp_busy: 'ชาวบ้านกำลังขยายแคมป์อยู่',
@@ -306,6 +320,7 @@ export const RES_BAR = {
 /** เมนูหมู่บ้าน : ปุ่มบนแถบสถานะ เปิดแผงแท็บของค่าที่ไม่ต้องเห็นตลอด */
 export const MENU_UI = {
   open: '☰ เมนู',
+  me: 'ฉัน',
   openTip: 'ทรัพยากรทั้งหมด เป้าหมายของด่าน ผู้คนและความน่าอยู่ พงศาวดาร',
   tabs: { res: 'ทรัพยากร', goals: 'เป้าหมาย', people: 'ผู้คน' },
   closeMark: '✕',
@@ -455,6 +470,9 @@ export const CHRONICLE_UI = {
     livestock_lost: () => 'สัตว์ในคอกหายไป',
     camp: () => 'ชาวบ้านกลับที่นอนไม่ทันค่ำ ก่อกองไฟตั้งแคมป์ค้างแรมกลางทาง',
     ore_found: (e, x) => `นักหาแร่พบสาย${x.res(e.res)}`,
+    ruin_plan: (e) => PROTO_UI.log[e.act](PROTO_UI.find(e.find)),
+    ruin_repaired: (e) => PROTO_UI.log.repaired(PROTO_UI.find(e.find)),
+    ruin_stripped: (e) => PROTO_UI.log.stripped(PROTO_UI.find(e.find)),
     home_plan: (e, x) => `ครอบครัวหนึ่งจับจองที่ดิน ลงมือสร้าง${x.building(e.building)}ของตัวเอง`,
     home_grow: (e, x) => `ครอบครัวหนึ่งลูกหลานมากขึ้น ขยายบ้านเป็น${x.building(e.building)}`,
     home_demolish: (e, x) => `รื้อ${x.building(e.building)}ตามคำสั่ง`,
@@ -467,7 +485,7 @@ export const CHRONICLE_UI = {
   },
   /** เหตุการณ์ร้าย = สีเตือน · เหตุการณ์ดี = สีเขียว · ที่เหลือสีปกติ */
   bad: ['death', 'pioneer_fallen', 'flood', 'wildlife', 'tribe_hostile', 'raid', 'theft', 'escaped', 'livestock_lost'],
-  good: ['stage', 'pioneer_start', 'pioneer_heir', 'shelter', 'birth', 'migrate', 'home_grow', 'camp_up', 'befriend', 'recovered', 'slain', 'ore_found', 'ore_sign'],
+  good: ['ruin_repaired', 'ruin_stripped', 'stage', 'pioneer_start', 'pioneer_heir', 'shelter', 'birth', 'migrate', 'home_grow', 'camp_up', 'befriend', 'recovered', 'slain', 'ore_found', 'ore_sign'],
   unknownEvent: 'เหตุการณ์ที่ไม่รู้จัก',
 };
 
@@ -487,6 +505,7 @@ export const START_UI = {
   worldLabel: 'โลกที่จะเล่น',
   /** โลกที่เลือกได้ตอนเริ่มใหม่ : คีย์ = ช่องเซฟ (SLOTS ใน app.js) · pioneer = มีช่องตั้งชื่อตัวฉัน */
   worlds: {
+    five: { name: '5 วันก่อนพายุ', hint: 'ต้นแบบสั้น ราว 12 นาที · ซ่อมหรือรื้อซากบ้านให้ทันพายุหนาวคืนที่ 5' },
     classic: { name: 'หุบเขาเดิม', hint: '48×48 ช่อง · เริ่มที่จุดกลางหุบเขาทันที' },
     big: { name: 'หุบเขาใหญ่ 5×', hint: '108×108 ช่อง · เลือกจุดตั้งแคมป์เอง' },
     pathb: { name: 'โลกหลังล่ม', pioneer: true, hint: '108×108 ช่อง · เอาตัวรอด 5 คน ของป่ามีจำกัด ต้องเตรียมน้ำหน้าแล้งและชุดหน้าหนาว' },
@@ -534,8 +553,9 @@ export const PATH_B_UI = {
   zones: { farmstead: 'เขตแปลง' },
   zoneNone: 'ยังไม่มีแปลง · กดกำหนดเขตแปลงแล้วเลือกช่องรอบบ้าน',
   tasks: { farm_sow: 'ลงพืชในแปลง', farm_tend: 'ดูแลแปลงพืช', farm_harvest: 'เก็บเกี่ยวพืชไร่' },
-  resWhat: { hide: 'หนังดิบ เย็บชุดกันหนาว' },
+  resWhat: { tools: 'ทำงานเร็วขึ้น คนละชิ้น', hide: 'หนังดิบ เย็บชุดกันหนาว' },
   resDesc: {
+    tools: 'เครื่องมือเหล็กเก่าที่ยังใช้ได้ ผู้ใหญ่ยืมจากกองกลางคนละชิ้น ทำงานทุกอย่างเร็วขึ้น',
     stone: 'หินก้อนจากผาหิน ใช้สร้างบ้าน หอเก็บน้ำ ป้อม และกำแพง',
     food: 'เนื้อ ปลา หัวมัน เผือก ถั่ว ผัก และของป่า ทุกคนกินวันละมื้อ ของป่ารอบแคมป์เก็บแล้วงอกคืนช้า อาหารหมดคนจะหิวและตาย',
     hide: 'หนังดิบจากสัตว์ที่ล่าหรือเลี้ยง ใช้เย็บชุดกันหนาว เก็บไว้มากเกินไปหนังจะเน่า',
@@ -601,4 +621,47 @@ export const MIGRANT_UI = {
   daysLeft: (n) => `รอคำตอบอีก ${n} วัน`,
   accept: 'รับ',
   reject: 'ปฏิเสธ',
+};
+
+// ====================== ต้นแบบ 5 วัน : ซ่อมหรือรื้อก่อนพายุ ======================
+export const PROTO_UI = {
+  find: (id) => PROTO.finds[id]?.name ?? '',
+  introTitle: '5 วันก่อนพายุ',
+  intro: [
+    'คุณกับคนอีก 4 คนมาถึงหมู่บ้านร้าง เหลือบ้านพัง 5 หลังรอบกองไฟ',
+    'คืนที่ 5 พายุหนาวจะมา คนที่ไม่มีที่อุ่นอาจไม่รอด',
+    'แตะซากบ้านแล้วเลือกได้ทางเดียว : ซ่อมเป็นที่นอน หรือรื้อเอาของข้างใน เวลาไม่พอสำหรับทุกหลัง',
+  ],
+  introGo: 'เริ่มวันที่ 1',
+  head: (day, days) => `วันที่ ${day}/${days}`,
+  storm: (h) => (h > 24 ? `พายุมาในอีก ${Math.floor(h / 24)} วัน ${Math.round(h % 24)} ชม.` : `พายุมาในอีก ${Math.ceil(h)} ชม.`),
+  stormNow: 'พายุมาแล้ว',
+  outlook: 'ถ้าพายุมาตอนนี้',
+  outlookNow: 'คืนนี้',
+  safe: (n) => `ปลอดภัยในบ้าน ${n} คน`,
+  hold: (n) => `ทนได้แต่เจ็บหนัก ${n} คน`,
+  risk: (n) => `ไม่รอด ${n} คน`,
+  ruinsLeft: (n) => `ซากที่ยังไม่ได้เลือก ${n} หลัง`,
+  houses: 'บ้านรอบกองไฟ (แตะเพื่อไปดู)',
+  states: { ruin: 'ยังไม่เลือก', home_work: 'กำลังซ่อม', home: 'ซ่อมแล้ว', bare_work: 'กำลังรื้อ', bare: 'รื้อแล้ว' },
+  inside: 'ของข้างใน',
+  repair: 'ซ่อม',
+  repairGain: (beds) => `ได้ที่นอนอุ่น ${beds} ที่ · รอดพายุแน่นอน`,
+  repairCost: (cost, h) => `ใช้ ${cost} · แรงงาน ${h} ชม.`,
+  repairLose: (items) => `เสียโอกาสได้ ${items}`,
+  strip: 'รื้อเอาของ',
+  stripGain: (items) => `ได้ ${items}`,
+  stripCost: (h) => `ไม่ใช้วัสดุ · แรงงาน ${h} ชม.`,
+  stripLose: (beds) => `เสียที่นอนอุ่น ${beds} ที่ถาวร`,
+  uses: { tools: 'เครื่องมือช่วยให้ผู้ใหญ่คนละชิ้นทำงานเร็วขึ้น', clothes: 'ชุดกันหนาวช่วยคนที่ไม่มีบ้านทนพายุได้ชุดละคน', food: 'มีอาหารแล้ว คนออกหาของกินน้อยลง มาช่วยงานได้มากขึ้น', wood: 'วัสดุซ่อมบ้านหลังอื่นได้ทันที', herb: 'สมุนไพรรักษาคนเจ็บ' },
+  stop: 'หยุดงานหลังนี้ (กลับเป็นซาก งานที่ทำไปแล้วเสียเปล่า)',
+  homeNote: (n, beds) => `มีคนนอน ${n}/${beds} คน`,
+  bareNote: 'เหลือแต่พื้นกับเสา ซ่อมไม่ได้แล้ว',
+  endTitle: (alive, start) => (alive === start ? 'รอดครบทุกคน' : alive ? `รอด ${alive} จาก ${start} คน` : 'ไม่มีใครรอดพายุ'),
+  endBody: (homes, bare, left) => `ซ่อม ${homes} หลัง · รื้อ ${bare} หลัง · ไม่ได้แตะ ${left} หลัง`,
+  endLost: (items) => `ของที่ไม่ได้ เพราะเลือกทางอื่นหรือทำไม่ทัน : ${items}`,
+  endAsk: 'ถ้าเล่นใหม่ คุณจะเปลี่ยนการเลือกหลังไหน',
+  again: 'เล่นแผนที่เดิมอีกครั้ง',
+  fresh: 'แผนที่ใหม่',
+  log: { repair: (x) => `ลงมือซ่อม${x}`, strip: (x) => `ลงมือรื้อ${x}`, repaired: (x) => `ซ่อม${x}เสร็จ มีที่นอนอุ่นเพิ่ม`, stripped: (x) => `รื้อ${x}เสร็จ ขนของเข้ากองกลาง` },
 };

@@ -4,7 +4,7 @@ import {
   BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry,
   Float32BufferAttribute, Group, InstancedMesh, Line, LineBasicMaterial, MeshStandardMaterial, Object3D, Mesh, Quaternion, SphereGeometry, Vector3,
 } from '../../vendor/three.module.js';
-import { BUILD, BUILDINGS, PROSPECT } from '../sim/gameDb.js';
+import { BUILD, BUILDINGS, PROSPECT, PROTO } from '../sim/gameDb.js';
 import { tileHash } from '../sim/map.js';
 import { siteDef } from '../sim/state.js';
 import { createSowField, fieldGeometry, tickFields } from './textures3d.js';
@@ -22,6 +22,7 @@ export const MODEL_OF = Object.freeze({
   prospector: 'bldg_42_prospector_hut', outpost: 'bldg_43_outpost', smelter: 'bldg_44_smelter', forge: 'bldg_45_forge', pen: 'bldg_46_pen',
   quarry: 'bldg_48_stone_quarry', mine: 'bldg_49_mine', clay_pit: 'bldg_51_clay_pit', charcoal_kiln: 'bldg_52_charcoal_kiln',
   cistern: 'bldg_58_cistern',
+  [PROTO.ruin]: 'bldg_59_ruin_house_a', [PROTO.home]: 'bldg_61_ruin_home_a', [PROTO.bare]: 'bldg_63_ruin_bare',
 });
 export const MODELS_URL = new URL('../../assets/models/buildings.json', import.meta.url);
 export const PROPS_URL = new URL('../../assets/models/props.json', import.meta.url);
@@ -81,6 +82,9 @@ const placeholders = {
   tent: () => [cone(0.7, 1.0, COLOR.straw, [0, 0, 0]), box(0.26, 0.46, 0.06, COLOR.dark, [0, 0, 0.5])],
   hut: () => [cyl(0.58, 0.4, COLOR.wall, [0, 0, 0]), cone(0.78, 0.7, COLOR.thatch, [0, 0.4, 0]), box(0.22, 0.34, 0.06, COLOR.dark, [0, 0, 0.58])],
   gable_house: () => [box(1.0, 0.55, 0.75, COLOR.wall, [0, 0, 0]), gable(1.1, 0.9, 0.5, COLOR.thatch, [0, 0.55, 0]), box(0.2, 0.34, 0.06, COLOR.dark, [0, 0, 0.38])],
+  [PROTO.ruin]: () => [box(0.72, 0.55, 0.6, COLOR.rock, [0, 0, 0]), gable(0.51, 0.78, 0.31, COLOR.dark, [-0.17, 0.55, 0])],
+  [PROTO.home]: () => [box(0.72, 0.55, 0.6, COLOR.wall, [0, 0, 0]), gable(0.86, 0.78, 0.31, COLOR.clay, [0, 0.55, 0])],
+  [PROTO.bare]: () => [box(0.8, 0.08, 0.8, COLOR.rock, [0, 0, 0]), box(0.08, 0.37, 0.08, COLOR.rock, [-0.3, 0, -0.3])],
   kiln: () => [piece(new SphereGeometry(0.62, SEG.round, 5, 0, Math.PI * 2, 0, Math.PI / 2), COLOR.clay), box(0.3, 0.24, 0.2, COLOR.dark, [0, 0, 0.52])],
   pen: () => {
     const n = SEG.round, r = 0.78, out = [];
@@ -164,7 +168,11 @@ const CAMP_MODEL = 'bldg_53_tent_camp';
 /** เหมืองปล่อง : เหมืองที่ไม่มีผนังให้หันเข้า (site.face == null · วางทับสายแร่กลางที่สูง) ใช้โมเดลกว้านเหนือปล่องแทน */
 const SHAFT_MODEL = 'bldg_50_mine_shaft';
 /** บ้านหน้าตาแบบ b (สันขวาง) : เลือกจากเลขช่องแบบกำหนดผลได้ · ภาพอย่างเดียว sim ไม่รู้จัก */
-const HOUSE_B = Object.freeze({ gable_house: 'bldg_55_river_cottage_b', family_house: 'bldg_57_river_house_b' }), HOUSE_B_SALT = 11;
+const HOUSE_B_SALT = 11;
+const HOUSE_B = Object.freeze({
+  gable_house: 'bldg_55_river_cottage_b', family_house: 'bldg_57_river_house_b',
+  [PROTO.ruin]: 'bldg_60_ruin_house_b', [PROTO.home]: 'bldg_62_ruin_home_b',
+});
 /** แคมป์กลาง 4 ระดับ (HUB · site.level) : โมเดลที่ปั้นไว้ bldg_22–25 (HOUSING ข้อ 9) */
 const CAMP_LEVEL_MODEL = Object.freeze([null, 'bldg_22_camp_lv1', 'bldg_23_camp_lv2', 'bldg_24_camp_lv3', 'bldg_25_camp_lv4']);
 function modelNameOf(site) {
@@ -203,6 +211,7 @@ const SITE_FLAME = Object.freeze({
   watchtower: { part: GLOW, when: NIGHT, grow: 3, open: true }, storehouse: { part: GLOW, when: NIGHT, grow: 2.2, open: true },
   townhall: { part: GLOW, when: NIGHT, grow: 1.8, open: true }, outpost: { part: GLOW, when: NIGHT, grow: 3, open: true },
   tent: { part: GLOW, when: NIGHT, grow: 2.2, open: true }, gable_house: { part: GLOW, when: NIGHT, grow: 2.5, open: true }, family_house: { part: GLOW, when: NIGHT, grow: 2.5, open: true },
+  [PROTO.home]: { part: GLOW, when: NIGHT, grow: 2.5, open: true },
   prospector: { part: LAMP_GLOW, when: NIGHT, grow: 1.6 }, mine: { part: LAMP_GLOW, when: NIGHT, grow: 1.6 },
   smokehouse: { part: GLOW, when: WORK, grow: 2.5, open: true }, forge: { part: GLOW, when: WORK, grow: 1 },
   kiln: { part: GLOW, when: WORK, grow: 1.2, front: true }, smelter: { part: GLOW, when: WORK, grow: 1.1, front: true }, salt_works: { part: GLOW, when: WORK, grow: 1.3, front: true },
@@ -226,6 +235,10 @@ export const campGeometry = (models) => (models && models[CAMP_MODEL] ? modelGeo
 /** geometry ของ site หนึ่งหลัง (null = ไม่ต้องวาดอะไร) · models = ผลโหลด buildings.json + props.json (null ระหว่างยังไม่เสร็จ → ตัวแทน) · rel(x, z) = ความสูงพื้นเทียบจุดวาง (ใช้กับผืนโคลนนา · ไม่ส่ง = พื้นราบ)
  *  probe(x, z) → { rel, ok } = ตรวจพื้นรอบอาคาร (เลือกฝั่งแปลงผักข้างบ้าน · ไม่ส่ง = ฝั่ง +x) */
 export function siteGeometry(site, models, rel = null, probe = null) {
+  if (site.stage !== STAGE.done && site.upgradeFrom === PROTO.ruin && (site.type === PROTO.home || site.type === PROTO.bare)) {
+    const ruin = siteGeometry({ ...site, type: site.upgradeFrom, stage: STAGE.done }, models);
+    return merge([ruin, ...stakes()]);
+  }
   if (site.stage === STAGE.planned) return merge(stakes());
   if (site.type === 'farm') { const g = fieldGeometry(site, site.field, rel); return site.damaged ? dull(g) : g; }
   if (site.stage === STAGE.clearing) return merge(bareSoil());
@@ -238,7 +251,7 @@ export function siteGeometry(site, models, rel = null, probe = null) {
 }
 
 /** กุญแจสร้างใหม่ : id / ขั้น / progress ปัดเป็นขั้นหยาบ / เสียหาย / โมเดลโหลดเสร็จ / ขั้นของแปลงผัก / ระดับ / ชนิดพืช */
-export const siteKey = (site, loaded) => `${site.id}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}|${site.field || ''}`;
+export const siteKey = (site, loaded) => `${site.id}|${site.type}|${site.upgradeFrom || ''}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}|${site.field || ''}`;
 
 // ====================== สวนผักข้างบ้านจั่ว (snap.sites[].garden · sim fields.js) ======================
 /** โมเดลแปลงผัก (ดิน ขอบ ร่อง 3 แถว กอผัก crop_<แถว>_<ลำดับ> ค้างไม้เลื้อย) วางชิดผนังข้างบ้าน หมุนให้ด้านยาวขนานผนังข้าง (แกน z) ค้างอยู่ด้านหลัง
@@ -315,7 +328,7 @@ export const PILE_MODEL = Object.freeze({
   salt: pileOf('salt'), copper_ore: pileOf('copper'), tin_ore: pileOf('tin'), bronze: pileOf('bronze'),
   clothes: pileOf('clothes'),
   charcoal: pileOf('charcoal'), leather: pileOf('leather'), meat: pileOf('meat'), fish: pileOf('fish'), smoked: pileOf('smoked'), sapling: pileOf('sapling'), rice: pileOf('rice'),
-  spear_wood: flat('prop_06_weapon_rack'), spear_brz: flat('prop_06_weapon_rack'),
+  tools: flat('prop_06_weapon_rack'), spear_wood: flat('prop_06_weapon_rack'), spear_brz: flat('prop_06_weapon_rack'),
 });
 /**
  * levelAt = สัดส่วนของเพดานที่ขึ้นระดับ 2 และ 3 · flatScale = ขนาดกอง prop ที่จำนวนน้อยสุด → เต็ม (เป็นขั้นตาม flatSteps) · storeCap = เพดานต่อชนิดของคลัง/กองติดตัว (อาคารเก็บรวมไม่มี outputCap)

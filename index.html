@@ -173,6 +173,7 @@
   .kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid rgba(255, 240, 215, 0.07); }
   .kv:last-of-type { border-bottom: 0; }
   .note { margin-top: 6px; font-size: 12px; color: #f0b66c; }
+  .ruin-choice { margin-top: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; line-height: 1.6; }
   .acts { gap: 6px; margin-top: 8px; }
   .acts .btn { flex: 1; white-space: nowrap; }
   .who { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
@@ -218,37 +219,66 @@
     .vital-list { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 2px; }
     .mats { padding-left: 7px; border-left: 0; }
   }
-  /* จอแคบ : นาฬิกา แถบสถานะ เมนู เป้าถัดไป แจ้งเตือน เรียงเป็นแถวเดียวกัน ไม่ซ้อนกัน */
-  @media (max-width: 560px) {
-    #hud { flex-direction: column; align-items: stretch; gap: 6px; }
-    #hud > div { display: contents; }
-    #hud .menu { max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); }
-    #hud:has(.menu:not([hidden])) .next-goal, #hud:has(.menu:not([hidden])) .alerts { display: none; }
-    #hud .clock { order: 1; } #hud .vitals { order: 2; } #hud .menu { order: 3; width: auto; } #hud .next-goal { order: 4; width: auto; } #hud .alerts { order: 5; }
-    #hud .clock { justify-content: space-between; gap: 8px; padding: 5px 8px; }
-    .vital { padding: 3px 5px; }
-    .speed button { width: 32px; height: 32px; }
-    .chron .muted { flex-basis: 100px; }
-    #build-root { align-items: flex-end; } .place-hint { align-self: center; }   /* ปุ่มสร้างชิดขวา ปุ่มนโยบายชิดซ้าย */
-    #sheet-root { position: fixed; right: 10px; bottom: 62px; width: 230px; max-height: calc(100vh - 300px); max-height: calc(100dvh - 300px); }
-  }
-  /* จอแคบหรือเตี้ย : ลิ้นชักสร้างกินที่เกือบทั้งแถวล่าง ปุ่มนโยบายและการ์ดหลบไประหว่างลิ้นชักเปิด */
-  @media (max-width: 900px), (max-height: 520px) { body.drawer-open #policy-root, body.drawer-open #sheet-root { display: none; } }
-  /* จอเตี้ย (มือถือแนวนอน) : การ์ดอาคารในลิ้นชักย่อลง · ระหว่างลิ้นชักเปิดเหลือแค่นาฬิกากับแถบสถานะ */
-  @media (max-height: 520px) {
-    .bcard { width: 116px; padding: 4px 6px; } .bcard img { width: 44px; height: 44px; } .bcard .why { display: none; }
-    .drawer { padding: 6px 8px; } .drawer .head { gap: 8px; margin-bottom: 4px; }
-    .drawer .tabs { flex-wrap: nowrap; overflow-x: auto; min-width: 0; scrollbar-width: none; } .drawer .tabs button { flex: none; white-space: nowrap; }
-    .vital { padding: 3px 5px; }
-    body.drawer-open .next-goal, body.drawer-open .alerts, #hud:has(.menu:not([hidden])) .next-goal, #hud:has(.menu:not([hidden])) .alerts { display: none; }
-  }
-  /* จอสัมผัส : ทุกปุ่มสูงพอให้นิ้วแตะ */
+  .speed .sp-cycle, .vital .narrow, .alert .more { display: none; }
+  .spot-acts { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
+  .spot-acts .btn { min-height: 44px; font-size: 15px; } .spot-acts .btn:disabled { opacity: 0.4; }
+  /* ---------- จอสัมผัส : ทุกปุ่มสูงพอให้นิ้วแตะ · ระหว่างเลือกช่องซ่อนแผงที่บังแผนที่ ---------- */
   @media (pointer: coarse) {
-    .speed button { min-width: 34px; min-height: 36px; } .tabs button { min-height: 36px; padding: 6px 12px; } .btn { min-height: 36px; padding: 8px 14px; } .pol-item { padding: 10px 12px; }
+    .speed button { min-width: 36px; min-height: 36px; } .tabs button { min-height: 36px; padding: 6px 12px; } .btn { min-height: 40px; padding: 8px 14px; } .pol-item { padding: 10px 12px; }
     .vital, .mats { min-height: 36px; align-items: center; } .menu-btn { min-height: 36px; padding: 6px 14px; } .chron-btn { min-height: 36px; padding: 6px 12px; }
     .next-head { min-height: 32px; align-items: center; } button.goal { min-height: 36px; align-items: center; } .res-row td { padding: 9px 4px; }
     .alert .go { min-height: 32px; padding: 4px 12px; font-size: 12px; } .pol-btn { min-height: 38px; padding: 8px 12px; } .gift-btn { min-height: 38px; }
+    body.placing #policy-root, body.placing #sheet-root, body.placing .next-goal, body.placing .alerts { display: none; }
   }
+  /* ---------- จอมือถือ (ตั้งหรือนอน · เงื่อนไขเดียวกับ phoneQuery ใน modal.js) : บน = เวลา + ค่าหลัก + เป้าบรรทัดเดียว · ล่าง = เมนู ฉัน สร้าง · แผงอื่นเป็นแผ่นเลื่อนขึ้นจากล่างทีละแผ่น ---------- */
+  @media (max-width: 560px), (max-height: 520px) {
+    #hud { top: 6px; left: 6px; right: 6px; gap: 4px; }
+    #hud > div { gap: 4px; }
+    .clock { gap: 8px; padding: 4px 6px 4px 8px; } .sun { width: 26px; height: 26px; } .sun .ico { width: 17px; height: 17px; }
+    .speed .sp-n { display: none; } .speed .sp-cycle { display: block; } .speed button { width: 48px; height: 40px; font-size: 14px; }
+    .vitals { flex-wrap: nowrap; justify-content: space-between; padding: 0 4px; overflow: hidden; }
+    .vital-list { display: flex; flex: none; flex-wrap: nowrap; gap: 0; }
+    .vital { padding: 3px 4px; gap: 4px; } .vital small { font-size: 11px; } .vital b { font-size: 12.5px; }
+    .vital .wide { display: none; } .vital .narrow { display: inline; }
+    .mats { padding: 3px 5px; gap: 8px; border-left: 0; font-size: 12.5px; } .mats .res-chip { gap: 3px; }
+    .me-bar { display: none; }
+    .next-goal { width: auto; max-width: 100%; padding: 6px 10px; }
+    .goal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 2px 10px; min-height: 34px; cursor: pointer; }
+    .goal-bar .next-head, .goal-bar .bar, .goal-bar > .muted, .goal-bar .goal > span:first-child:not(.goal-name):not(:only-child) { display: none; }
+    .goal-bar .menu-head { margin: 0; } .goal-bar .goal { width: auto; }
+    .alerts .alert + .alert { display: none; } .alerts.all .alert + .alert { display: inline-flex; } .alert .more { display: inline; } .alerts.all .more { display: none; }
+    .alert { padding: 3px 10px; font-size: 12px; }
+    #policy-root { left: 8px; bottom: 8px; display: flex; gap: 6px; }
+    #policy-root .btn, #policy-root .menu-btn, .build-open { min-height: 48px; margin: 0; padding: 8px 16px; border-radius: var(--r); font-size: 15px; font-weight: 700; box-shadow: var(--shadow); }
+    #policy-root .btn, #policy-root .menu-btn { background: var(--panel); color: var(--gold); border: 1px solid var(--line-hi); } #policy-root .menu-btn.on { background: var(--sage); color: #fff; }
+    #build-root { left: 8px; right: 8px; bottom: 8px; align-items: stretch; } .build-open { align-self: flex-end; padding: 8px 30px; }
+    .place-hint { padding: 8px 12px; font-size: 14px; } .place-hint > .btn { min-height: 44px; margin-top: 8px; }
+    .spot-acts .btn { flex: 1; min-height: 48px; } .spot-acts .primary { flex: 2; font-size: 16px; }
+    /* แผ่นล่าง : เมนู การ์ด ลิ้นชักสร้าง */
+    #hud .menu, #sheet-root { position: fixed; left: 8px; right: 8px; bottom: 64px; width: auto; max-width: none; max-height: 56vh; max-height: 56dvh; }
+    #sheet-root { max-height: 44vh; max-height: 44dvh; border-radius: var(--r); }
+    .ruin-choice { display: inline-block; vertical-align: top; width: calc(50% - 4px); min-height: 168px; padding: 7px 8px; font-size: 12px; line-height: 1.45; } .ruin-choice + .ruin-choice { margin-left: 8px; } .ruin-choice .btn { white-space: nowrap; padding: 8px 4px; }
+    .menu .policy { position: relative; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); } .menu .pol-btn { width: 100%; min-height: 44px; box-shadow: none; } .menu .pol-menu { right: 0; background: #1b1815; }
+    .menu .tabs button { padding: 6px 9px; }
+    .drawer { width: 100%; padding: 8px; } .drawer .head { margin-bottom: 6px; } .drawer .head .btn { min-width: 48px; min-height: 40px; }
+    .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); max-height: 46vh; max-height: 46dvh; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; }
+    .bcard { width: auto; padding: 5px 4px; } .bcard img { width: 52px; height: 52px; } .bcard .why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    body.drawer-open #policy-root, body.drawer-open #sheet-root, body.drawer-open .next-goal, body.drawer-open .alerts { display: none; }
+    body.placing #policy-root, body.placing #sheet-root, body.placing .next-goal, body.placing .alerts { display: none; }
+    #hud:has(.menu:not([hidden])) .next-goal, #hud:has(.menu:not([hidden])) .alerts { display: none; }
+    .chron .muted { flex-basis: 100px; }
+    #modal-root { padding: 10px; } .modal { max-height: 94vh; max-height: 94dvh; } .modal .x { width: 40px; height: 40px; }
+  }
+  @media (max-width: 560px) {   /* ตั้ง : แถบบนเรียงลงมาเต็มกว้าง */
+    #hud { flex-direction: column; align-items: stretch; } #hud > div { display: contents; }
+    #hud .clock { order: 1; justify-content: space-between; } #hud .clock > div:nth-child(2) { flex: 1; } #hud .vitals { order: 2; } #hud .next-goal { order: 3; align-self: flex-start; } #hud .alerts { order: 5; }
+  }
+  @media (max-width: 380px) { .vital { padding: 3px 2px; gap: 3px; } .vital small { font-size: 10px; } .vital b, .mats { font-size: 11.5px; } .mats { padding: 3px 2px; gap: 5px; } .mats .res-chip img.ico.px { width: 14px; height: 14px; } .goal-bar { gap: 0 8px; } .goal-bar .goal, .goal-bar .menu-head { font-size: 11.5px; } }
+  @media (max-height: 520px) and (min-width: 561px) {   /* นอน : แผ่นชิดขวา เห็นแผนที่ครึ่งซ้าย */
+    #hud .menu, #sheet-root { left: auto; width: 340px; max-height: calc(100vh - 124px); max-height: calc(100dvh - 124px); }
+    .place-hint { align-self: center; display: flex; align-items: center; gap: 12px; } .place-hint[hidden] { display: none; } .spot-acts { margin: 0; } .spot-acts .btn { white-space: nowrap; }
+  }
+  @media (min-width: 561px) and (max-width: 900px) { body.drawer-open #policy-root, body.drawer-open #sheet-root { display: none; } }
 </style>
 </head>
 <body>

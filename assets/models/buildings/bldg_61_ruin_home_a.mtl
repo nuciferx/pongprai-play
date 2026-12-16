@@ -1,0 +1,68 @@
+newmtl cement
+Kd 0.7255 0.7176 0.6627
+
+newmtl ashlar
+Kd 0.6039 0.6039 0.5961
+
+newmtl plank
+Kd 0.6588 0.4549 0.2471
+
+newmtl timberDark
+Kd 0.4314 0.2706 0.1490
+
+newmtl plankLight
+Kd 0.7647 0.5725 0.3451
+
+newmtl pane
+Kd 0.1804 0.1647 0.1647
+
+newmtl woodDark
+Kd 0.3529 0.2431 0.1490
+
+newmtl woodEnd
+Kd 0.8510 0.6980 0.4784
+
+newmtl crate
+Kd 0.6510 0.4314 0.2353
+
+newmtl door
+Kd 0.5412 0.3529 0.1882
+
+newmtl logEnd
+Kd 0.8235 0.6471 0.4275
+
+newmtl timber
+Kd 0.5451 0.3529 0.1961
+
+newmtl baked
+Kd 0.8510 0.3765 0.1765
+
+newmtl orange
+Kd 0.9569 0.5412 0.2588
+
+newmtl brick
+Kd 0.7059 0.2824 0.1569
+
+newmtl tarp
+Kd 0.3137 0.5255 0.6549
+
+newmtl dirt
+Kd 0.6902 0.5451 0.3686
+
+newmtl stoneDark
+Kd 0.4314 0.4471 0.4706
+
+newmtl stoneLight
+Kd 0.6627 0.6784 0.7020
+
+newmtl ash
+Kd 0.2314 0.2039 0.1961
+
+newmtl ember
+Kd 0.8784 0.4392 0.1804
+
+newmtl flame
+Kd 0.9608 0.5412 0.1647
+
+newmtl lamp
+Kd 1.0000 0.8157 0.4392

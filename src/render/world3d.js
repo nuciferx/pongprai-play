@@ -12,7 +12,7 @@ import { SEEN, createMist, pathGeometry, wornPlazas } from './textures3d.js';
 import { createCampfire, createFlames, createWeather3d } from './weather3d.js';
 
 /** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น */
-const VIEW = Object.freeze({ dragPx: 5, tilt: 40, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
+const VIEW = Object.freeze({ dragPx: 5, touchDragPx: 16, tilt: 40, maxDt: 0.1, zoomParam: 'zoom', focusParam: 'focus', crispParam: 'crisp' });
 /** โหมดวางอาคาร (R3) : สีเส้นขอบช่อง ok = วางได้ · no = วางไม่ได้ (จาง) · cur = ช่องที่เลือกไว้ · เงาอาคาร ghostOk/ghostNo · inset lift = ย่อและยกเส้น */
 const PLACE = Object.freeze({ zone: '#6FE05A', zoneCan: '#56723F', zoneInset: 0.72, ok: '#B8F0A6', no: '#8A4A40', cur: '#F6D27A', ghostOk: '#A8FFA0', ghostNo: '#FF7A66', ghostOpacity: 0.6, inset: 0.9, lift: 0.07 });
 const BEACON = Object.freeze({ color: '#FFE190', height: 5, radius: 0.72, scaleMax: 4, pulse: 2.8 });
@@ -399,9 +399,9 @@ export function createWorld3dView(canvas) {
     if (t) view.rig.focus(...tileCenter(t));
   }
 
-  function flyToTile(idx) {
+  function flyToTile(idx, near = CAM.zoomDefault) {
     const t = st.snap?.map.tiles[idx];
-    if (t) view.rig.flyTo(...tileCenter(t), zoom ?? CAM.zoomDefault);
+    if (t) view.rig.flyTo(...tileCenter(t), zoom ?? near);
   }
 
   /** ช่องที่ชี้ : ยิงรังสีใส่พื้น + อาคาร (ข้ามต้นไม้/หินที่เป็น instance) · เจออาคารใช้ช่องของ site นั้นเลย */
@@ -424,9 +424,11 @@ export function createWorld3dView(canvas) {
 
   /** แยกคลิกออกจากการลากกล้อง : ปล่อยปุ่มใกล้จุดกดมากพอ = คลิก */
   let down = null;
-  canvas.addEventListener('pointerdown', (e) => { down = e.button === PRIMARY ? { x: e.clientX, y: e.clientY } : null; });
+  /** นิ้วสั่นกว่าเมาส์ จึงยอมให้ขยับได้มากกว่า · นิ้วที่สองลงจอ = บีบซูม ไม่ใช่แตะ */
+  canvas.addEventListener('pointerdown', (e) => { down = e.button === PRIMARY && e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
+  canvas.addEventListener('pointercancel', () => { down = null; });
   canvas.addEventListener('pointerup', (e) => {
-    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < VIEW.dragPx) click(e);
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < (e.pointerType === 'touch' ? VIEW.touchDragPx : VIEW.dragPx)) click(e);
     down = null;
   });
 
@@ -555,10 +557,11 @@ export function createWorld3dView(canvas) {
       m.userData.flames.forEach((f, i) => { if (on(f)) flames.put('site' + id + '_' + i, f.at.x, f.at.y, f.at.z, f.size); });
     }
   }
-  /** ?win=warm เท่านั้น · หน้าต่างค่อย ๆ สว่างตามแสงกองไฟช่วงพลบค่ำ */
-  const windows = { sig: '', mesh: null, mat: q.get(WINDOW.param) === WINDOW.warm
-    ? new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }) : null };
+  /** ?win=warm หรือต้นแบบ 5 วัน (snap.proto) · หน้าต่างค่อย ๆ สว่างตามแสงกองไฟช่วงพลบค่ำ */
+  const paneMat = () => new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+  const windows = { sig: '', mesh: null, mat: q.get(WINDOW.param) === WINDOW.warm ? paneMat() : null };
   function syncWindows(snap, dark) {
+    if (snap.proto) windows.mat ??= paneMat();
     if (!windows.mat) return;
     const fire = st.look?.fire ?? (dark ? 1 : 0);
     windows.mat.opacity = WINDOW.opacity * Math.max(0, (fire - WINDOW.fadeFrom) / (1 - WINDOW.fadeFrom));

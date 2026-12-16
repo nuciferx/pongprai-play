@@ -1,0 +1,8 @@
+newmtl cement
+Kd 0.7255 0.7176 0.6627
+
+newmtl ashlar
+Kd 0.6039 0.6039 0.5961
+
+newmtl ashlarDark
+Kd 0.5255 0.5255 0.5412

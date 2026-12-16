@@ -6,6 +6,7 @@ const SUN = 'M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4
 
 export const ICONS = Object.freeze({
   // ---------- ทรัพยากรและน้ำ ----------
+  tools: `<path ${FILL} d="M5 4h9l3 3-2 2H5z"/><path d="M9 9v12h3V9"/>`,
   clothes: `<path ${FILL} d="M8 4l-4 3-2 9 3.5 1L7 12l-1 9h12l-1-9 1.5 5 3.5-1-2-9-4-3z"/><path d="M7 5l5 5 5-5M12 10v11M7 18h10"/>`,
   water: `<path ${FILL} d="M12 2C10 6 5 10.5 5 14a7 7 0 0 0 14 0c0-3.5-5-8-7-12Z"/><path d="M8.5 14a3.5 3.5 0 0 0 3.5 3.5"/>`,
   wood: `<circle ${FILL} cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12h.01M12 3.5v2M20.5 12h-2"/>`,

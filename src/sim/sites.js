@@ -1,7 +1,7 @@
 // sites.js — อาคารและการก่อสร้าง (DESIGN 7) : วางและยกเลิก site · เครื่องสถานะของขั้น · stock/held/coming · คำขอให้ agents
 // Pure JS : 0 DOM · ตัวเลขมาจาก gameDb.js · ไม่สุ่ม · ไม่ import นอก src/sim
 // ฟังก์ชัน deliver/take/labor/addWorker ใช้ตรง ๆ ได้ (เทสเรียกแทนคน) · agents.js (ticket C2) เรียกชุดเดียวกัน
-import { BIOME_TILES, BUILD, FIRE, FISHING, FOOD_STOCK, FORAGE_RESERVE, GAME_META, GATHER, HAUL, HUB, LICK, LIFE_STAGES, NATURE, OPENING, PATH_B, PEN, POLICIES, RECIPES, SEASONS, START, STOCKPILE } from './gameDb.js';
+import { BIOME_TILES, BUILD, FIRE, FISHING, FOOD_STOCK, FORAGE_RESERVE, GAME_META, GATHER, HAUL, HUB, LICK, LIFE_STAGES, NATURE, OPENING, PATH_B, PEN, POLICIES, PROTO, RECIPES, SEASONS, START, STOCKPILE } from './gameDb.js';
 import { clearRouteCache, cliffFace, findRoute, hasSite, hexDist, neighbor, isRim, isWalkable, reachFromStart, siteSpan, tilesWithin, workTile } from './map.js';
 import { WAKE_MINUTE, bldgDef, bldgListOf, clockOf, isBuildingRetired, isDark, isPathB, lifeStageOf, makeSite, siteDef, tickOfMinute } from './state.js';
 import { PEN_FEED_KEEP, cropAction, penWants } from './fields.js';
@@ -263,10 +263,18 @@ function onBuilt(w, site) {
   delete site.upgradeFrom;
   delete site.wrecked;   // ซ่อมหลังน้ำท่วมเสร็จแล้ว
   if (siteDef(site).campLevel) raiseCamp(w, site);
+  if (site.find) ruinDone(w, site);
   w.rolesDirty = true;   // อาคารใหม่อาจต้องมีคนประจำ และช่างว่างลง : แบ่งอาชีพใหม่ทันที (step.js)
   if (siteDef(site).beds) { w.homesDirty = true; noteShelter(w); }
   clearRouteCache(w);
   if (site.type === 'pen') site.herd = PEN.startHerd;
+}
+
+/** ซากบ้าน (ต้นแบบ 5 วัน) ซ่อมหรือรื้อเสร็จ : รื้อ = ของของบ้านหลังนั้นกองที่ช่อง รอคนแบกเข้ากองกลาง */
+function ruinDone(w, site) {
+  const stripped = site.type === PROTO.bare, gives = stripped ? PROTO.finds[site.find].gives : {};
+  for (const [res, n] of Object.entries(gives)) { bump(site.stock, res, n); ledgerAdd(w, res, 'gathered', n); }
+  w.history.push({ tick: w.tick, type: stripped ? 'ruin_stripped' : 'ruin_repaired', site: site.id, find: site.find });
 }
 
 /** งานขยายแคมป์เสร็จ : แคมป์กลางขึ้นระดับ · site ขยายหายไป (ของที่เหลือขนกลับเหมือน site ที่ยกเลิก) */

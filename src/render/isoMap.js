@@ -22,7 +22,7 @@ export const ROUND = Object.freeze({ frac: 0.5, segs: 6, handle: 0.55, shades: 5
 export const CACHE = Object.freeze({ maxPixels: 14e6, scales: Object.freeze([0.5, 0.75, 1, 1.5, 2]), pad: 16 });
 
 export const VIEW = Object.freeze({
-  zoomMin: 0.35, zoomMax: 2.5, wheelStep: 1.12, dragThreshold: 5, cullMargin: 96,
+  zoomMin: 0.35, zoomMax: 2.5, wheelStep: 1.12, dragThreshold: 5, touchThreshold: 16, cullMargin: 96,
   spriteScale: 1.15, spriteAnchor: Object.freeze({ x: 32, y: 54 }), fitPad: Object.freeze({ x: 160, y: 200 }),
   portraitBoost: 1.8,   // จอแนวตั้ง : ยอมตัดขอบซ้ายขวาให้ค่ายใหญ่ขึ้น (ไม่เกินพอดีแนวตั้ง)
 });
@@ -592,7 +592,7 @@ function makeHandlers(canvas, o) {
     const [a, b] = [...pointers.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
     if (S.pinchDist) zoomAt(o, (a.x + b.x) / 2, (a.y + b.y) / 2, d / S.pinchDist);
     S.pinchDist = d;
-    S.moved = o.dragThreshold + 1;
+    S.moved = o.touchThreshold + 1;
   };
   return {
     pointerdown(e) {
@@ -615,7 +615,7 @@ function makeHandlers(canvas, o) {
       const p = pointers.get(e.pointerId);
       pointers.delete(e.pointerId);
       S.pinchDist = 0;
-      if (p && pointers.size === 0 && S.moved < o.dragThreshold && e.type === 'pointerup') o.onClick(p.x, p.y);
+      if (p && pointers.size === 0 && S.moved < (e.pointerType === 'touch' ? o.touchThreshold : o.dragThreshold) && e.type === 'pointerup') o.onClick(p.x, p.y);
     },
     wheel(e) {
       e.preventDefault();
@@ -699,7 +699,7 @@ export function createIsoView(canvas) {
 
   const toWorld = (px, py) => ({ x: (px - st.w / 2) / cam.zoom + cam.x, y: (py - st.h / 2) / cam.zoom + cam.y });
   const detach = attachCameraInput(canvas, {
-    cam, clampZoom, wheelStep: VIEW.wheelStep, dragThreshold: VIEW.dragThreshold, getSize: () => ({ w: st.w, h: st.h }),
+    cam, clampZoom, wheelStep: VIEW.wheelStep, dragThreshold: VIEW.dragThreshold, touchThreshold: VIEW.touchThreshold, getSize: () => ({ w: st.w, h: st.h }),
     onClick: (px, py) => {
       if (!st.clickCb) return;
       const p = toWorld(px, py), tile = pickTile(p.x, p.y, st.list), person = ents.personAt(p.x, p.y);

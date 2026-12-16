@@ -1,8 +1,8 @@
 // life.js — ชีวิตของชาวบ้าน : จัดบ้าน (เตียงและครอบครัว) · โต แก่ เกิด ตาย ย้ายเข้า · ผู้สูงอายุสอนเด็ก (ใบ E2 · DESIGN 9 "ชีวิต")
 // ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ LIFE LIFE_STAGES ใน gameDb.js
-import { BIOME_TILES, BUILDINGS, CAMP, DAILY_PHASES, GAME_META, HOMES, HUB, LIFE, LIFE_STAGES, MOVE, PATH_B } from './gameDb.js';
+import { BIOME_TILES, BUILDINGS, CAMP, DAILY_PHASES, GAME_META, HOMES, HUB, LIFE, LIFE_STAGES, MOVE, PATH_B, PROTO } from './gameDb.js';
 import { edgeIndex, findRoute, hasSite, hexDist, isWalkable, neighbor, reachFromStart, stepCost } from './map.js';
-import { ageOf, bldgDef, cleanPioneerName, clockOf, daysPerSeasonOf, forageCap, isPathB, lifeStageOf, makePerson, makeSite, rand, randInt, siteDef } from './state.js';
+import { WAKE_MINUTE, ageOf, bldgDef, cleanPioneerName, clockOf, daysPerSeasonOf, forageCap, isPathB, isProto, lifeStageOf, makePerson, makeSite, rand, randInt, siteDef } from './state.js';
 import { campInfo, canPlace, consumeAt, consumeStored, isDone, isFireSite, occupiedTiles, placeSite, retireIfEmpty, siteBeds, staffNeeds, startUpgrade, storedOf, supplyAt } from './sites.js';
 import { DEATH_CAUSE, die, gatherSite, inTribeLand } from './hazards.js';
 import { looseWood } from './wildlife.js';
@@ -234,7 +234,7 @@ function growHome(w, family, own) {
 /** งานประจำเช้า : ครอบครัวที่ไม่มีบ้านจองที่สร้างบ้าน · บ้านที่เบียดเกินเตียงยกระดับ · ทีละหลังต่อครอบครัว
  *  ครอบครัวที่ไม่มีเตียงเลยลงมือได้ทันที · ที่เหลือติดเพดาน HOMES.maxSelfBuild และนโยบายหยุดขยาย (w.expandStop) */
 export function planHomes(w) {
-  if (!HOMES.selfBuild) return;
+  if (!HOMES.selfBuild || isProto(w)) return;   // ต้นแบบ 5 วัน : ที่นอนมาจากการซ่อมซากเท่านั้น
   const anchors = anchorsOf(w);
   for (const family of familiesOf(w)) {
     const f = famId(family), homeless = family.every((p) => p.home === null);
@@ -490,6 +490,7 @@ export function dailyLife(w) {
   }
   if (w.tick < GAME_META.ticksPerDay) return;
   assignHomes(w);
+  if (isProto(w)) return;
   birthsToday(w);
   migrationToday(w);
 }
@@ -515,7 +516,7 @@ export function stepTeaching(w) {
  *  → วาง site ขยายที่ช่องแคมป์ (ชาวบ้านสร้างเอง ระหว่างสร้างแคมป์ยังเก็บของ หุงหา เป็นจุดรวมได้ตามปกติ) */
 export function planCamp(w) {
   const c = campInfo(w);
-  if (HUB.autoUpgrade && c.fill >= HUB.upgradeAt) startCamp(w, c);
+  if (HUB.autoUpgrade && !isProto(w) && c.fill >= HUB.upgradeAt) startCamp(w, c);
 }
 
 /** เหตุที่ขยายแคมป์ไม่ได้ (คำสั่ง camp_up) */
@@ -712,4 +713,24 @@ export function heirRows(w) {
   const rows = w.people.filter((p) => p !== me).map((p) => ({ id: p.id, family: p.family, sameFamily: p.family === family, stage: lifeStageOf(w, p), age: ageOf(w, p), role: p.role }));
   const rank = (r) => (r.stage !== STAGE.adult ? 2 : r.sameFamily ? 0 : 1);
   return rows.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+}
+
+// ====================== ต้นแบบ 5 วัน : ซ่อมหรือรื้อซากบ้าน (PROTO · docs/settlers/PROTO_5DAY.md) ======================
+const RUIN_REASON = Object.freeze({ none: 'no_ruin', busy: 'ruin_busy' });
+const RUIN_ACT = Object.freeze({ repair: PROTO.home, strip: PROTO.bare });
+/** คำสั่ง ruin { site, act: 'repair' | 'strip' } : ชาวบ้านลงมือที่ซากหลังนั้นแบบงานก่อสร้าง (ซ่อม = ขนไม้หินมาก่อน · รื้อ = ใช้แรงอย่างเดียว) · ยกเลิกด้วยคำสั่ง cancel */
+export function workRuin(w, { site: id, act }) {
+  const s = siteById(w, id), to = Object.hasOwn(RUIN_ACT, act) ? RUIN_ACT[act] : null;
+  if (!s || !s.find || !to) return { ok: false, reason: RUIN_REASON.none };
+  if (s.type !== PROTO.ruin) return { ok: false, reason: RUIN_REASON.busy };
+  startUpgrade(w, s, to);
+  w.history.push({ tick: w.tick, type: 'ruin_plan', site: s.id, act, find: s.find });
+  return { ok: true, siteId: s.id };
+}
+
+/** จบต้นแบบ : เช้าหลังพายุ หรือไม่เหลือใคร · โลกหยุดเดิน */
+export function endProto(w) {
+  if (w.proto.ended || (w.people.length && w.tick < PROTO.days * GAME_META.ticksPerDay + WAKE_MINUTE / GAME_META.minutesPerTick)) return w.proto.ended;
+  w.proto.ended = true;
+  return true;
 }

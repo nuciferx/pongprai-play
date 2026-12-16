@@ -3,18 +3,18 @@
 // ฟิลด์ที่เพิ่มบนคน (สร้างเมื่ออ่านครั้งแรก · อยู่ใน JSON ปกติ) : goal (idx ปลายทางของเส้นทาง) · wanderGoal · wait · job
 // job : { kind:'build', site } | { kind:'operate'|'tend'|'craft', site } (คนประจำอาคารผลิต · sites.js) | { kind:'gather', res, tile, n, to, leg:0, work } (ครบเวลา → กลายเป็น haul leg 1 จาก from:null) | { kind:'haul', res, n, from, to, leg } | { kind:'guard', site, chase } (ยามที่ป้อม · ใบ E3) | { kind:'scout', site, tile, wait } | { kind:'gift', res, n, from, leg } (ของกำนัลคนป่า) · leg 0 = เดินไปรับ (held ที่ from) · leg 1 = แบกไปส่ง (coming ที่ to)
 import {
-  BUILD, COMBAT, CREATURE_MODE, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, ROLE_GROUP, STAFFING, START, TORCH, UNITS,
+  BUILD, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, ROLE_GROUP, STAFFING, START, UNITS,
 } from './gameDb.js';
 import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, reachFromStart, stepCost, workTile } from './map.js';
-import { CREATURE, ageOf, clockOf, isDark, isPathB, lifeStageOf, randInt, resDef, siteDef } from './state.js';
+import { ageOf, clockOf, isDark, isPathB, lifeStageOf, randInt, resDef, siteDef } from './state.js';
 import {
   addWorker, available, blockedBy, deliver, foodUrgent, findSink, findSource, forageNeeds, forageRange, gatherUnits, haulRequests, haulStock, storeRoom, supplyReader, takeFromNature, isBuilding, isDone, isFireSite, labor, release, removeWorker, reserve, reserveRoom, roomFor,
-  take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, ledgerAdd, urgentRoles, PREY_ROLES, preyNear,
+  take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, urgentRoles, PREY_ROLES, preyNear,
 } from './sites.js';
-import { droughtWorkMult, inTribeLand, winterStay } from './hazards.js';
+import { droughtWorkMult, fleeIntent, foesOf, giftOutstanding, giveGift, inTribeLand, menacing, pickGift, refugeTiles, returnGift, syncGift, toolMult, winterStay } from './hazards.js';
 import { campTileOf, considerCamp, leaveCamp, LOOSE_ROLES, onOrder, pioneerFallen, reserveOrder, standFor, syncOrder, tendCamps, tileGoods } from './life.js';
 import { NATURE_KINDS, isNatureRole, looseWood, natureLegTile, natureToHaul, pickNatureJob, runNatureJob, takeLooseWood } from './wildlife.js';
-import { gardenAction, gardenKeepers, gardenStep, hasGarden, motherHours, tendStep } from './fields.js';
+import { GARDEN_KIND, mayGarden, pickGarden, runGarden, tendStep } from './fields.js';
 
 /** เดินเล่นช่วง WORK (ยังไม่มีงานจริง · ไม่อยู่ใน gameDb) : รัศมีรอบถ้ำ (ช่อง) · ยืนพักกี่ tick */
 const WANDER_RADIUS = { adult: 4, child: 2 };
@@ -34,6 +34,9 @@ const WORK_MIN_PER_DAY = DAILY_PHASES.filter((p) => p.behavior === 'WORK').reduc
 const MIN_PER_HOUR = 60;
 const mod = (n, m) => ((n % m) + m) % m;
 const MINUTES_PER_DAY = GAME_META.ticksPerDay * GAME_META.minutesPerTick;
+
+/** นาทีของวันของคนนี้ (เหลื่อมตาม id เหมือนตารางวัน) */
+export const localMinute = (w, p) => mod(clockOf(w).minute - jitterOf(p.id), MINUTES_PER_DAY);
 
 /** พฤติกรรมของคนนี้ ณ ตอนนี้ (รวมเหลื่อมเวลาตาม id) : HOME | WORK | SLEEP */
 export const behaviorOf = (w, p) => behaviorAt(mod(clockOf(w).minute - jitterOf(p.id), MINUTES_PER_DAY));
@@ -209,7 +212,7 @@ function failRoute(w, p) {
 
 // ====================== อาชีพ ======================
 const isAdult = (w, p) => lifeStageOf(w, p) === 'adult';
-const carryCapOf = (p) => (UNITS[p.role] || UNITS.carrier).carryCap;
+export const carryCapOf = (p) => (UNITS[p.role] || UNITS.carrier).carryCap;
 
 /** จำนวนหน่วยสูงสุดที่แบกได้ในเที่ยวเดียวของทรัพยากร res เมื่อ carryCap = carryCap */
 export const carryLimit = (res, carryCap) => HAUL.unitsPerCap[resDef(res).weight >= HEAVY_WEIGHT ? 'heavy' : 'light'] * carryCap;
@@ -495,33 +498,6 @@ function pickJob(w, p, ctx) {
   return null;
 }
 
-// ---------- สวนผักหลังบ้าน (GARDEN · fields.js) ----------
-const GARDEN_KIND = 'garden', GARDEN_TASK = 'garden_', ROLE_FARMER = 'farmer';
-/** นาทีของวันของคนนี้ (เหลื่อมตาม id เหมือนตารางวัน) */
-const localMinute = (w, p) => mod(clockOf(w).minute - jitterOf(p.id), MINUTES_PER_DAY);
-/** ดูแลแปลงของบ้าน house ได้ตอนนี้ไหม : ต้องเป็นผู้ดูแลของบ้านนั้น (gardenKeepers) · เด็กโต = ช่วงทำงาน · แม่ = ช่วงสั้น GARDEN.motherWindows (เช้าก่อนงาน · เย็นท้ายงาน) */
-function mayGarden(w, p, behavior, house) {
-  if (!house || !hasGarden(house) || p.home !== house.id) return false;
-  const k = gardenKeepers(w, house);
-  if (!k || !k.people.includes(p)) return false;
-  return k.kind === 'kid' ? behavior === 'WORK' : motherHours(localMinute(w, p));
-}
-/** งานแปลงผักของบ้านตัวเอง : มีงานในแปลง และยังไม่มีคนอื่นทำอยู่ · ไม่มี = null */
-function pickGarden(w, p, behavior, near = null) {
-  const house = p.home === null ? null : siteOf(w, p.home);
-  if (!house || (near && !near(house.tile)) || !gardenAction(house) || !mayGarden(w, p, behavior, house)) return null;
-  if (w.people.some((q) => q !== p && q.job && q.job.kind === GARDEN_KIND && q.job.site === house.id)) return null;
-  return { kind: GARDEN_KIND, site: house.id };
-}
-/** ผู้ดูแลลงมือ 1 tick ที่แปลง (ฝีมือชาวไร่) · ไม่มีงานเหลือ = จบงาน */
-function runGarden(w, p, j) {
-  const site = siteOf(w, j.site), task = site ? gardenAction(site) : null, spent = task ? gardenStep(w, site, laborPerTick(w, p, ROLE_FARMER)) : 0;
-  if (spent <= 0) return endJob(p);
-  p.state = 'work';
-  p.task = GARDEN_TASK + task;
-  return undefined;
-}
-
 // ---------- คำสั่ง "ฉันไปช่วยที่นี่" (w.pioneer.order · life.js) ----------
 /** เก็บของชนิด res ที่ช่อง tile ไปลง sink (ไม่ระบุ = คลังใกล้สุด) · ไม่ไหว/ไม่มีที่วาง/เดินไม่ถึง = null */
 function gatherAt(w, p, res, tile) {
@@ -589,7 +565,7 @@ function legTile(w, p) {
   return stand === null ? p.at : stand;
 }
 
-function endJob(p) {
+export function endJob(p) {
   p.job = null;
   p.task = null;
   p.state = 'stand';
@@ -598,7 +574,7 @@ function endJob(p) {
 /** นาทีแรงงานต่อ tick = นาทีต่อ tick × laborMult ของวัย × ความเร็วตามฝีมือ (skill 0..1 → 1..speedAtFull) */
 export function laborPerTick(w, p, role = ROLE_BUILDER) {
   const skill = p.skill[role] ?? 0;
-  return GAME_META.minutesPerTick * LIFE_STAGES[lifeStageOf(w, p)].laborMult * (1 + (LIFE.skill.speedAtFull - 1) * skill) * (p.sick ? EXPOSURE.sickWorkMult : 1) * droughtWorkMult(w);
+  return GAME_META.minutesPerTick * LIFE_STAGES[lifeStageOf(w, p)].laborMult * (1 + (LIFE.skill.speedAtFull - 1) * skill) * (p.sick ? EXPOSURE.sickWorkMult : 1) * droughtWorkMult(w) * toolMult(w, p);
 }
 
 const gainSkill = (p, role, spent) => { p.skill[role] = Math.min(1, (p.skill[role] ?? 0) + (LIFE.skill.gainPerWorkDay * spent) / WORK_MIN_PER_DAY); };
@@ -750,59 +726,13 @@ function syncJob(w, p, behavior) {
   if (!dst || dst.cancelled) retarget(w, p, j);
 }
 
-// ====================== ภัย : หนี ยาม นักสำรวจ ของกำนัล (ใบ E3 · DESIGN 8, 9) ======================
+// ====================== ภัย : ยาม นักสำรวจ (ใบ E3 · DESIGN 8, 9 · หนีภัยและของกำนัลอยู่ hazards.js) ======================
 /** ค่าที่ไม่อยู่ใน gameDb (ตั้งโดย E3 · จูนใน E5) : ยามไล่ศัตรูที่หนีออกนอกรัศมีป้อมได้อีกกี่ช่อง · นักสำรวจหยุดดูรอบที่ถึงกี่ tick · ลองหาที่สำรวจที่เดินถึงได้กี่ช่อง */
 const GUARD_LEASH = 3, SCOUT_PAUSE = 12, SCOUT_TRIES = 8;
 const ROLE_WARRIOR = 'warrior', ROLE_SCOUT = 'scout', SHIFT_NIGHT = 'night', SHIFT_DAY = 'day', FOG_EDGE = 2;
 /** งานที่ยืนประจำจุด (ไม่ใช่งานขน) : ยามที่ป้อม · นักสำรวจที่เดินไปจุดหน้าหมอก */
 const POST_KINDS = Object.freeze(['guard', 'scout', 'garden']);
 const tileOf = (w, idx) => w.map.tiles[idx];
-
-/** ศัตรูที่กำลังจากไป (สัตว์ถอยกลับถิ่น โจรหนีออกแผนที่) ไม่ไล่ใคร : คนไม่ต้องวิ่งหนี */
-const menacing = (a) => a.mode !== CREATURE_MODE.retreat && a.mode !== CREATURE_MODE.flee;
-
-/** ศัตรูที่เป็นภัยตอนนี้ : สัตว์ป่า โจร และคนป่าเมื่อเป็นศัตรู */
-export const foesOf = (w) => w.animals.filter((a) => a.type !== CREATURE.tribe || w.tribe.relation === 'hostile');
-
-/** ที่หลบภัย : ป้อมยาม ป้อมหน้าด่าน และกองไฟที่ติดอยู่ (idx ช่อง) · shelters = ที่หลบที่เป็นอาคาร (เข้าไปข้างในได้ · กองไฟไม่ใช่) */
-function refugeTiles(w) {
-  const live = (s) => isDone(s) && !s.cancelled, shelters = new Set([...w.sites.filter((s) => live(s) && ['watchtower', 'outpost'].includes(s.type)).map((s) => s.tile)]);
-  const fires = w.sites.filter((s) => live(s) && isFireSite(s) && s.lit).map((s) => s.tile);
-  return { tiles: [...new Set([...shelters, ...fires])], shelters };
-}
-
-/** ศัตรูที่ใกล้ช่อง at ที่สุด : { foe, d } (ระยะเท่ากันเอา id ต่ำ) */
-function nearestFoe(w, at, foes) {
-  let best = { foe: null, d: Infinity };
-  for (const foe of foes) {
-    const d = hexDist(tileOf(w, at), tileOf(w, foe.at));
-    if (d < best.d) best = { foe, d };
-  }
-  return best;
-}
-
-/** ก้าวเดียวที่ไกลจากศัตรูที่สุด (ช่องเดินได้ ไม่มีอาคาร) · ไม่มี = อยู่ที่เดิม */
-function stepAway(w, p, foe) {
-  let best = p.at, bestD = hexDist(tileOf(w, p.at), tileOf(w, foe.at));
-  for (let e = 0; e < 6; e++) {
-    const n = neighbor(w.map, tileOf(w, p.at), e);
-    if (!n || !isWalkable(w, n) || hasSite(w, n) || !canStep(w, tileOf(w, p.at), n)) continue;
-    const d = hexDist(n, tileOf(w, foe.at));
-    if (d > bestD || (d === bestD && best !== p.at && n.idx < best)) { best = n.idx; bestD = d; }
-  }
-  return best;
-}
-
-/** คนที่ไม่ใช่นักรบเห็นศัตรูในระยะ COMBAT.fleeRadius → วิ่งไปที่หลบภัยที่ไกลจากศัตรูกว่าที่ยืนอยู่ (ใกล้ตัวที่สุด) · ถึงที่หลบแล้วอยู่ต่อ (อาคาร = เข้าไปข้างใน ศัตรูไม่ตี) · ไม่มีที่หลบ = ก้าวหนี · ไม่ต้องหนี = null */
-function fleeIntent(w, p, ctx) {
-  if (!ctx.foes.length || p.role === ROLE_WARRIOR || p.state === 'sleep') return null;
-  const { foe, d } = nearestFoe(w, p.at, ctx.foes);
-  if (d > COMBAT.fleeRadius) return null;
-  if (ctx.refuges.includes(p.at)) return { tile: p.at, rest: ctx.shelters.has(p.at) ? 'inside' : 'stand', flee: true };
-  const away = ctx.refuges.filter((r) => hexDist(tileOf(w, r), tileOf(w, foe.at)) > d)
-    .sort((a, b) => hexDist(tileOf(w, p.at), tileOf(w, a)) - hexDist(tileOf(w, p.at), tileOf(w, b)) || a - b);
-  return { tile: away.length ? away[0] : stepAway(w, p, foe), rest: 'stand', flee: true };
-}
 
 // ---------- ยามและกะ ----------
 /** กะของนักรบ : เรียงตาม id คนแรกกะกลางคืน คนต่อไปสลับกะกลางวัน (UNITS.warrior.nightShift) · คนอื่น = กะกลางวัน */
@@ -892,47 +822,6 @@ function runScout(p, j) {
   p.task = 'scout';
   j.wait += 1;
   if (j.wait >= SCOUT_PAUSE) endJob(p);
-}
-
-// ---------- ของกำนัลคนป่า ----------
-const giftInflight = (w, res) => w.people.reduce((n, p) => n + (p.job && p.job.kind === 'gift' && p.job.res === res ? p.job.n : 0), 0);
-
-/** ของกำนัลที่ยังต้องส่งอีก : [[res, n]] = ที่ต้องมี − ที่ส่งถึงแล้ว − ที่คนกำลังแบกไป · ไม่มีคำสั่ง = [] */
-export function giftOutstanding(w) {
-  if (!w.gift) return [];
-  return Object.entries(w.gift.need).map(([res, n]) => [res, n - (w.gift.given[res] || 0) - giftInflight(w, res)]).filter(([, n]) => n > 0);
-}
-
-/** รับของกำนัลจากคลังที่ใกล้ (จองไว้) ไปส่งค่ายคนป่า → งาน gift · ไม่มีคำสั่ง/ของ/ทางไป = null */
-function pickGift(w, p) {
-  if (!w.gift || w.tribe.camp === null || !findRoute(w, p.at, w.tribe.camp, p)) return null;
-  for (const [res, left] of giftOutstanding(w)) {
-    for (let n = Math.min(left, carryLimit(res, carryCapOf(p))); n >= 1; n--) {
-      const src = findSource(w, res, p.at, n);
-      if (src && reserve(src, res, n)) return { kind: 'gift', res, n, from: src.id, leg: 0 };
-    }
-  }
-  return null;
-}
-
-/** ถึงค่าย : ของกลายเป็นของกำนัล (ledger.used) นับเข้า w.gift.given */
-function giveGift(w, p, j) {
-  w.gift.given[j.res] = (w.gift.given[j.res] || 0) + p.carry.n;
-  ledgerAdd(w, j.res, 'used', p.carry.n);
-  p.carry = null;
-  endJob(p);
-}
-
-/** ส่งของกำนัลไม่ได้ (ค่ายไปไม่ถึง/คำสั่งหมดแล้ว) : เปลี่ยนเป็นงานขนกลับคลัง (ไม่มีที่ว่าง = ถือไว้รอ) */
-function returnGift(w, p, j) {
-  const sink = findSink(w, j.res, p.at, j.n);
-  p.job = { kind: 'haul', res: j.res, n: j.n, from: null, to: sink && reserveRoom(sink, j.res, j.n) ? sink.id : null, leg: 1 };
-}
-
-function syncGift(w, p, j, behavior) {
-  if (j.leg === 1) return w.gift ? undefined : returnGift(w, p, j);
-  if (behavior !== 'WORK' || !w.gift || !siteOf(w, j.from)) releaseJob(w, p);
-  return undefined;
 }
 
 // ====================== คบเพลิง (TORCH) ======================

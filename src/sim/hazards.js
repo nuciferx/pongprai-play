@@ -1,11 +1,11 @@
 // hazards.js — ความเป็นอยู่ของคน (DESIGN 8 "ความเป็นอยู่" · ใบ D3) : มื้อเย็น · จัดบ้านตามครอบครัว · หนาว · หมอยา · ตาย
 // Pure JS : 0 DOM · ไม่สุ่ม · ตัวเลขมาจาก gameDb.js (NEEDS · LIFE_STAGES · BUILDINGS · SEASONS) · ลงมือผ่านฟังก์ชัน consumeAt/consumeStored ของ sites.js เพื่อให้ ledger (I1) ตรง
 // งานรายเช้า dailyNeeds ประเมิน "เมื่อวาน/คืนที่ผ่านมา" · stepMeals ทำทุก tick ตอนคนนั่งล้อมกองไฟ · ฤดู (ใบ E1) : dailyWeather (น้ำท่วม) + ขาดน้ำในฤดูแล้งใน dailyNeeds · ชีวิต (ใบ E2) : dailyLife (โต แก่ ตายด้วยอายุ เกิด ย้ายเข้า) + stepTeaching (เด็กเรียนรู้ที่กองไฟ) · สัตว์ป่า ฯลฯ รอใบ E3
-import { BIOME_TILES, BUILD, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, EXPOSURE, GAME_META, LIFE_STAGES, MOVE, NEEDS, PATH_B, RECIPES, SEASONS, START, THREATS, TORCH, UNITS } from './gameDb.js';
-import { addStep, canStep, clearRouteCache, findRouteAvoiding, hasSite, hexDist, isWalkable, neighbor, revealAround, stepCost } from './map.js';
-import { CREATURE, THREAT_STREAM, clockAt, clockOf, daysPerSeasonOf, isPathB, lifeStageOf, makeCreature, rand, randInt, siteDef, tribeBefriendCostOf } from './state.js';
-import { behaviorOf, foesOf, removePerson } from './agents.js';
-import { PATIENT_BELOW, available, bump, consumeAt, consumeStored, deliver, findSink, isDone, isFireSite, ledgerAdd, natureOf, retireIfEmpty, roomFor, storedOf } from './sites.js';
+import { BIOME_TILES, BUILD, CAMP, COMBAT, CREATURE_MODE, DAILY_PHASES, EXPOSURE, GAME_META, LIFE_STAGES, MOVE, NEEDS, PATH_B, PROTO, RECIPES, SEASONS, START, THREATS, TORCH, UNITS } from './gameDb.js';
+import { addStep, canStep, clearRouteCache, findRoute, findRouteAvoiding, hasSite, hexDist, isWalkable, neighbor, revealAround, stepCost } from './map.js';
+import { CREATURE, THREAT_STREAM, clockAt, clockOf, daysPerSeasonOf, isPathB, isProto, lifeStageOf, makeCreature, rand, randInt, siteDef, tribeBefriendCostOf } from './state.js';
+import { behaviorOf, carryCapOf, carryLimit, endJob, releaseJob, removePerson } from './agents.js';
+import { PATIENT_BELOW, available, bump, consumeAt, consumeStored, deliver, findSink, findSource, isDone, isFireSite, ledgerAdd, natureOf, reserve, reserveRoom, retireIfEmpty, roomFor, storedOf } from './sites.js';
 
 import { bedSites, perDay, pickEdge, spawnMigrants } from './life.js';
 import { cropDef } from './fields.js';
@@ -227,10 +227,45 @@ export function winterStay(w, anchor) {
   return (p) => (lifeStageOf(w, p) !== ADULT || dressed.has(p.id) ? null : near);
 }
 
+// ====================== ต้นแบบ 5 วัน : เครื่องมือเหล็กและพายุหนาว (PROTO) ======================
+/** ความเร็วงานของคนนี้ : เครื่องมือในกองกลาง 1 ชิ้นต่อผู้ใหญ่ 1 คน (id น้อยก่อน) · โหมดอื่น = 1 */
+export function toolMult(w, p) {
+  const n = isProto(w) ? Math.floor(storedOf(w, 'tools')) : 0;
+  if (n < 1 || lifeStageOf(w, p) !== ADULT) return 1;
+  return w.people.filter((q) => q.id < p.id && lifeStageOf(w, q) === ADULT).length < n ? PROTO.toolSpeed : 1;
+}
+const STORM_FROM = (PROTO.days - 1) * GAME_META.ticksPerDay + PROTO.storm.fromMinute / GAME_META.minutesPerTick;
+const STORM_HIT = PROTO.days * GAME_META.ticksPerDay + PROTO.storm.hitMinute / GAME_META.minutesPerTick;
+export const stormOn = (w) => isProto(w) && w.tick >= STORM_FROM;
+/** อีกกี่ชั่วโมงหิมะเริ่มตก (0 = ตกแล้ว) */
+export const hoursToStorm = (w) => Math.max(0, ((STORM_FROM - w.tick) * GAME_META.minutesPerTick) / 60);
+
+/** พายุจะทำให้ใครเสียกี่ hp : [{ id, loss, why }] · มีเตียงในบ้าน = 0 · ชุดกันหนาวให้คนไม่มีบ้านก่อน (เด็กก่อนผู้ใหญ่) · nearFire(p) = นอนข้างกองไฟที่ติดอยู่ไหม */
+export function stormLosses(w, nearFire) {
+  const { hp, clothesSave } = PROTO.storm, out = w.people.filter((p) => p.home === null);
+  const dressed = wearers(w, out, (p) => lifeStageOf(w, p) !== ADULT);
+  return w.people.map((p) => {
+    if (p.home !== null) return { id: p.id, loss: 0, why: 'home' };
+    const fire = nearFire(p), coat = dressed.has(p.id);
+    return { id: p.id, loss: (fire ? hp.fire : hp.open) - (coat ? clothesSave : 0), why: coat ? 'clothes' : fire ? 'fire' : 'open' };
+  });
+}
+
+/** ทุก tick : ถึงเวลาพายุพัดแรงสุด คิดผลครั้งเดียว · คนที่ hp หมดตายเพราะหนาว */
+export function stepStorm(w) {
+  if (!isProto(w) || w.proto.stormHit || w.tick < STORM_HIT) return;
+  w.proto.stormHit = true;
+  const loss = new Map(stormLosses(w, (p) => isWarmTile(w, p.at)).map((x) => [x.id, x.loss]));
+  for (const p of [...w.people]) {
+    p.hp -= loss.get(p.id);
+    if (p.hp <= 0) die(w, p, DEATH_CAUSE.cold);
+  }
+}
+
 /** อากาศของวันนี้ที่ render ใช้ : ฤดูฝน = ฝนตก · ฤดูหนาว = หิมะ · ฤดูแล้ง = drought · flooded = ช่องที่ท่วมอยู่ (เฉพาะในฤดูฝน) */
 export function weatherToday(w) {
   const hazard = seasonOf(w).hazard, flooded = hazard === HAZARD.flood ? w.weather.flooded : [];
-  return { rain: hazard === HAZARD.flood, flood: flooded.length > 0, snow: hazard === HAZARD.cold, drought: hazard === HAZARD.drought, flooded };
+  return { rain: hazard === HAZARD.flood, flood: flooded.length > 0, snow: hazard === HAZARD.cold || stormOn(w), drought: hazard === HAZARD.drought, flooded };
 }
 
 /** โอกาสท่วมต่อช่องต่อเช้า : FLOOD_CHANCE คิดกับฤดูแบบเดิม (GAME_META.daysPerSeason วัน) · ฤดูยาวกว่า = โอกาสต่อวันน้อยลง ผลรวมทั้งฤดูเท่าเดิม */
@@ -731,6 +766,94 @@ function warriorStrike(w, p) {
 function fightRound(w) {
   for (const a of foesOf(w)) if (!a.gone) hostileStrike(w, a);
   for (const p of [...w.people]) if (p.role === 'warrior' && awake(p)) warriorStrike(w, p);
+}
+
+// ---------- คนหนีภัย (agents.js เรียกตอนตัดสินใจเดิน) ----------
+/** ศัตรูที่กำลังจากไป (สัตว์ถอยกลับถิ่น โจรหนีออกแผนที่) ไม่ไล่ใคร : คนไม่ต้องวิ่งหนี */
+export const menacing = (a) => a.mode !== CREATURE_MODE.retreat && a.mode !== CREATURE_MODE.flee;
+
+/** ศัตรูที่เป็นภัยตอนนี้ : สัตว์ป่า โจร และคนป่าเมื่อเป็นศัตรู */
+export const foesOf = (w) => w.animals.filter((a) => a.type !== CREATURE.tribe || w.tribe.relation === 'hostile');
+
+/** ที่หลบภัย : ป้อมยาม ป้อมหน้าด่าน และกองไฟที่ติดอยู่ (idx ช่อง) · shelters = ที่หลบที่เป็นอาคาร (เข้าไปข้างในได้ · กองไฟไม่ใช่) */
+export function refugeTiles(w) {
+  const live = (s) => isDone(s) && !s.cancelled, shelters = new Set([...w.sites.filter((s) => live(s) && ['watchtower', 'outpost'].includes(s.type)).map((s) => s.tile)]);
+  const fires = w.sites.filter((s) => live(s) && isFireSite(s) && s.lit).map((s) => s.tile);
+  return { tiles: [...new Set([...shelters, ...fires])], shelters };
+}
+
+/** ศัตรูที่ใกล้ช่อง at ที่สุด : { foe, d } (ระยะเท่ากันเอา id ต่ำ) */
+function nearestFoe(w, at, foes) {
+  let best = { foe: null, d: Infinity };
+  for (const foe of foes) {
+    const d = hexDist(tileAtIdx(w, at), tileAtIdx(w, foe.at));
+    if (d < best.d) best = { foe, d };
+  }
+  return best;
+}
+
+/** ก้าวเดียวที่ไกลจากศัตรูที่สุด (ช่องเดินได้ ไม่มีอาคาร) · ไม่มี = อยู่ที่เดิม */
+function stepAway(w, p, foe) {
+  let best = p.at, bestD = hexDist(tileAtIdx(w, p.at), tileAtIdx(w, foe.at));
+  for (let e = 0; e < 6; e++) {
+    const n = neighbor(w.map, tileAtIdx(w, p.at), e);
+    if (!n || !isWalkable(w, n) || hasSite(w, n) || !canStep(w, tileAtIdx(w, p.at), n)) continue;
+    const d = hexDist(n, tileAtIdx(w, foe.at));
+    if (d > bestD || (d === bestD && best !== p.at && n.idx < best)) { best = n.idx; bestD = d; }
+  }
+  return best;
+}
+
+/** คนที่ไม่ใช่นักรบเห็นศัตรูในระยะ COMBAT.fleeRadius → วิ่งไปที่หลบภัยที่ไกลจากศัตรูกว่าที่ยืนอยู่ (ใกล้ตัวที่สุด) · ถึงที่หลบแล้วอยู่ต่อ (อาคาร = เข้าไปข้างใน ศัตรูไม่ตี) · ไม่มีที่หลบ = ก้าวหนี · ไม่ต้องหนี = null */
+export function fleeIntent(w, p, ctx) {
+  if (!ctx.foes.length || p.role === 'warrior' || p.state === 'sleep') return null;
+  const { foe, d } = nearestFoe(w, p.at, ctx.foes);
+  if (d > COMBAT.fleeRadius) return null;
+  if (ctx.refuges.includes(p.at)) return { tile: p.at, rest: ctx.shelters.has(p.at) ? 'inside' : 'stand', flee: true };
+  const away = ctx.refuges.filter((r) => hexDist(tileAtIdx(w, r), tileAtIdx(w, foe.at)) > d)
+    .sort((a, b) => hexDist(tileAtIdx(w, p.at), tileAtIdx(w, a)) - hexDist(tileAtIdx(w, p.at), tileAtIdx(w, b)) || a - b);
+  return { tile: away.length ? away[0] : stepAway(w, p, foe), rest: 'stand', flee: true };
+}
+
+// ---------- ของกำนัลคนป่า ----------
+const giftInflight = (w, res) => w.people.reduce((n, p) => n + (p.job && p.job.kind === 'gift' && p.job.res === res ? p.job.n : 0), 0);
+
+/** ของกำนัลที่ยังต้องส่งอีก : [[res, n]] = ที่ต้องมี − ที่ส่งถึงแล้ว − ที่คนกำลังแบกไป · ไม่มีคำสั่ง = [] */
+export function giftOutstanding(w) {
+  if (!w.gift) return [];
+  return Object.entries(w.gift.need).map(([res, n]) => [res, n - (w.gift.given[res] || 0) - giftInflight(w, res)]).filter(([, n]) => n > 0);
+}
+
+/** รับของกำนัลจากคลังที่ใกล้ (จองไว้) ไปส่งค่ายคนป่า → งาน gift · ไม่มีคำสั่ง/ของ/ทางไป = null */
+export function pickGift(w, p) {
+  if (!w.gift || w.tribe.camp === null || !findRoute(w, p.at, w.tribe.camp, p)) return null;
+  for (const [res, left] of giftOutstanding(w)) {
+    for (let n = Math.min(left, carryLimit(res, carryCapOf(p))); n >= 1; n--) {
+      const src = findSource(w, res, p.at, n);
+      if (src && reserve(src, res, n)) return { kind: 'gift', res, n, from: src.id, leg: 0 };
+    }
+  }
+  return null;
+}
+
+/** ถึงค่าย : ของกลายเป็นของกำนัล (ledger.used) นับเข้า w.gift.given */
+export function giveGift(w, p, j) {
+  w.gift.given[j.res] = (w.gift.given[j.res] || 0) + p.carry.n;
+  ledgerAdd(w, j.res, 'used', p.carry.n);
+  p.carry = null;
+  endJob(p);
+}
+
+/** ส่งของกำนัลไม่ได้ (ค่ายไปไม่ถึง/คำสั่งหมดแล้ว) : เปลี่ยนเป็นงานขนกลับคลัง (ไม่มีที่ว่าง = ถือไว้รอ) */
+export function returnGift(w, p, j) {
+  const sink = findSink(w, j.res, p.at, j.n);
+  p.job = { kind: 'haul', res: j.res, n: j.n, from: null, to: sink && reserveRoom(sink, j.res, j.n) ? sink.id : null, leg: 1 };
+}
+
+export function syncGift(w, p, j, behavior) {
+  if (j.leg === 1) return w.gift ? undefined : returnGift(w, p, j);
+  if (behavior !== 'WORK' || !w.gift || !siteById(w, j.from)) releaseJob(w, p);
+  return undefined;
 }
 
 // ---------- รวมทุก tick ----------

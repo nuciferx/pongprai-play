@@ -1,13 +1,14 @@
 // buildMenu.js — ลิ้นชักสร้างด้านล่าง (แบบ ข) + โหมดเลือกช่อง : แท็บ 7 หมวด · การ์ดอาคารพร้อมราคาและ "ใช้ทำอะไร" · อาคารที่ยังล็อกแสดงจางพร้อมเงื่อนไขปลด
 // อ่านโลกผ่าน buildWorldSummary / placementMask · เปลี่ยนโลกผ่าน deps.run(command) เท่านั้น · ไฮไลต์ช่อง วงรัศมี และเงาอาคารวาดโดย render ผ่าน deps.setOverlay (2D หรือ 3D)
 // createCampPicker = แถบเลือกจุดตั้งแคมป์ของหุบเขาใหญ่ (ก่อนโลกเริ่มเดิน) ใช้ชั้นไฮไลต์และการแตะซ้ำแบบเดียวกัน
-// เลือกช่อง : แตะช่องเขียวครั้งแรก = เลือก (ทอง + วงรัศมี) · แตะช่องเดิมซ้ำ = วาง · Esc หรือคลิกขวา = ยกเลิก
+// เลือกช่อง (เมาส์) : คลิกช่องเขียวครั้งแรก = เลือก (ทอง + วงรัศมี) · คลิกซ้ำ = วาง · Esc หรือคลิกขวา = ยกเลิก
+// เลือกช่อง (นิ้ว/จอมือถือ) : เลือกอาคารแล้วลิ้นชักปิด เลือกช่องใกล้หมู่บ้านให้ก่อน · แตะช่องเขียวอื่น = ย้ายที่ · ปุ่มในแถบล่าง = ยืนยัน/ยกเลิก
 import { START, WORK_ZONE } from '../sim/gameDb.js';
 import { bldgDef, bldgListOf, isPathB, resDef, startOf } from '../sim/state.js';
 import { buildWorldSummary, campSight, campStartMask, homeMoveMask, placementBlock, placementMask, siteCard, zoneMask } from '../sim/summary.js';
 import { neighbor } from '../sim/map.js';
 import { buildingIconUrl, icon } from '../../assets/icons/icons.js';
-import { el } from './modal.js';
+import { el, phoneQuery } from './modal.js';
 import { BUILD_TABS, BUILD_UI, CAMP_PICK_UI, PLACE_BLOCK, REASON_TEXT, REASON_UNKNOWN, purposeText, zoneLabel } from './strings.js';
 
 /** หมวดของอาคารแต่ละชนิดในลิ้นชัก (คัมภีร์หัวข้อ 13 รอบ 3) · ที่เดียวของโปรเจกต์ · ไม่อยู่ในตาราง = หมวดส่วนกลาง
@@ -30,6 +31,10 @@ const RADIUS_FIELDS = Object.freeze(['warmRadius', 'guardRadius', 'scareWildlife
 const DRAWER_CLASS = 'drawer-open';
 /** จอสัมผัส : ข้อความไม่อ้างแป้นพิมพ์และคลิกขวา */
 const TOUCH = window.matchMedia('(pointer: coarse)').matches;
+/** วางด้วยปุ่มยืนยันแทนการแตะซ้ำ : จอสัมผัสทุกขนาด และจอเล็กแบบมือถือ */
+const byButton = () => TOUCH || phoneQuery.matches;
+/** class บน body ระหว่างเลือกช่อง (CSS ซ่อนแผงอื่นให้เห็นแผนที่) · ข้อความผลการวางบนจอเล็กหายเองในกี่ ms */
+const PLACING_CLASS = 'placing', TOAST_MS = 4000;
 
 const tabOf = (id) => TAB_OF[id] || TAB_DEFAULT;
 const radiiOf = (def) => [...new Set(RADIUS_FIELDS.map((f) => def[f]).filter(Boolean))];
@@ -45,12 +50,13 @@ function costRow(cost) {
   return row;
 }
 
-/** createBuildMenu(root, { getWorld(), run(cmd) → result, setOverlay(o), onZoneDone(siteId) }) → { tick(w), handleTile(tile), cancelPlacing(), toggle(), escape() → bool, isPlacing(), preview(id, tileIdx), focus(id), editZone(siteId) } */
+/** createBuildMenu(root, { getWorld(), run(cmd) → result, setOverlay(o), onZoneDone(siteId), goTo(idx) }) → { tick(w), handleTile(tile), cancelPlacing(), toggle(), escape() → bool, isPlacing(), preview(id, tileIdx), focus(id), editZone(siteId) } */
 export function createBuildMenu(root, deps) {
   const S = { open: false, edit: null, move: null, tab: TAB_START, sel: null, tile: -1, mask: null, block: '', msg: '', stage: -1, shelterFirst: null };
   const launcher = el('button', 'build-open panel', TOUCH ? BUILD_UI.open : BUILD_UI.openKey), drawer = el('div', 'drawer panel'), hint = el('div', 'place-hint panel');
   const zoneOk = el('button', 'btn', BUILD_UI.zoneOk), zoneCancel = el('button', 'btn', BUILD_UI.zoneCancel);
-  launcher.type = zoneOk.type = zoneCancel.type = 'button';
+  const spotOk = el('button', 'btn primary'), spotCancel = el('button', 'btn', BUILD_UI.spotCancel);
+  for (const b of [launcher, zoneOk, zoneCancel, spotOk, spotCancel]) b.type = 'button';
   root.replaceChildren(launcher, drawer, hint);
 
   const defOf = (id) => bldgDef(deps.getWorld(), id), nameOf = () => defOf(S.sel).name;
@@ -58,11 +64,32 @@ export function createBuildMenu(root, deps) {
   const buildable = () => bldgListOf(deps.getWorld()).filter((b) => !b.auto || !isPathB(deps.getWorld()));
 
   function showHint() {
-    const pick = S.move !== null ? BUILD_UI.movePick : BUILD_UI.pickTile;
+    const pick = byButton() ? (S.tile >= 0 ? BUILD_UI.spotReady : BUILD_UI.spotPick) : S.move !== null ? BUILD_UI.movePick : BUILD_UI.pickTile;
     const text = S.msg || (S.sel ? S.block || pick(nameOf(), TOUCH) : S.edit ? BUILD_UI.zoneEditHint(zoneLabel(isPathB(deps.getWorld()), S.edit.type), defOf(S.edit.type).name, S.edit.draft.size) : '');
     hint.textContent = text;
     if (S.edit) hint.append(zoneOk, zoneCancel);
+    else if (S.sel && byButton()) hint.append(spotButtons());
     hint.hidden = !text;
+  }
+
+  /** ปุ่มยืนยัน/ยกเลิกใต้ข้อความ (จอสัมผัส) : ยังไม่เลือกช่อง = ปุ่มยืนยันจาง */
+  function spotButtons() {
+    const row = el('div', 'spot-acts');
+    spotOk.textContent = S.move !== null ? BUILD_UI.spotMove : BUILD_UI.spotOk;
+    spotOk.disabled = S.tile < 0;
+    row.append(spotCancel, spotOk);
+    return row;
+  }
+
+  /** เลือกช่องเขียวที่ใกล้หมู่บ้านที่สุดให้ก่อน แล้วพากล้องไป (จอสัมผัส) : กดปุ่มยืนยันได้ทันที หรือแตะช่องอื่น */
+  function suggestSpot() {
+    const { tiles, start } = deps.getWorld().map, far = (i) => (tiles[i].x - start.x) ** 2 + (tiles[i].y - start.y) ** 2;
+    let best = -1;
+    S.mask.forEach((ok, i) => { if (ok && (best < 0 || far(i) < far(best))) best = i; });
+    if (best < 0) return;
+    S.tile = best;
+    overlay();
+    deps.goTo?.(best);
   }
 
   function overlay() {
@@ -156,6 +183,12 @@ export function createBuildMenu(root, deps) {
     showHint();
   }
 
+  /** จอมือถือ : ไม่มีแท็บ รวมทุกหมวดเป็นตารางเดียว สร้างได้ตอนนี้ขึ้นก่อน */
+  function phoneList(unlocked) {
+    const order = Object.keys(BUILD_TABS), rank = (b) => (unlocked.has(b.id) ? 0 : order.length + 1) + order.indexOf(tabOf(b.id));
+    return buildable().sort((a, b) => rank(a) - rank(b));
+  }
+
   /** แท็บหมวด : ป้ายต่อท้ายด้วยจำนวนที่สร้างได้ตอนนี้/ทั้งหมดในหมวด */
   function tabs(unlocked) {
     const row = el('div', 'tabs row');
@@ -171,30 +204,40 @@ export function createBuildMenu(root, deps) {
   }
 
   function render() {
-    launcher.hidden = S.open || deps.getWorld().pickingCamp;   // ยังไม่มีหมู่บ้าน : ยังสร้างอะไรไม่ได้
+    const phone = phoneQuery.matches;
+    launcher.hidden = S.open || (byButton() && (!!S.sel || !!S.edit)) || deps.getWorld().pickingCamp;   // ยังไม่มีหมู่บ้าน : ยังสร้างอะไรไม่ได้
     drawer.hidden = !S.open;
     document.body.classList.toggle(DRAWER_CLASS, S.open);
+    document.body.classList.toggle(PLACING_CLASS, !!S.sel || !!S.edit);
     showHint();
     if (!S.open) return;
     const sum = buildWorldSummary(deps.getWorld()), unlocked = new Set(sum.unlocked), strip = el('div', 'strip');
-    const list = buildable().filter((b) => tabOf(b.id) === S.tab);
+    const list = phone ? phoneList(unlocked) : buildable().filter((b) => tabOf(b.id) === S.tab);
     const reached = (b) => b.stage <= deps.getWorld().stage;
     for (const b of list) strip.append(card(b, unlocked.has(b.id), sum.shelterFirst && reached(b), sum.selfBuilt && !!b.beds && reached(b)));
     if (!list.length) strip.append(el('span', 'muted', BUILD_UI.empty));
-    const close = el('button', 'btn', BUILD_UI.close);
+    const close = el('button', 'btn', phone ? BUILD_UI.closeMark : BUILD_UI.close);
     close.type = 'button';
     close.addEventListener('click', closeDrawer);
     drawer.replaceChildren(el('div', 'head'), strip);
-    drawer.firstChild.append(tabs(unlocked), close);
+    drawer.firstChild.append(phone ? el('b', 'gold', BUILD_UI.open) : tabs(unlocked), close);
   }
 
   function say(text) { S.msg = text; showHint(); }
+
+  /** ข้อความผลบนจอเล็ก : แสดงครู่เดียวแล้วคืนจอ */
+  function toast(text) {
+    say(text);
+    setTimeout(() => { if (S.msg === text && !S.sel) say(''); }, TOAST_MS);
+  }
 
   function choose(id) {
     S.sel = id;
     S.tile = -1;
     S.msg = '';
+    if (byButton()) S.open = false;
     overlay();
+    if (byButton()) suggestSpot();
     render();
   }
 
@@ -215,8 +258,8 @@ export function createBuildMenu(root, deps) {
     const moving = S.move !== null, name = nameOf();
     const r = deps.run(moving ? { type: 'move_home', site: S.move, tile: idx } : { type: 'place', building: S.sel, tile: idx });
     S.tile = -1;
-    if (moving && r.ok) cancelPlacing();
-    say(r.ok ? (moving ? BUILD_UI.moved(name) : BUILD_UI.placed(name)) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
+    if (r.ok && (moving || byButton())) cancelPlacing();
+    (S.sel ? say : toast)(r.ok ? (moving ? BUILD_UI.moved(name) : BUILD_UI.placed(name)) : REASON_TEXT[r.reason] || REASON_UNKNOWN);
     overlay();
   }
 
@@ -237,9 +280,13 @@ export function createBuildMenu(root, deps) {
   function handleTile(tile) {
     if (S.edit) { paintZone(tile); return true; }
     if (!S.sel) return false;
-    if (!S.mask[tile.idx]) tryPlace(tile.idx);   // ช่องแดง : sim ปฏิเสธและบอกเหตุผลเอง
-    else if (S.tile !== tile.idx) { S.tile = tile.idx; say(BUILD_UI.confirmTile(nameOf())); overlay(); }
-    else tryPlace(tile.idx);
+    const keep = S.tile;
+    if (!S.mask[tile.idx]) {   // ช่องแดง : sim ปฏิเสธและบอกเหตุผลเอง · จอสัมผัสคงช่องที่เลือกไว้เดิม
+      tryPlace(tile.idx);
+      if (S.sel && byButton()) { S.tile = keep; overlay(); showHint(); }
+    }
+    else if (S.tile !== tile.idx) { S.tile = tile.idx; say(byButton() ? '' : BUILD_UI.confirmTile(nameOf())); overlay(); }
+    else if (!byButton()) tryPlace(tile.idx);
     return true;
   }
 
@@ -247,6 +294,7 @@ export function createBuildMenu(root, deps) {
   function tick(w) {
     if (S.edit) { const card = siteCard(w, S.edit.site); if (!card || card.cancelled) return exitZone(''); }
     if (S.sel || S.edit) overlay();
+    if (S.sel && byButton() && spotOk.disabled !== S.tile < 0) showHint();   // ช่องที่เลือกถูกใช้ไประหว่างคิด
     const first = buildWorldSummary(w).shelterFirst;
     if (S.open && (w.stage !== S.stage || first !== S.shelterFirst)) render();
     S.stage = w.stage;
@@ -282,6 +330,9 @@ export function createBuildMenu(root, deps) {
   }
 
   launcher.addEventListener('click', toggle);
+  spotOk.addEventListener('click', () => { if (S.tile >= 0) tryPlace(S.tile); });
+  spotCancel.addEventListener('click', () => cancelPlacing());
+  phoneQuery.addEventListener('change', render);
   zoneOk.addEventListener('click', saveZone);
   zoneCancel.addEventListener('click', () => exitZone(''));
   render();
