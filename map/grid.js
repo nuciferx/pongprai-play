@@ -30,6 +30,20 @@ function triangles(rings, side) {
   return { verts, tris };
 }
 
+/** จุดและสามเหลี่ยมในกรอบจัตุรัส n × n (หน่วย side) กลางอยู่ที่ 0,0 : แถวคี่มีจุดปิดหัวท้าย ขอบจึงตรง */
+function squareTriangles(n, side) {
+  const rows = Math.round(n / ROW), verts = [], line = [], tris = [], half = n * side / 2;
+  for (let r = 0; r <= rows; r++) {
+    const xs = r % 2 ? [0, ...Array.from({ length: n }, (_, i) => i + 0.5), n] : Array.from({ length: n + 1 }, (_, i) => i);
+    line.push(xs.map((x) => verts.push({ x: x * side - half, z: r / rows * n * side - half }) - 1));
+  }
+  for (let r = 0; r < rows; r++) {
+    const odd = line[r % 2 ? r : r + 1], even = line[r % 2 ? r + 1 : r];
+    for (let i = 0; i <= n; i++) { tris.push([odd[i], odd[i + 1], even[i]]); if (i < n) tris.push([even[i], even[i + 1], odd[i + 1]]); }
+  }
+  return { verts, tris };
+}
+
 /** สุ่มจับคู่สามเหลี่ยมที่ติดกันเป็นสี่เหลี่ยม · ที่เหลือคู่ไม่ได้คงเป็นสามเหลี่ยม */
 function mergePairs(tris, rng) {
   const owners = new Map(), used = new Set(), faces = [];
@@ -87,7 +101,8 @@ function pullSquare(verts, q, half, force) {
 
 /** เลื่อนจุดเท่าที่ทุกช่องรอบจุดยังนูน */
 function nudge(grid, v, dx, dz) {
-  const p = grid.verts[v], x = p.x, z = p.z;
+  const p = grid.verts[v], x = p.x, z = p.z, R = grid.edge;
+  if (R) { if (Math.abs(Math.abs(x) - R) < 1e-6) dx = 0; if (Math.abs(Math.abs(z) - R) < 1e-6) dz = 0; }   // จุดบนขอบจัตุรัสเลื่อนได้แค่ตามขอบ
   for (let k = 1; k > 0.2; k /= 2) {
     p.x = x + dx * k; p.z = z + dz * k;
     if (grid.around[v].every((c) => squareness(grid.verts, grid.cells[c]) > 0.34)) return;
@@ -135,15 +150,15 @@ function link(verts, cells) {
 }
 
 /** → { verts[{x,z}], cells[[v×4]], edges, near[cell][side] = { cell, side } | null, around[v] = [cell] } */
-export function makeGrid(seed, { rings = 9, side = 2 } = {}) {
-  const { verts, tris } = triangles(rings, side), cells = subdivide(verts, mergePairs(tris, makeRng(seed)));
-  const grid = { verts, cells, half: side * 0.235, ...link(verts, cells) };
+export function makeGrid(seed, { rings = 9, side = 2, square = 0, rounds = 60 } = {}) {
+  const { verts, tris } = square ? squareTriangles(square, side) : triangles(rings, side), cells = subdivide(verts, mergePairs(tris, makeRng(seed)));
+  const grid = { verts, cells, edge: square * side / 2, half: side * 0.235, ...link(verts, cells) };
   for (let i = 0; i < 12; i++) grid.around.forEach((cs, v) => {   // Laplacian : เข้าหาค่าเฉลี่ยของช่องรอบจุด
     if (cs.length < 3) return;
     const c = cs.map((k) => centerOf(grid, k));
     nudge(grid, v, (c.reduce((s, p) => s + p.x, 0) / c.length - verts[v].x) * 0.4, (c.reduce((s, p) => s + p.z, 0) / c.length - verts[v].z) * 0.4);
   });
-  relax(grid, 60, 0.35);
+  relax(grid, rounds, 0.35);
   return grid;
 }
 export function centerOf(grid, c) {
