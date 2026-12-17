@@ -3,7 +3,7 @@
 // Pure JS : 0 DOM · ไม่ import อะไรนอก src/sim · ช่องที่ได้ไม่มีพิกัดจอ (sx, sy, bottom) — ชั้นวาดเติมเอง · ความสึกของทางเก็บรายขอบใน w.wear
 // ช่องเรียงแบบแถวเหลื่อม (odd-r) : ช่อง (x,y) ในแถวคี่เลื่อนขวาครึ่งช่อง
 // พิกัดต่อเนื่อง plan (px,py) : 1 หน่วย = ระยะระหว่างจุดกลางช่องที่ติดกัน
-import { BUILD, BUILDINGS, GAME_META, HUB, MOVE, PROSPECT, SEASONS, START, UNITS, VISION, WEAR } from './gameDb.js';
+import { BUILD, BUILDINGS, GAME_META, HUB, MOVE, PATH_B, PROSPECT, SEASONS, START, UNITS, VISION, WEAR } from './gameDb.js';
 
 /** แผนที่ : แม่น้ำไหลตามแกน y กว้าง 2 ช่อง · ค่ายอยู่ริมน้ำฝั่งบ้าน · แถบริมน้ำ (riverbank) เฉพาะช่วงใกล้ค่าย */
 export const MAP = Object.freeze({
@@ -610,6 +610,70 @@ export function canStep(w, a, b) {
 /** ช่องที่มีอาคารตั้งอยู่ไหม */
 export const hasSite = (w, t) => routeCache(w).sites.has(t.idx);
 
+// ====================== เดินอิสระของตัวฉัน (PATH_B.walk) ======================
+/** ทิศจากกลางช่องไปเพื่อนบ้าน e (E SE SW W NW NE) เป็นเวกเตอร์หน่วยบนพื้นโลก */
+const EDGE_OUT = Object.freeze([[1, 0], [0.5, ROW], [-0.5, ROW], [-1, 0], [-0.5, -ROW], [0.5, -ROW]]);
+/** ตัวฉันยืนช่องนี้ได้ไหม : เดินได้ตามปกติ หรือลุยได้ */
+const canWade = (w, t) => !!t && (isWalkable(w, t) || PATH_B.walk.wade.includes(t.type));
+/** ตัวฉันข้ามขอบนี้ได้ไหม : เดินได้ตามปกติ หรือปีนได้ (ต่างระดับไม่เกิน climbMax · รวมข้างทางขึ้นเขา) */
+const canClimb = (w, a, b) => canStep(w, a, b) || Math.abs(a.h - b.h) <= PATH_B.walk.climbMax;
+/** ช่องติดกันที่เดินอิสระเข้าไม่ได้ : 'wall' (ผาสูงเกินปีน ขอบแผนที่) | 'fog' (ยังไม่เคยเห็น) | null */
+function shutBy(w, t, n) {
+  if (!n || !canWade(w, n) || !canClimb(w, t, n)) return 'wall';
+  return w.vis[n.idx] ? null : 'fog';   // ขอบหมอก (VIS_EDGE) มองเห็นแล้ว จึงขึ้นไปยืนได้ แต่ไม่เปิดหมอกต่อ
+}
+/** ก้าวย่อยหนึ่งก้าว : กันที่ขอบช่องที่ปิด ดันออกจากวงอาคาร · เริ่มในที่ขวางอยู่แล้ว = ออกได้อย่างเดียว */
+function slideOnce(w, b, sx, sz, solids, body) {
+  const t = w.map.tiles[b.at], cx = t.px * S3, cz = t.py * S3, lim = S3 / 2 - body;
+  let x = b.x + sx, z = b.z + sz;
+  for (const s of solids) {
+    const ox = b.x - s.x, oz = b.z - s.z, keep = Math.min(s.r, Math.sqrt(ox * ox + oz * oz)), dx = x - s.x, dz = z - s.z, d = Math.sqrt(dx * dx + dz * dz);
+    if (d < keep && d > 1e-6) { x = s.x + (dx / d) * keep; z = s.z + (dz / d) * keep; }
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (let e = 0; e < 6; e++) {
+      const [ux, uz] = EDGE_OUT[e], far = (x - cx) * ux + (z - cz) * uz, over = far - Math.max(lim, (b.x - cx) * ux + (b.z - cz) * uz);
+      const shut = over > 0 && shutBy(w, t, neighbor(w.map, t, e));
+      if (!shut) continue;
+      if (shut === 'fog') b.fog = true;
+      x -= ux * over; z -= uz * over;
+    }
+  }
+  const to = tileAtPoint(w.map, x / S3, z / S3);
+  if (!to || (to.idx !== t.idx && (hexDist(to, t) > 1 || shutBy(w, t, to)))) return false;
+  b.x = x; b.z = z;
+  if (to.idx !== t.idx) { b.path.push(to.idx); b.at = to.idx; }
+  return true;
+}
+/** ความเร็วที่จุดนี้ : อยู่ชิดขอบที่ต่างระดับ = กำลังปีน */
+function climbPace(w, b) {
+  const t = w.map.tiles[b.at], { climbBand, climbSlow, climbMax, wadeSlow } = PATH_B.walk;
+  let pace = isWalkable(w, t) ? 1 : wadeSlow;
+  for (let e = 0; e < 6; e++) {
+    const n = neighbor(w.map, t, e), up = canWade(w, n) ? Math.abs(n.h - t.h) : 0;
+    if (up && (b.x - t.px * S3) * EDGE_OUT[e][0] + (b.z - t.py * S3) * EDGE_OUT[e][1] > S3 / 2 - climbBand) pace = Math.min(pace, climbSlow[Math.min(up, climbMax)]);
+  }
+  return pace;
+}
+/** ทางปีนสั้นที่สุดจากช่อง from ไปช่องที่ชาวบ้านเดินถึงและพ้นขอบหมอก : [idx ...] (ไม่รวม from) · อยู่ในที่เดินถึงแล้ว = [] */
+export function climbHome(w, from) {
+  const reach = reachFromStart(w), prev = new Map([[from, -1]]), queue = [from];
+  for (const at of queue) {
+    if (reach[at] && w.vis[at] === VIS_SEEN) { const out = []; for (let i = at; i !== from; i = prev.get(i)) out.unshift(i); return out; }
+    for (let e = 0; e < 6; e++) {
+      const n = neighbor(w.map, w.map.tiles[at], e);
+      if (n && !prev.has(n.idx) && canWade(w, n) && canClimb(w, w.map.tiles[at], n)) { prev.set(n.idx, at); queue.push(n.idx); }
+    }
+  }
+  return [];
+}
+/** เดินจาก (x, z) ในช่อง at ไป (dx, dz) แบบไถลตามสิ่งกีดขวาง → { x, z, at, path : ช่องที่ก้าวเข้าตามลำดับ, fog } · solids = [{ x, z, r }] */
+export function slideBody(w, { x, z, at }, dx, dz, solids, { body, subStep }) {
+  const n = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dz * dz) / subStep)), b = { x, z, at, path: [], fog: false };
+  for (let i = 0; i < n; i++) { const k = climbPace(w, b) / n; if (!slideOnce(w, b, dx * k, dz * k, solids, body)) break; }
+  return b;
+}
+
 // ====================== ความสึกของทาง (DESIGN 5) ======================
 /** ชื่อระดับความสึกเรียงจากน้อยไปมาก (ตรงกับคีย์ของ WEAR และ MOVE.wearMult) */
 const WEAR_LEVELS = ['faint', 'dirt', 'packed'];
@@ -850,11 +914,18 @@ export function revealAround(w, idx, radius) {
 /** รัศมีที่คนเห็น : นักสำรวจ = visionRadius ของอาชีพ · คนอื่น = VISION.person */
 const personSight = (p) => (p.role === 'scout' ? UNITS.scout.visionRadius : VISION.person);
 
+/** ผู้เล่นพาเดินไปถึงขอบหมอกแล้วปล่อยมือ (p.strolled) : ขากลับไม่เปิดหมอกจนกว่าจะพ้นขอบ (ที่ใหม่เป็นงานของทีมสำรวจ) */
+function strollingHome(w, p) {
+  if (!p.strolled) return false;
+  if (p.role !== 'scout' && !w.town?.team?.members.includes(p.id) && tilesWithin(w.map, w.map.tiles[p.at], personSight(p)).some((t) => w.vis[t.idx] !== VIS_SEEN)) return true;
+  delete p.strolled;
+  return false;
+}
 /** ทุก tick : คนที่ย้ายช่องเปิดหมอกรอบตัว (p.seen = ช่องที่เปิดไปล่าสุด) · อาคารที่เสร็จใหม่เปิดรอบตัวครั้งเดียว (s.seen) ตาม visionRadius ของอาคาร ไม่มี = VISION.building */
 export function updateFog(w) {
   for (const p of w.people) {
     if (p.seen === p.at && p.sightR === personSight(p)) continue;
-    revealAround(w, p.at, personSight(p));
+    if (!strollingHome(w, p)) revealAround(w, p.at, personSight(p));
     p.seen = p.at;
     p.sightR = personSight(p);
   }

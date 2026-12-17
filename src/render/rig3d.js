@@ -215,7 +215,7 @@ const HALF_PI = Math.PI / 2, TWO_PI = Math.PI * 2;
 export const HAND = Object.freeze([0, -0.3, 0.02]);
 /** spread = เกลี่ยคนในช่อง (หน่วย plan เท่า 2D FOLK.spread) · walk* = จังหวะและก้าวเดิน · turnRate = ความเร็วหันหน้า · torchFire = ค่า look.fire ที่ถือว่ามืดพอจุดคบ */
 const ACTOR = Object.freeze({
-  spread: 0.3, walkRate: 8, walkAmp: 0.45, quadRate: 9, quadAmp: 0.4, turnRate: 10, maxDt: 0.1, torchFire: 0.5, moveEps: 1e-4, aimEps: 0.05,
+  spread: 0.3, walkRate: 8, walkAmp: 0.45, quadRate: 9, quadAmp: 0.4, turnRate: 10, climbRate: 9, wadeSink: 0.24, maxDt: 0.1, torchFire: 0.5, moveEps: 1e-4, aimEps: 0.05,
   hand: HAND, fleeRate: 1.7, fleeAmp: 1.35, grazeNeck: 0.75, grazeHead: 0.25, siteRing: 0.75, ringSalt: 5, carrySize: 0.24, carryDefault: '#9A8F80', carryAt: [0, 0.42, 0.3],
 });
 const KIND = Object.freeze({ child: 'base_03_child', elder: 'base_04_elder', man: 'base_01_man', woman: 'base_02_woman' });
@@ -736,9 +736,12 @@ export function createActors(scene, models, mat, env) {
     return st.forest.get(tile);
   }
 
+  /** ลุยน้ำ : ตัวจมลงจากผิวน้ำ (บนสะพานพื้นอยู่สูงกว่าน้ำ ไม่จม) */
+  const wadeY = (tile, y) => (tile.type === 'stream' && y < 0 ? y - ACTOR.wadeSink : y);
   /** ตำแหน่งเป้าของ tick นี้ (โลก) : ช่องกับช่องปลายทางเกลี่ยด้วย t + เกลี่ยกระจายต่อ id */
   function target(snap, a) {
     const A = snap.map.tiles[a.at], B = snap.map.tiles[a.to], u = env.unit, sp = ACTOR.spread, task = taskOf(a.pose);
+    if (a.manual) return { steer: true, x: a.manual.x, z: a.manual.z, y: wadeY(A, env.ground(snap, a.manual.x, a.manual.z)), face: a.manual.face ?? undefined };   // ผู้เล่นบังคับ : ใช้ตำแหน่งจริงทันที
     const bed = a.pose === POSE.sleep && env.sleepSpot ? env.sleepSpot(snap, a) : null;   // หลับกลางแจ้ง : ที่นอนรอบไฟ (world3d)
     if (bed) return { x: bed.x, z: bed.z, y: env.ground(snap, bed.x, bed.z), face: bed.face };
     const fs = a.at === a.to && task && env.fieldSpot ? env.fieldSpot(snap, a.at, task, a.id) : null;
@@ -754,7 +757,7 @@ export function createActors(scene, models, mat, env) {
 
   function track(rec, a, snap, dt, moving) {
     const cur = target(snap, a);
-    if (!rec.cur) { rec.prev = cur; rec.cur = cur; rec.tick = snap.tick; }
+    if (!rec.cur || a.manual) { rec.prev = cur; rec.cur = cur; rec.tick = snap.tick; }
     if (rec.tick !== snap.tick) {
       rec.prev = rec.cur; rec.cur = cur; rec.tick = snap.tick;
       const dx = cur.x - rec.prev.x, dz = cur.z - rec.prev.z;
@@ -766,7 +769,9 @@ export function createActors(scene, models, mat, env) {
 
   function place(rec, alpha, dt) {
     const p = rec.prev, c = rec.cur, root = rec.rig.root;
+    const y0 = root.position.y;
     root.position.set(lerp(p.x, c.x, alpha), lerp(p.y, c.y, alpha), lerp(p.z, c.z, alpha));
+    if (c.steer && Math.abs(c.y - y0) < 3) root.position.y = y0 + (c.y - y0) * Math.min(1, dt * ACTOR.climbRate);   // ปีนขั้นของพื้นแบบค่อย ๆ ยกตัว
     if (rec.want !== undefined) rec.yaw += wrapAngle(rec.want - rec.yaw) * Math.min(1, dt * ACTOR.turnRate);
     root.rotation.y = rec.yaw;
   }
@@ -858,7 +863,8 @@ export function createActors(scene, models, mat, env) {
   function sync(store, list, snap, alpha, dt, t, creature, night) {
     const live = new Set();
     for (const a0 of list) {
-      const a = snap.pathB ? { ...a0, pathB: true } : a0, spec = !creature ? villagerModelOf(a, M) : a.pathB && a.type === 'bandit' ? RUIN.bandit : CREATURE_MODEL[a.type];
+      const steer = !creature && snap.pioneer?.manual && a0.id === snap.pioneer.id ? { manual: snap.pioneer.manual, pose: snap.pioneer.manual.moving ? POSE.walk : 'stand', inside: false } : null;
+      const a = snap.pathB ? { ...a0, pathB: true, ...steer } : a0, spec = !creature ? villagerModelOf(a, M) : a.pathB && a.type === 'bandit' ? RUIN.bandit : CREATURE_MODEL[a.type];
       if (!spec) continue;
       let rec = store.get(a.id);
       if (rec && rec.name !== spec.name) { disposeRec(rec); store.delete(a.id); rec = null; }

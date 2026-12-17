@@ -482,6 +482,14 @@ export const PATH_B = Object.freeze({
   fieldWork: { hours: { plough: 5, sow: 3 } },
   cropPlans: ['staple', 'rotate'],
   pioneer: { defaultName: 'ฉัน', maxNameLen: 20, orderTimeoutDays: 0 },
+  /** บังคับตัวฉันเดินเอง (WASD / จอย) · หน่วยโลก (ช่องติดกันห่าง √3) : speed ต่อวินาทีจริง · timeScale = เวลาในเกมช้าลงเท่านี้ · body = รัศมีตัวคน
+   *  solid / fire = รัศมีอาคารและกองไฟที่ชน · pass = อาคารที่เดินผ่านได้ · maxStep = ก้าวสูงสุดต่อคำสั่ง · perTick = ระยะสูงสุดต่อ tick · idleTicks = ปล่อยมือนานเท่านี้แล้วกลับไปทำงานเอง · minHp = เลือดต่ำกว่าสัดส่วนนี้ต้องเอาตัวรอดก่อน · joinAt = จุดเริ่มห่างจากตำแหน่งจริงได้ไม่เกินนี้
+   *  climbMax = ปีนตลิ่งและผาได้กี่ขั้น · climbBand = ระยะรอบขอบที่นับว่ากำลังปีน · climbSlow[ขั้น] = ความเร็วตอนปีน · climbHome = ช่องต่อ tick ตอนปีนกลับเองจากที่ซึ่งคนอื่นเดินไม่ถึง · wade = พื้นที่ชาวบ้านเดินไม่ได้แต่ตัวฉันลุยได้ (น้ำ ยอดเขา) · wadeSlow = ความเร็วตอนลุย */
+  walk: {
+    speed: 1.9, timeScale: 0.5, body: 0.14, solid: 0.56, fire: 0.26, pass: ['farm', 'orchard', 'bridge', 'cliff_scaffold', 'sub_rail'],
+    maxStep: 0.25, subStep: 0.05, perTick: 2.8, idleTicks: 8, minHp: 0.35, joinAt: 1.3, loaded: 0.85, sick: 0.8,
+    climbMax: 2, climbBand: 0.45, climbSlow: [1, 0.6, 0.38], climbHome: 0.4, wade: ['stream', 'peak'], wadeSlow: 0.5,
+  },
   hideKeep: 6,
   cold: { nearFireRadius: 3, outdoorRoles: ['forager', 'hunter', 'fisher', 'woodcutter', 'forester', 'digger', 'farmer', 'herder', 'scout', 'warrior', 'builder'] },
   drought: { baseCap: 2, maxSlow: 0.45 },

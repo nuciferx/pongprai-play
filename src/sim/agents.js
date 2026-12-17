@@ -12,7 +12,7 @@ import {
   take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, urgentRoles, PREY_ROLES, preyNear,
 } from './sites.js';
 import { droughtWorkMult, fleeIntent, foesOf, giftOutstanding, giveGift, inTribeLand, menacing, pickGift, refugeTiles, returnGift, syncGift, toolMult, winterStay } from './hazards.js';
-import { campTileOf, considerCamp, leaveCamp, LOOSE_ROLES, onOrder, pioneerFallen, reserveOrder, standFor, syncOrder, tendCamps, tileGoods } from './life.js';
+import { campTileOf, considerCamp, holdWalk, leaveCamp, LOOSE_ROLES, onOrder, pioneerFallen, reserveOrder, standFor, stepClimb, syncOrder, tendCamps, tileGoods } from './life.js';
 import { runTrip, tripSite } from './step.js';
 import { NATURE_KINDS, isNatureRole, looseWood, natureLegTile, natureToHaul, pickNatureJob, runNatureJob, takeLooseWood } from './wildlife.js';
 import { GARDEN_KIND, mayGarden, pickGarden, runGarden, tendStep } from './fields.js';
@@ -191,6 +191,8 @@ function stepPerson(w, p, ctx) {
   const away = onTrip(w, p);   // ทีมสำรวจ (ต้นแบบเมือง) : งานเดียวจนกลับถึงเมือง ไม่ขึ้นกับช่วงเวลา
   if (away && !p.job) p.job = { kind: TRIP_KIND, site: w.town.team.site };
   syncJob(w, p, behavior);
+  if (w.pioneer?.manual && holdWalk(w, p, !!fleeIntent(w, p, ctx))) return undefined;   // ผู้เล่นบังคับเดินเอง
+  if (p.climb && stepClimb(p)) return undefined;
   if (p.camp && (away || behavior !== 'SLEEP')) leaveCamp(w, p);
   else if (!away && behavior === 'SLEEP' && !p.camp) considerCamp(w, p, ctx.minute, bedTileOf(w, p) ?? gatherSpot(ctx, p));
   if (w.pioneer?.order && p.id === w.pioneer.id && behavior === 'WORK' && !p.carry && !away) followOrder(w, p, ctx);

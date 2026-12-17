@@ -1,8 +1,8 @@
 // life.js — ชีวิตของชาวบ้าน : จัดบ้าน (เตียงและครอบครัว) · โต แก่ เกิด ตาย ย้ายเข้า · ผู้สูงอายุสอนเด็ก (ใบ E2 · DESIGN 9 "ชีวิต")
 // ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ LIFE LIFE_STAGES ใน gameDb.js
 import { BIOME_TILES, BUILDINGS, CAMP, DAILY_PHASES, GAME_META, HOMES, HUB, LIFE, LIFE_STAGES, MOVE, PATH_B, PROTO, TOWN } from './gameDb.js';
-import { edgeIndex, findRoute, hasSite, hexDist, isWalkable, neighbor, reachFromStart, stepCost } from './map.js';
-import { WAKE_MINUTE, ageOf, bldgDef, cleanPioneerName, clockOf, daysPerSeasonOf, forageCap, hasItem, isPathB, isProto, isTown, lifeStageOf, makePerson, mealMultOf, makeSite, rand, randInt, siteDef } from './state.js';
+import { S3, addStep, climbHome, edgeIndex, findRoute, hasSite, hexDist, isWalkable, neighbor, reachFromStart, slideBody, stepCost, tileAtPoint } from './map.js';
+import { WAKE_MINUTE, ageOf, bldgDef, cleanPioneerName, clockOf, daysPerSeasonOf, forageCap, hasItem, isPathB, isProto, isTown, lifeStageOf, makePerson, mealMultOf, makeSite, onTrip, rand, randInt, siteDef } from './state.js';
 import { campInfo, canPlace, isDone, isFireSite, occupiedTiles, placeSite, retireIfEmpty, siteBeds, staffNeeds, startUpgrade, storedOf, supplyAt } from './sites.js';
 import { DEATH_CAUSE, die, gatherSite, inTribeLand } from './hazards.js';
 import { looseWood } from './wildlife.js';
@@ -632,13 +632,102 @@ export function orderPioneer(w, { site, tile, clear }) {
   if (site != null) {
     const s = siteById(w, site);
     if (!s || s.cancelled) return refuse(PIONEER_REASON.noSite);
+    endWalk(w);
     w.pioneer.order = { kind: 'site', site: s.id };
     return { ok: true };
   }
   const { mode, reason } = tileOrder(w, tile);
   if (reason) return refuse(reason);
+  endWalk(w);
   w.pioneer.order = { kind: 'tile', tile, mode };
   return { ok: true };
+}
+
+// ---------- บังคับเดินเอง (w.pioneer.manual · กฎอยู่ที่ PATH_B.walk) ----------
+// manual = { x, z ตำแหน่งจริงบนพื้นโลก, face ทิศที่หัน, moving, idle กี่ tick ที่ไม่ขยับ, left ระยะที่เหลือของ tick นี้ } · p.at = ช่องที่ (x, z) อยู่เสมอ
+// งานที่แบกของอยู่พักไว้แล้วทำต่อเมื่อปล่อยมือ · มือเปล่า = วางงาน (จัดการใน step.js walkPioneer ซึ่งมี releaseJob)
+const WALK = PATH_B.walk, GRID = 1024, onGrid = (v) => Math.round(v * GRID) / GRID;
+/** เลิกบังคับ · ค้างอยู่บนที่ซึ่งคนอื่นเดินไม่ถึง (ปีนขึ้นไป) = จดทางปีนกลับไว้ให้ stepClimb */
+export function endWalk(w) {
+  if (!w.pioneer?.manual) return;
+  delete w.pioneer.manual;
+  const p = pioneerOf(w), way = p ? climbHome(w, p.at) : [];
+  if (p) p.strolled = true;
+  if (way.length) p.climb = way;
+}
+/** ปีนกลับทีละช่องจนถึงที่เดินได้ตามปกติ : จริง = ยังปีนอยู่ */
+export function stepClimb(p) {
+  if (!p.climb) return false;
+  if (p.at === p.to) { p.to = p.climb.shift(); p.moveT = 0; }
+  p.state = 'walk';
+  p.moveT += WALK.climbHome;
+  if (p.moveT >= 1) { p.at = p.seen = p.to; p.moveT = 0; if (!p.climb.length) delete p.climb; }
+  return true;
+}
+
+/** เหตุที่ตัวฉันต้องไม่ฟังผู้เล่นตอนนี้ (null = บังคับได้) · fleeing = agents.js บอกว่ากำลังหนีภัย */
+function walkBan(w, p, fleeing = false) {
+  if (!p) return PIONEER_REASON.none;
+  if (onTrip(w, p)) return 'walk_trip';
+  if (fleeing || p.state === 'inside') return 'walk_flee';
+  return p.hp < LIFE_STAGES[lifeStageOf(w, p)].hp * WALK.minHp ? 'walk_weak' : null;
+}
+
+/** เริ่มบังคับจากจุดที่ภาพวาดอยู่ (x, z) ถ้าใกล้ตำแหน่งจริงพอ · ไม่งั้นใช้ตำแหน่งจริงระหว่างช่อง */
+function beginWalk(w, p, { x, z }, release) {
+  const A = w.map.tiles[p.at], B = w.map.tiles[p.to], k = p.moveT || 0, rx = (A.px + (B.px - A.px) * k) * S3, rz = (A.py + (B.py - A.py) * k) * S3;
+  const seen = Number.isFinite(x) && Number.isFinite(z) && (x - rx) ** 2 + (z - rz) ** 2 <= WALK.joinAt ** 2 ? tileAtPoint(w.map, x / S3, z / S3) : null;
+  const at = seen === A || seen === B ? seen : k < 0.5 ? A : B, own = at === seen;
+  if (at !== A) addStep(w, A, at, lifeStageOf(w, p));
+  if (!p.carry) release(w, p);
+  if (p.camp) leaveCamp(w, p);
+  delete p.climb;
+  Object.assign(p, { at: at.idx, to: at.idx, moveT: 0, route: [], routeI: 0, goal: null, wanderGoal: null, wait: 0, state: 'stand' });
+  w.pioneer.manual = { x: onGrid(own ? x : at.px * S3), z: onGrid(own ? z : at.py * S3), face: null, moving: false, idle: 0, left: WALK.perTick };
+}
+
+/** วงกันชนของอาคารรอบช่อง at */
+function solidsNear(w, at) {
+  const here = w.map.tiles[at];
+  return w.sites.filter((s) => !s.cancelled && !WALK.pass.includes(s.type) && hexDist(w.map.tiles[s.tile], here) <= 1)
+    .map((s) => ({ x: w.map.tiles[s.tile].px * S3, z: w.map.tiles[s.tile].py * S3, r: (s.type === 'campfire' ? WALK.fire : WALK.solid) + WALK.body }));
+}
+
+/** ก้าวตาม (dx, dz) : ชนแล้วไถล · ไม่เปิดหมอก (ที่ใหม่เป็นงานของทีมสำรวจ) */
+function moveWalk(w, p, m, dx, dz) {
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (!(d <= WALK.maxStep)) return refuse('bad_walk');
+  const go = Math.min(d * (p.carry ? WALK.loaded : 1) * (p.sick ? WALK.sick : 1), m.left);
+  m.moving = false;
+  if (go < 1 / GRID) return { ok: true };
+  const b = slideBody(w, { x: m.x, z: m.z, at: p.at }, (dx / d) * go, (dz / d) * go, solidsNear(w, p.at), WALK), moved = Math.sqrt((b.x - m.x) ** 2 + (b.z - m.z) ** 2);
+  for (const idx of b.path) { addStep(w, w.map.tiles[p.at], w.map.tiles[idx], lifeStageOf(w, p)); p.at = p.to = p.seen = idx; }
+  Object.assign(m, { x: b.x, z: b.z, face: Math.atan2(dx, dz), moving: moved > go * 0.1, idle: 0, left: m.left - go });
+  p.state = m.moving ? 'walk' : 'stand';
+  return { ok: true, fog: b.fog };
+}
+
+/** คำสั่ง pioneer_walk { op: 'begin', x, z } | { op: 'move', dx, dz } (0, 0 = หยุด) | { op: 'end' } */
+export function walkPioneer(w, cmd, release) {
+  if (cmd.op === 'end') { endWalk(w); return { ok: true }; }
+  const p = pioneerOf(w), ban = walkBan(w, p), m = w.pioneer?.manual;
+  if (ban) { endWalk(w); return refuse(ban); }
+  if (cmd.op === 'begin') { if (!m) beginWalk(w, p, cmd, release); return { ok: true }; }
+  if (cmd.op !== 'move' || !m) return refuse('bad_walk');
+  return moveWalk(w, p, m, cmd.dx, cmd.dz);
+}
+
+/** ทุก tick ของคนที่ถูกบังคับอยู่ : จริง = ยังบังคับ (agents.js ไม่หางานและไม่พาเดิน) */
+export function holdWalk(w, p, fleeing) {
+  const m = w.pioneer?.manual;
+  if (!m || p.id !== w.pioneer.id) return false;
+  m.left = WALK.perTick;
+  m.idle += 1;
+  if (m.idle > 1) { m.moving = false; p.state = 'stand'; }
+  if (!walkBan(w, p, fleeing) && m.idle <= WALK.idleTicks) return true;
+  endWalk(w);
+  p.state = 'stand';
+  return false;
 }
 
 /** คำสั่ง pioneer_name { name } : ชื่อว่าง = ชื่อเดิม */
@@ -663,6 +752,7 @@ export function pioneerFallen(w, p, cause) {
   if (!w.pioneer) return;
   if (w.pioneer.id === p.id) {
     Object.assign(w.pioneer, { order: null, needsHeir: true, family: p.family });
+    endWalk(w);
     if (w.people.length) w.history.push({ tick: w.tick, type: 'pioneer_fallen', id: p.id, name: w.pioneer.name, cause });
   }
   if (!w.people.length) w.pioneer.needsHeir = false;

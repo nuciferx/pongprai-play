@@ -534,13 +534,43 @@ function pioneerPanel({ onMe, onFollow, onFree }) {
   return { panel, update };
 }
 
+/** จอยเดินของมุมมองตัวละคร (จอสัมผัส) + บรรทัดบอกเหตุใต้จอ · onStick(x, y) : ขวา/หน้า −1..1 · แสดงด้วย body.pov ใน CSS */
+const STICK = Object.freeze({ reach: 44, dead: 0.15, sayMs: 3500 });
+function walkPad(onStick) {
+  const pad = el('div', 'stick'), knob = el('div', 'stick-knob'), say = el('div', 'walk-say'), st = { id: null, timer: 0 };
+  pad.append(knob);
+  say.hidden = true;
+  document.body.append(pad, say);
+  const push = (x, y) => {
+    const len = Math.hypot(x, y), k = len > 1 ? 1 / len : 1;
+    knob.style.transform = `translate(${x * k * STICK.reach}px, ${y * k * STICK.reach}px)`;
+    onStick(len < STICK.dead ? 0 : x * k, len < STICK.dead ? 0 : -y * k);
+  };
+  const aim = (e) => { const r = pad.getBoundingClientRect(); push((e.clientX - r.left - r.width / 2) / STICK.reach, (e.clientY - r.top - r.height / 2) / STICK.reach); };
+  const drop = (e) => { if (e && e.pointerId !== st.id) return; st.id = null; push(0, 0); };
+  pad.addEventListener('pointerdown', (e) => { if (st.id !== null) return; e.preventDefault(); st.id = e.pointerId; pad.setPointerCapture(e.pointerId); aim(e); });
+  pad.addEventListener('pointermove', (e) => { if (e.pointerId === st.id) aim(e); });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) pad.addEventListener(type, drop);
+  window.addEventListener('blur', () => drop());
+  return {
+    release: () => drop(),
+    say(text) {
+      say.textContent = text;
+      say.hidden = !text;
+      clearTimeout(st.timer);
+      st.timer = setTimeout(() => { say.hidden = true; }, STICK.sayMs);
+    },
+  };
+}
+
 /** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onHouse(tileIdx), onChoose(), onPolicy(id), onChronicle(), onGift(), onMigrants(accept), onBuild(id), onResource(id), onMe(), onFollow(), onFree() }) → { update(snap, summary, speed, following), escape() → ปิดรายการนโยบายหรือเมนูที่เปิดอยู่ (จริง = ปิดไปหนึ่งอย่าง) } */
-export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onHouse, onChoose, onPolicy, onExpand, onChronicle, onGift, onMigrants, onBuild, onResource, onMe, onFollow, onFree, onPov }) {
+export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onHouse, onChoose, onPolicy, onExpand, onChronicle, onGift, onMigrants, onBuild, onResource, onMe, onFollow, onFree, onPov, onStick }) {
   const build = (id) => { menu.close(); onBuild(id); };
   const menu = villageMenu({ [TAB.res]: resTab(onResource), [TAB.goals]: goalsTab(build, (tile) => { menu.close(); onHouse(tile); }), [TAB.people]: peopleTab(onGift, onExpand) }, onChronicle);
   const clock = clockPanel(onSpeed), status = statusBar(menu.btn, { tab: menu.open, focus: onFocus, build }), next = nextPanel(build, () => menu.open(TAB.goals), { onFocus: (tile) => { menu.close(); onHouse(tile); }, onChoose }), alerts = alertsPanel(onFocus), guests = migrantPanel(onMigrants), mine = pioneerPanel({ onMe, onFollow, onFree }), policy = policyPanel(onPolicy);
   mountLeft.replaceChildren(clock.panel, mine.panel, next.panel, guests.panel, alerts.box);
   mountRight.replaceChildren(status.bar, menu.panel);
+  const pad = walkPad(onStick);
   const me = button('btn me-btn', MENU_UI.me, () => { menu.close(); onMe(); });
   const pov = button('btn me-btn', '', () => { menu.close(); onPov(); });
   pov.title = PIONEER_UI.povTip;
@@ -555,6 +585,7 @@ export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus
   phoneQuery.addEventListener('change', arrange);
   return {
     escape: () => policy.close() || menu.close(),
+    say: pad.say, dropStick: pad.release,
     update(snap, sum, speed, following = false, inPov = null) {
       clock.update(snap.clock, speed, snap.weather);
       next.update(snap, sum);

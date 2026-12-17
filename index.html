@@ -229,6 +229,13 @@
   /* จอที่แถบสถานะลงแถวเดียวไม่พอ : แตกเป็นสองแถวที่กำหนดไว้ = ค่าสี่ช่อง | ไม้ ดิน หิน + ปุ่มเมนู */
   /* มุมมองตัวละคร : เหลือเฉพาะเวลา ค่าชีวิต เมนู และปุ่มกลับ */
   body.pov #build-root, body.pov .next-goal:not(.me-bar) { display: none; }
+  /* จอยเดิน (จอสัมผัส) และบรรทัดบอกเหตุ : เฉพาะมุมมองตัวละคร */
+  .stick, .walk-say { display: none; position: fixed; z-index: 11; }
+  .stick { left: 18px; bottom: 84px; width: 116px; height: 116px; border-radius: 50%; border: 2px solid rgba(255, 245, 230, 0.4); background: rgba(27, 24, 21, 0.34); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .stick-knob { position: absolute; left: 33px; top: 33px; width: 46px; height: 46px; border-radius: 50%; background: rgba(255, 245, 230, 0.62); pointer-events: none; }
+  .walk-say { left: 50%; bottom: 216px; transform: translateX(-50%); padding: 7px 14px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); font-size: 13.5px; white-space: nowrap; max-width: calc(100vw - 16px); pointer-events: none; }
+  body.pov .walk-say:not([hidden]) { display: block; }
+  @media (pointer: coarse) { body.pov .stick { display: block; } body.drawer-open .stick, body:has(.menu:not([hidden])) .stick, body:has(#sheet-root:not([hidden])) .stick { display: none; } }
   body.pov #modal-root { align-items: flex-end; background: linear-gradient(transparent 35%, rgba(11, 13, 15, 0.5)); } body.pov .vignette { opacity: 0.35; }
   @media (max-width: 1000px) {
     .vitals { justify-content: flex-start; }

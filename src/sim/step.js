@@ -9,7 +9,7 @@ import { campStartMask, stageGoalRows } from './summary.js';
 import { dailyForest, dailyWildlife, migratePlantZones, stepWildlife } from './wildlife.js';
 import { boostFields, migrateFarms, plantOrchard, wakeGrove, orderZone, prepareFields, setCropPlan, setFieldSize, setOrchardSize, syncFields } from './fields.js';
 import { dailyHides, armWarriors, assignHomes, demolishHome, moveHome, planCamp, planHomes, setExpand, upgradeCamp, dailyLife, dailyNeeds, dailyThreats, dailyWeather, giftCommand, stepExposure, stepMeals, stepStorm, stepTeaching, stepThreats, treatPatients, gatherSite } from './hazards.js';
-import { answerMigrants, chooseHeir, dailyForage, endProto, namePioneer, orderPioneer, pickEdge, spawnMigrants, waterCapOf, workRuin } from './life.js';
+import { answerMigrants, chooseHeir, dailyForage, endProto, namePioneer, orderPioneer, pickEdge, spawnMigrants, walkPioneer, waterCapOf, workRuin } from './life.js';
 
 /** ผ่านด่าน : เป้าด่านปัจจุบันครบทุกข้อ (ตรวจทุกเช้า) → w.stage ขยับไปด่านถัดไป (อาคารปลดล็อกตาม BUILDINGS[].stage ซึ่งตรงกับ stagesOf(w)[].unlocks) และจดลง history · ด่านสุดท้าย (ไม่จำกัด) ไม่มีเป้า */
 function checkStage(w) {
@@ -83,6 +83,7 @@ function settleCamp(w, tile) {
 const PATH_B_COMMANDS = Object.freeze({
   pioneer_name: (w, cmd) => namePioneer(w, cmd.name),
   pioneer_order: (w, cmd) => markRoles(w, orderPioneer(w, cmd)),
+  pioneer_walk: (w, cmd) => walkPioneer(w, cmd, releaseJob),
   pioneer_heir: chooseHeir,
   crop_plan: setCropPlan,
   field_size: (w, cmd) => markRoles(w, setFieldSize(w, cmd)),

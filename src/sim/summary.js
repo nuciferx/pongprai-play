@@ -49,7 +49,7 @@ function plotOf(w, s) {
 }
 
 /** ตัวฉัน (Path B) ที่ภาพต้องรู้ : id · บ้าน · ช่องเป้าของคำสั่ง (null = ไม่มี) · โลกที่ไม่มีตัวฉัน = ไม่มีคีย์นี้ */
-const pioneerSnap = (w) => ({ id: w.pioneer.id, homeId: pioneerOf(w)?.home ?? null, orderTile: orderTile(w) });
+const pioneerSnap = (w) => ({ id: w.pioneer.id, homeId: pioneerOf(w)?.home ?? null, orderTile: orderTile(w), ...(w.pioneer.manual ? { manual: w.pioneer.manual } : {}) });   // manual = ตัวจริงที่ขยับทุกเฟรม (อ่านอย่างเดียว)
 const hasPioneer = (w) => isPathB(w) && !!w.pioneer;
 
 /** ข้อมูลที่ render ใช้วาดหนึ่งเฟรม · array ขนาดใหญ่ส่งตัวเดิม (อ่านอย่างเดียว) */

@@ -12,7 +12,7 @@ import { createHud } from './hud.js';
 import { createBuildMenu, createCampPicker } from './buildMenu.js';
 import { createModal, createSiteSheet, showChronicle, showExtinct, showHeir, showProtoEnd, showProtoIntro, showRename, showResource, showStagePass, showStart, showSubAsk, showTownDeep, showTownEnd, showTownFound, showTownIntro } from './modal.js';
 import { setHostileTribe, setPlaceOverlay } from '../render/entities.js';
-import { REASON_TEXT, REASON_UNKNOWN, TITLE, UI } from './strings.js';
+import { PIONEER_UI, REASON_TEXT, REASON_UNKNOWN, TITLE, UI } from './strings.js';
 
 const MOUNT = { map: 'map', hud: 'hud-top-left', hudRight: 'hud-top-right', policy: 'policy-root', modal: 'modal-root', build: 'build-root', sheet: 'sheet-root' };
 const BUTTON_PRIMARY = 0;
@@ -191,7 +191,7 @@ function snapshot() {
 function advance(dt) {
   if (S.speed === 0 || document.hidden) return 0;
   const tickSec = tickSecOf(S.w);
-  S.acc += dt * S.speed;
+  S.acc += dt * (S.w.pioneer?.manual ? Math.min(1, S.speed) * WALK.timeScale : S.speed);   // บังคับเดินเอง = เวลาช้าลง
   let steps = 0;
   while (S.acc >= tickSec && steps < LOOP.maxStepsPerFrame) {
     stepTick(S.w);
@@ -308,8 +308,29 @@ function setPov(on) {
   if (on) { S.menu.cancelPlacing(); S.sheet.hide(); setFollow(true); }
   S.view.setPov(on);
 }
+const WALK = PATH_B.walk;
+/** เดินเองในมุมมองตัวละคร (PATH_B.walk) : กดค้าง = ส่งก้าวเข้า sim ทุกเฟรม · ปล่อย = หยุดทันที แล้ว sim คืนงานให้เองเมื่อครบ idleTicks
+ *  ถูกปฏิเสธ (หนีภัย เจ็บ อยู่กับทีม) = บอกเหตุ แล้วรอกดใหม่ · ไม่ผ่าน run() เพราะไม่ต้องสร้างแผงใหม่ทุกก้าว */
+function walk(dt) {
+  const manual = S.w.pioneer?.manual, way = !S.modal.isOpen() && !document.hidden && S.view.walkInput?.();
+  if (!way) {
+    S.walkWait = false;
+    if (manual?.moving) command(S.w, { type: 'pioneer_walk', op: 'move', dx: 0, dz: 0 });
+    return;
+  }
+  if (S.walkWait) return;
+  if (S.speed === 0) setSpeed(1);
+  if (!manual) {
+    const at = S.view.pioneerAt(), r = run({ type: 'pioneer_walk', op: 'begin', x: at?.x, z: at?.z });
+    if (!r.ok) { S.walkWait = true; S.hud.say(REASON_TEXT[r.reason] || REASON_UNKNOWN); return; }
+  }
+  const step = Math.min(WALK.maxStep, dt * WALK.speed), r = command(S.w, { type: 'pioneer_walk', op: 'move', dx: way.x * step, dz: way.z * step });
+  if (r.fog) S.hud.say(PIONEER_UI.walkFog);
+}
 function onPovChange(on) {
   S.pov = on;
+  if (on) S.hud.say(matchMedia('(pointer: coarse)').matches ? PIONEER_UI.walkStick : PIONEER_UI.walkKeys);
+  else { S.hud.dropStick(); if (S.w.pioneer?.manual) run({ type: 'pioneer_walk', op: 'end' }); }
   document.body.classList.toggle('pov', on);
 }
 
@@ -462,6 +483,7 @@ function autoSlow() {
 function frame(now) {
   const dt = Math.min(LOOP.maxFrameSec, (now - S.last) / 1000 || 0);
   S.last = now;
+  walk(dt);
   advance(dt);
   const before = S.snapTick, snap = snapshot(), moving = S.speed > 0 && !document.hidden;
   if (S.view.setZoneSite) S.view.setZoneSite(S.sheet.shownSite());   // เส้นเขตทำงานแสดงเฉพาะอาคารที่เปิดการ์ดอยู่
@@ -527,7 +549,7 @@ function begin(w, preview, saved = false) {
   if (isProto(w) || isTown(w)) S.aim = w.map.start.idx;   // เฟรมแรกพากล้องเข้าใกล้หมู่บ้านร้าง
   if (preview) { previewWorld(); previewNotice(); }
   if (saved || params.has('explore')) skipSeen();
-  const hudActions = { ...pioneerActions, onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onHouse: showHouse, onChoose: openSubAsk, onPolicy: (id) => run({ type: 'policy', id }), onExpand: (on) => run({ type: 'expand', on }), onChronicle: () => showChronicle(S.modal, S.sum, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onMigrants: (accept) => run({ type: 'migrants', accept }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0, S.sum) };
+  const hudActions = { ...pioneerActions, onStick: (x, y) => S.view.setStick?.(x, y), onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onHouse: showHouse, onChoose: openSubAsk, onPolicy: (id) => run({ type: 'policy', id }), onExpand: (on) => run({ type: 'expand', on }), onChronicle: () => showChronicle(S.modal, S.sum, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onMigrants: (accept) => run({ type: 'migrants', accept }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0, S.sum) };
   S.hud = createHud(document.getElementById(MOUNT.hud), document.getElementById(MOUNT.hudRight), document.getElementById(MOUNT.policy), hudActions);
   /** ชั้นไฮไลต์ตอนเลือกช่อง : มุมมอง 3D มีตัวรับของตัวเอง · 2D ใช้ของ entities.js */
   const deps = {

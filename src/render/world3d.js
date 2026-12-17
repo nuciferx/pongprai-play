@@ -2,7 +2,7 @@
 // { render(snap, alpha, dtWorld), resize(), focusTile(idx), onTileClick(cb), setPlaceOverlay(o) } · พื้น/ต้นไม้/เวลาวันคืนจาก terrain3d · อาคารจาก buildings3d
 // อ่านโลกผ่าน snapshot เท่านั้น · อาคารหนึ่งหลัง = mesh เดียว สร้างใหม่เฉพาะเมื่อกุญแจ site เปลี่ยน
 import { AdditiveBlending, BufferGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
-import { BUILDINGS, GAME_META, SUBURB } from '../sim/gameDb.js';
+import { BUILDINGS, GAME_META, PATH_B, SUBURB } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, hexDist, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { CAM, createMist } from './camera3d.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn, suburbPaving } from './terrain3d.js';
@@ -721,6 +721,9 @@ export function createWorld3dView(canvas) {
     syncPioneer(snap, alpha);
   }
 
+  /** ยืนซ้อนอยู่กลางตัวอาคาร (เช้าก่อนออกจากบ้าน) : กล้องต้องถอยออกมานอกผนัง */
+  const indoors = (snap, at, [x, z]) => snap.sites.some((s) => s.tile === at && !PATH_B.walk.pass.includes(s.type) && Math.hypot(...tileCenter(snap.map.tiles[at]).map((v, i) => v - [x, z][i])) < PATH_B.walk.solid);
+
   function syncPioneer(snap, alpha) {
     const me = snap.pioneer, id = view.rig.state.personId;
     if (!me && id == null && !st.rings) return;
@@ -736,9 +739,10 @@ export function createWorld3dView(canvas) {
     };
     const person = me?.id == null ? null : snap.people.find((p) => p.id === me.id);
     const at = position(person);
+    view.rig.state.steering = !!me?.manual;
     if (id != null) {
       const who = id === me?.id ? person : snap.people.find((p) => p.id === id), target = position(who);
-      if (target) view.rig.follow(...target, !!who.inside); else view.rig.followPerson(null);
+      if (target) view.rig.follow(...target, who.inside || indoors(snap, who.at, target)); else view.rig.followPerson(null);
     }
     if (!me && !st.rings) return;
     const rings = (st.rings ??= createPioneerRings(view.scene));
@@ -757,6 +761,7 @@ export function createWorld3dView(canvas) {
 
   return {
     followPerson: view.rig.followPerson, onFollowChange: view.rig.onFollowChange, setPov: view.rig.setPov, onPovChange: view.rig.onPovChange, setPovShift: view.rig.setPovShift,
+    setStick: view.rig.setStick, walkInput: view.rig.walkInput, pioneerAt: () => poses.get(st.snap?.pioneer?.id) ?? null,
     setOverview: (on) => view.rig.setOverview(on), flyToTile,
     render, resize: () => view.resize(), focusTile, stats: () => ({ ...view.stats(), actors: st.actors ? st.actors.count() : 0 }),
     onTileClick(cb) { st.clickCb = cb; },

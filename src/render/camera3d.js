@@ -222,12 +222,20 @@ function lookAround(st, dx, dy) {
 }
 function povReach(st, k) { st.back = clamp(st.back / k, POV.backMin, POV.backMax); }
 
+/** W / ดันจอยขึ้น = ทิศที่กล้องหัน */
+function walkVector(st, held) {
+  const key = (k) => (held.has(k) ? 1 : 0), right = key(KEYS.right) - key(KEYS.left) || st.stick.x, fwd = key(KEYS.up) - key(KEYS.down) || st.stick.y, len = Math.hypot(right, fwd);
+  if (len < 0.01) return null;
+  const s = Math.sin(st.yaw * RAD), c = Math.cos(st.yaw * RAD), k = 1 / Math.max(1, len);
+  return { x: (right * c - fwd * s) * k, z: (-right * s - fwd * c) * k };
+}
+
 /** หันกล้องไปอยู่หลังคนตามทิศที่เดินจริง แล้วคืนสัดส่วนที่จุดมองขยับเฟรมนี้ */
 function povStep(st, f, dt) {
   if (st.snapTo) { st.snapTo = false; st.fy = st.heightAt(f.x, f.z); st.from = { ...f }; return 1; }
   const dx = f.x - st.from.x, dz = f.z - st.from.z;
   st.from = { x: f.x, z: f.z };
-  if (Math.hypot(dx, dz) > POV.still && secs() - st.lookedAt > POV.hold) {
+  if (!st.steering && Math.hypot(dx, dz) > POV.still && secs() - st.lookedAt > POV.hold) {
     const turn = (((Math.atan2(-dx, -dz) / RAD - st.yaw) % 360) + 540) % 360 - 180;
     st.yaw += turn * (1 - Math.exp(-POV.turn * dt));
     st.pitch += (POV.pitch - st.pitch) * (1 - Math.exp(-POV.turn * dt));
@@ -244,7 +252,7 @@ function applyPov(cam, st, aspect, dt) {
   const eyeAt = (d) => povEye.set(Math.sin(y) * Math.cos(t), Math.sin(t), Math.cos(y) * Math.cos(t)).multiplyScalar(d).add(povAim);
   const room = (turn) => { const a = y + turn * RAD, c = Math.cos(t); return Math.min(back, st.blocked(povBody, povEye.set(Math.sin(a) * c, Math.sin(t), Math.cos(a) * c).multiplyScalar(back).add(povAim)) - POV.wall); };
   const open = st.inside || !st.blocked ? back : room(0), free = Math.max(POV.wall * 2, open);
-  if (open < POV.tight && secs() - st.lookedAt > POV.hold) st.yaw += (POV.dodge.find((a) => room(a) >= POV.tight) ?? 0) * (1 - Math.exp(-POV.ease * dt));   // ชิดกำแพง : อ้อมไปด้านที่โล่ง
+  if (!st.steering && open < POV.tight && secs() - st.lookedAt > POV.hold) st.yaw += (POV.dodge.find((a) => room(a) >= POV.tight) ?? 0) * (1 - Math.exp(-POV.ease * dt));   // ชิดกำแพง : อ้อมไปด้านที่โล่ง
   st.reach = free < st.reach ? free : st.reach + (free - st.reach) * (1 - Math.exp(-POV.ease * dt));
   cam.position.copy(eyeAt(st.reach));
   cam.position.y = Math.max(cam.position.y, st.heightAt(cam.position.x, cam.position.z) + POV.clear);
@@ -289,7 +297,7 @@ export function createCameraRig(element, opts = {}) {
   const normalZoom = opts.zoom ?? CAM.zoomDefault;
   const pov = new PerspectiveCamera(POV.fov, 1, POV.near, POV.far);
   const st = {
-    pov: false, back: POV.back, pitch: POV.pitch, lookedAt: -1e9, snapTo: false, inside: false, before: null, shift: 0, shiftTo: 0, reach: POV.back, blocked: null,
+    pov: false, back: POV.back, pitch: POV.pitch, lookedAt: -1e9, snapTo: false, inside: false, before: null, shift: 0, shiftTo: 0, steering: false, stick: { x: 0, y: 0 }, reach: POV.back, blocked: null,
     fx: 0, fy: 0, fz: 0, yaw: opts.yaw ?? CAM.yawDefault, tilt: CAM.tilts[tiltIdx], tiltIdx, zoom: normalZoom, normalZoom,
     heightAt: opts.heightAt ?? (() => 0), flight: null, overview: false, padding: CAM.overviewPad,
     follow: null, personId: null, followCb: null,
@@ -307,6 +315,10 @@ export function createCameraRig(element, opts = {}) {
     setPov(on) { if (!on || st.personId != null) setPov(st, on); },
     /** เลื่อนภาพขึ้น k ส่วนของจอ ให้เห็นตัวละครตอนมีหน้าต่างอยู่ครึ่งล่าง */
     setPovShift(k) { st.shiftTo = k; },
+    /** จอยบนจอ : x ขวา · y ไปข้างหน้า (−1..1) */
+    setStick(x, y) { st.stick.x = x; st.stick.y = y; },
+    /** ทิศเดินบนพื้นโลกจาก WASD หรือจอย (ยาวไม่เกิน 1) · ไม่ได้กด หรือไม่ได้อยู่มุมมองตัวละคร = null */
+    walkInput: () => (st.pov ? walkVector(st, held) : null),
     /** blocked(from, to) → ระยะถึงอาคารแรกที่ขวาง (Infinity = โล่ง) */
     setBlocked(fn) { st.blocked = fn; },
     setBounds(b) { st.bounds = b; },
