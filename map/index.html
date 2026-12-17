@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>ตัวอย่างแผนที่ช่องบิด</title>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.js"}}</script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#D3E4EA;font-family:"Noto Sans Thai","Leelawadee UI",Tahoma,sans-serif}
+#view{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.bar{position:fixed;left:0;right:0;bottom:max(12px,env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:6px;justify-content:center;pointer-events:none}
+button{pointer-events:auto;border:0;border-radius:10px;padding:0 14px;min-height:44px;background:#2E2A24E6;color:#F6EFDD;font:600 15px/1 inherit;font-family:inherit;cursor:pointer}
+button:hover{background:#453E34}button:focus-visible{outline:3px solid #FFD34D}
+#grid,#next{background:#3F6B3AE6}#grid:hover,#next:hover{background:#4F8349}
+#seed{position:fixed;top:12px;left:14px;color:#3A352C;font-weight:600;font-size:14px}
+#say{position:fixed;top:44px;left:50%;transform:translateX(-50%);background:#2E2A24E6;color:#F6EFDD;padding:8px 14px;border-radius:10px;font-size:15px;white-space:nowrap}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="seed"></div><div id="say" hidden></div>
+<div class="bar"><button data-view="wide">ทั้งแผนที่</button><button data-view="village">หมู่บ้าน</button><button data-view="farm">ไร่</button><button data-view="mountain">ภูเขา</button><button data-view="river">สะพาน</button><button data-view="ruins">เมืองเก่า</button><button id="grid">ดูตาราง</button><button id="next">แผนที่ใหม่</button></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
