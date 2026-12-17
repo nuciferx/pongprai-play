@@ -274,7 +274,7 @@ const CARRY_COLOR = Object.freeze({
 });
 /** ท่าแขนของกล่องสำรอง : ยื่นสองแขนไปข้างหน้า */
 const BOX_HOLD = Object.freeze({ parent: 'body', arms: Object.freeze({ armL: [-1.15, 0, 0.12], armR: [-1.15, 0, -0.12] }) });
-const HOLD = Object.freeze({ big: 'big', shoulder: 'shoulder', chest: 'chest', head: 'head', hand: 'hand', grip: 'grip' });
+const HOLD = Object.freeze({ big: 'big', shoulder: 'shoulder', chest: 'chest', head: 'head', hand: 'hand', grip: 'grip', cradle: 'cradle' });
 const carryOf = (id, hold) => Object.freeze(['item_' + id + '_carry', hold]);
 /** ทรัพยากรของ sim → [ชื่อโมเดล (items.json ปั้นจาก tools/art/itemModels.mjs · tools.json), ท่าถือ] · ไม่อยู่ในตารางหรือโมเดลไม่มี = กล่องสี */
 const CARRY_MODEL = Object.freeze({
@@ -284,7 +284,7 @@ const CARRY_MODEL = Object.freeze({
   sapling: carryOf('sapling', HOLD.chest), charcoal: carryOf('charcoal', HOLD.chest), leather: carryOf('leather', HOLD.chest), pottery: carryOf('pottery', HOLD.chest), salt: carryOf('salt', HOLD.chest),
   rice: carryOf('rice', HOLD.head),
   clothes: carryOf('clothes', HOLD.chest), scrap: carryOf('tin', HOLD.chest),
-  seed: ['bldg_71_item_seed', HOLD.big], pump: ['bldg_69_item_pump', HOLD.big], dryer: ['bldg_70_item_dryer', HOLD.big], citrus: ['bldg_73_item_citrus', HOLD.big],   // ของมีค่าจากซาก (ต้นแบบเมือง)
+  seed: ['bldg_71_item_seed', HOLD.cradle], pump: ['bldg_69_item_pump', HOLD.big], dryer: ['bldg_70_item_dryer', HOLD.big], citrus: ['bldg_73_item_citrus', HOLD.big],   // ของมีค่าจากซาก (ต้นแบบเมือง)
   fish: carryOf('fish', HOLD.hand), herb: carryOf('herb', HOLD.hand),
   tools: ['tool_hammer', HOLD.grip], spear_wood: ['tool_spear', HOLD.grip], spear_brz: ['tool_spear', HOLD.grip],
 });
@@ -296,6 +296,7 @@ const HOLD_POSE = Object.freeze({
   shoulder: { parent: 'body', at: [0.27, 0.62, 0], rot: [0, 0, 0], arms: { armR: [-1.9, 0, -0.1] } },
   big: { parent: 'body', at: [0, 1.0, 0.02], rot: [0, 0, 0], scale: 0.36, arms: { armL: [-2.7, 0, 0.15], armR: [-2.7, 0, -0.15] } },
   chest: { parent: 'body', at: [0, 0.34, 0.3], rot: [0, 0, 0], arms: { armL: [-1.1, 0, 0.4], armR: [-1.1, 0, -0.4] } },
+  cradle: { parent: 'body', at: [0, 0.35, 0.34], rot: [0, 0, 0], scale: 0.23, arms: { armL: [-1.1, 0, 0.4], armR: [-1.1, 0, -0.4] } },   // เมล็ดปริศนา : อุ้มสองมือ
   head: { parent: 'body', at: [0, 1.02, 0], rot: [0, 0, 0], arms: { armL: [-2.7, 0, 0.15], armR: [-2.7, 0, -0.15] } },
   hand: { parent: 'armR', at: [0.1, -0.4, 0.04], rot: [0, 0, 0], arms: null },
   grip: { parent: 'armR', at: [0.05, -0.32, 0.05], rot: [0.1, 0, 0], arms: null },

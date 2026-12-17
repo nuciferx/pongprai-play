@@ -28,8 +28,8 @@ export const MODEL_OF = Object.freeze({
 });
 /** ของมีค่าจากซาก (ต้นแบบเมือง) → โมเดลใน buildings.json : คนแบก ตั้งข้างอาคารที่ติดตั้ง และหมุนดูในหน้าของที่เจอ */
 export const ITEM_MODEL = Object.freeze({ pump: 'bldg_69_item_pump', dryer: 'bldg_70_item_dryer', seed: 'bldg_71_item_seed', citrus: 'bldg_73_item_citrus' });
-/** ของที่ติดตั้งแล้วตั้งที่มุมหน้าอาคาร : at = จุดกลาง [x, z] หน่วยโลก · scale = ย่อจากขนาดโมเดลอาคาร */
-const ITEM_SPOT = Object.freeze({ at: [0.78, 0.74], scale: 0.95 });
+/** ของที่ติดตั้งแล้วตั้งที่มุมหน้าอาคาร : at = จุดกลาง [x, z] หน่วยโลก · scale = ย่อจากขนาดโมเดลอาคาร · small = ชิ้นที่ของจริงเล็กกว่าชิ้นอื่น */
+const ITEM_SPOT = Object.freeze({ at: [0.78, 0.74], scale: 0.95, small: Object.freeze({ seed: 0.4 }) });
 export const MODELS_URL = new URL('../../assets/models/buildings.json', import.meta.url);
 export const CROPS_URL = new URL('../../assets/models/crops.json', import.meta.url);
 export const PROPS_URL = new URL('../../assets/models/props.json', import.meta.url);
@@ -363,7 +363,7 @@ export const siteKey = (site, loaded) => `${site.id}|${site.type}|${site.upgrade
 
 /** ของที่ติดตั้งแล้วข้างอาคาร · ไม่มี = [] */
 function installedGeometry(site, models) {
-  const model = models[ITEM_MODEL[site.installed]], { at, scale } = ITEM_SPOT;
+  const model = models[ITEM_MODEL[site.installed]], { at } = ITEM_SPOT, scale = ITEM_SPOT.scale * (ITEM_SPOT.small[site.installed] || 1);
   return model ? [modelGeometry(model, {}).scale(scale, scale, scale).translate(at[0], 0, at[1])] : [];
 }
 
@@ -859,7 +859,7 @@ export function createWorkGear(scene, models, mat, env) {
 }
 
 // ====================== ของที่เจอ หมุนดูได้ (หน้าเต็มจอ · ต้นแบบเมือง) ======================
-const VIEWER = Object.freeze({ fov: 32, dist: 4.3, lookY: 0.78, height: 1.35, spin: 0.5, drag: 0.01, pixelRatio: 2 });
+const VIEWER = Object.freeze({ fov: 32, dist: 4.3, lookY: 0.78, height: 1.35, spin: 0.5, drag: 0.01, pixelRatio: 2, small: Object.freeze({ seed: 0.6 }) });
 /** viewItem(canvas, item) → dispose() : โมเดลของชิ้นเดียวหมุนช้า ๆ ลากนิ้วหรือเมาส์หมุนเองได้ · โหลดโมเดลเอง */
 export function viewItem(canvas, item) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true }), scene = new Scene(), camera = new PerspectiveCamera(VIEWER.fov, 1, 0.1, 20), sun = new DirectionalLight('#FFF1D6', 2.6);
@@ -871,6 +871,9 @@ export function viewItem(canvas, item) {
   fetch(MODELS_URL).then((r) => r.json()).then((models) => {
     if (st.dead) return;
     st.mesh = new Mesh(modelGeometry(models[ITEM_MODEL[item]], {}).scale(1 / MODEL_SCALE, 1 / MODEL_SCALE, 1 / MODEL_SCALE), new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true }));
+    const small = VIEWER.small[item] || 1;
+    st.mesh.scale.setScalar(small);
+    st.mesh.position.y = VIEWER.lookY * (1 - small);
     scene.add(st.mesh);
   }).catch((err) => console.warn('item model', err));
   canvas.addEventListener('pointerdown', (e) => { st.drag = e.clientX; canvas.setPointerCapture(e.pointerId); });
