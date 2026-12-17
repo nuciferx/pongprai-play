@@ -1,0 +1,11 @@
+newmtl hollow
+Kd 0.2549 0.1529 0.1647
+
+newmtl soil
+Kd 0.6549 0.4118 0.2627
+
+newmtl bean
+Kd 1.0000 0.8980 0.6118
+
+newmtl cut
+Kd 1.0000 0.8627 0.5373

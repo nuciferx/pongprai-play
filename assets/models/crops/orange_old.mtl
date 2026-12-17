@@ -1,0 +1,23 @@
+newmtl bark
+Kd 0.4431 0.2588 0.1647
+
+newmtl cut
+Kd 0.9333 0.7412 0.4549
+
+newmtl rot
+Kd 0.5216 0.3843 0.2824
+
+newmtl pine
+Kd 0.1373 0.3843 0.2275
+
+newmtl moss
+Kd 0.4510 0.5137 0.2275
+
+newmtl leaf
+Kd 0.2118 0.5137 0.2275
+
+newmtl green
+Kd 0.3451 0.6314 0.2392
+
+newmtl orange
+Kd 1.0000 0.4667 0.0627

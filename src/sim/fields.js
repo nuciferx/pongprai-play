@@ -1,8 +1,8 @@
-// fields.js — นา บ้านเพาะปลูก และคอกสัตว์ (กิน ออกลูก เชือด · งานประจำเช้าของแปลงกับคอก) : พืชไร่ 3 อย่างและแผนปลูกของ Path B (PATH_B.crops) · งานของนา (หว่าน · นาดำ ตกกล้า ทำเทือก ถอนกล้า ปักดำ · ดูแล เกี่ยว) · นาโตรายวัน · เขตนาของบ้านเพาะปลูก (นาเกิดและเลิกตามเขต) · แปลงบันทึกเก่า · สวนผักหลังบ้านจั่ว
+// fields.js — นา บ้านเพาะปลูก สวนส้ม และคอกสัตว์ (กิน ออกลูก เชือด · งานประจำเช้าของแปลงกับคอก) : พืชไร่ 3 อย่างและแผนปลูกของ Path B (PATH_B.crops) · งานของนา (หว่าน · นาดำ ตกกล้า ทำเทือก ถอนกล้า ปักดำ · ดูแล เกี่ยว) · นาโตรายวัน · เขตนาของบ้านเพาะปลูก (นาเกิดและเลิกตามเขต) · แปลงบันทึกเก่า · สวนผักหลังบ้านจั่ว
 // ไม่รู้จัก DOM · สุ่มผ่าน rand(w) · ค่าสมดุลอยู่ที่ FARM FARM_SOW PADDY PEN SEASONS GARDEN ใน gameDb.js
-import { FARM, FARM_SOW, FIELD_DEFAULT, FIELD_OF_TILE, GAME_META, GARDEN, LIFE_STAGES, PADDY, PATH_B, PEN, SEASONS, WORK_ZONE } from './gameDb.js';
-import { hexDist } from './map.js';
-import { ageOf, clockAt, clockOf, daysPerSeasonOf, isPathB, lifeStageOf, rand, siteDef } from './state.js';
+import { FARM, FARM_SOW, FIELD_DEFAULT, FIELD_OF_TILE, GAME_META, GARDEN, LIFE_STAGES, PADDY, PATH_B, PEN, SEASONS, TOWN, WORK_ZONE } from './gameDb.js';
+import { HEX_DIRS, hexDist, neighbor } from './map.js';
+import { ageOf, clockAt, clockOf, daysPerSeasonOf, hasItem, isPathB, lifeStageOf, rand, siteDef } from './state.js';
 import { available, canPlace, isDone, ledgerBump, occupiedTiles, placeSite, retireIfEmpty } from './sites.js';
 import { setWorkZone, zoneAccepts, zoneMask as wildZoneMask } from './wildlife.js';
 import { endJob, laborPerTick, localMinute } from './agents.js';
@@ -27,6 +27,8 @@ export function fieldKind(w, s) {
   if (!isPathB(w)) return FIELD_OF_TILE[w.map.tiles[s.tile].type] || FIELD_DEFAULT;
   return Object.hasOwn(CROPS, s.cropKind || '') ? s.cropKind : stapleOf(w, s);
 }
+/** พื้นที่เพาะปลูกของ Path B ไม่ใช่สิ่งปลูกสร้าง : ไม่มีช่างมาสร้าง ชาวไร่ไถเปิดดินเองก่อนลงพืชทุกรอบ (PATH_B.fieldWork) */
+const isPlot = (w, s) => isPathB(w) && s.type === FIELD;
 const isPaddy = (w, s) => !isPathB(w) && fieldKind(w, s) === PADDY_KIND;
 /** แถวของพืชในแปลงนี้ (Path B · PATH_B.crops) · โหมดเดิมหรือไม่ใช่แปลง = null */
 export const cropDef = (w, s) => (isPathB(w) && s.type === FIELD ? CROPS[fieldKind(w, s)] : null);
@@ -50,9 +52,10 @@ const paddyStep = (s) => PADDY.steps[s.prod.paddy ?? 0];
 /** กล้าโตแล้วกี่ส่วน 0..1 (นับจาก tick ที่ตกกล้าเสร็จ prod.seedAt) */
 export const seedlingAge = (w, s) => (s.prod.seedAt == null ? 0 : Math.min(1, ((w.tick - s.prod.seedAt) * GAME_META.minutesPerTick) / (PADDY.seedlingHours * MIN_PER_HOUR)));
 
-/** งานของแปลง : 'sow' (ว่าง · นาข้าวสาลี) · ขั้นของนาดำที่ว่าง (seedbed puddle pull plant · ถอนกล้าได้เมื่อกล้าโตครบ) · 'harvest' (สุก) · 'tend' (โตอยู่และวันนี้ดูแลยังไม่ครบ) · null */
+/** งานของแปลง : 'plough' (Path B · ว่างและยังไม่ไถ) · 'sow' (ว่าง · นาข้าวสาลี) · ขั้นของนาดำที่ว่าง (seedbed puddle pull plant · ถอนกล้าได้เมื่อกล้าโตครบ) · 'harvest' (สุก) · 'tend' (โตอยู่และวันนี้ดูแลยังไม่ครบ) · null */
 export function cropAction(s, w) {
   if (s.crop === CROP.empty) {
+    if (isPlot(w, s) && !s.prod.tilled) return 'plough';
     if (!isPaddy(w, s)) return 'sow';
     const step = paddyStep(s);
     return step === 'pull' && seedlingAge(w, s) < 1 - EPS ? null : step;
@@ -69,8 +72,10 @@ export const soilAt = (w, idx) => (isPathB(w) ? Math.max(PATH_B.soil.min, 1 - PA
 function yieldOf(w, s) {
   if (!isPathB(w)) return FARM.yield;
   const def = cropDef(w, s), mult = Math.max(def.minSoilMult, soilAt(w, s.tile));
-  return mult > 0 ? Math.max(1, Math.round(def.yield * mult)) : 0;
+  return mult > 0 ? Math.max(1, Math.round(def.yield * mult * (magicSeed(w) ? TOWN.seed.yield : 1))) : 0;
 }
+/** เมล็ดปริศนาจากซากปลูกอยู่ในเมือง (ต้นแบบเมือง) */
+const magicSeed = (w) => hasItem(w, TOWN.ruins.home.item);
 /** เกี่ยวแล้วดินเปลี่ยนตาม soilDelta ของพืช : + จืดลง · − ฟื้น (ดินเต็มแล้ว = ไม่เก็บคีย์) */
 function tireSoil(w, s) {
   if (!isPathB(w)) return;
@@ -102,7 +107,14 @@ function harvest(w, s) {
   s.crop = CROP.empty;
   s.prod.growth = 0;
   s.seeds = [];
+  if (isPlot(w, s)) clearTilth(s);
   tireSoil(w, s);
+}
+
+/** ดินที่ไถไว้ใช้ไม่ได้แล้ว (เกี่ยวเสร็จ น้ำท่วม) : ต้องไถใหม่ก่อนลงพืช · worn = พืชรอบก่อน (ภาพ : ร่องเก่ากับซากพืชยังเห็นจนไถใหม่) */
+export function clearTilth(s) {
+  if (s.prod.tilled) s.prod.worn = s.cropKind || 1;
+  delete s.prod.tilled;
 }
 
 function sow(w, s) {
@@ -119,8 +131,9 @@ function reapShare(w, s, share) {
   s.prod.reaped = due;
 }
 
+const PLOT_HOURS = PATH_B.fieldWork.hours;
 /** ชั่วโมงแรงงานของงาน */
-const hoursOf = (action) => (action === 'sow' ? FARM.sowHours : action === 'harvest' ? FARM.harvestHours : PADDY.hours[action]);
+const hoursOf = (w, s, action) => (isPlot(w, s) && action in PLOT_HOURS ? PLOT_HOURS[action] : action === 'sow' ? FARM.sowHours : action === 'harvest' ? FARM.harvestHours : PADDY.hours[action]);
 
 /** ระหว่างทำ (share = ส่วนที่ทำแล้ว 0..1) : หว่าน/ปักดำ = จุดต้นข้าวเพิ่มตามส่วน · เกี่ยวนาดำ = ข้าวเข้า stock ตามแถว · ตกกล้า = ล้างจุดต้นข้าวรอบก่อน */
 function during(w, s, action, share) {
@@ -132,6 +145,7 @@ function during(w, s, action, share) {
 /** งานครบเวลา : หว่าน/ปักดำ = ลงนาแล้ว · เกี่ยว · ขั้นอื่นของนาดำ = เลื่อนไปขั้นถัดไป (ตกกล้าเสร็จ = เริ่มนับอายุกล้า) */
 function finish(w, s, action) {
   if (action === 'harvest') return harvest(w, s);
+  if (action === 'plough') { s.prod.tilled = 1; return undefined; }
   if (action === 'sow') return sow(w, s);
   if (action === 'plant') { s.prod.paddy = 0; delete s.prod.seedAt; return sow(w, s); }
   if (action === 'seedbed') s.prod.seedAt = w.tick;
@@ -139,9 +153,9 @@ function finish(w, s, action) {
   return undefined;
 }
 
-/** นาดำ : งานเปลี่ยน (เช่นน้ำท่วมล้างนากลางรอบ) = เริ่มนับเวลาของงานใหม่ · บันทึกเก่าไม่มี prod.step = นับต่อจากเดิม */
+/** นาดำและแปลงของ Path B : งานเปลี่ยน (เช่นน้ำท่วมล้างนากลางรอบ) = เริ่มนับเวลาของงานใหม่ · บันทึกเก่าไม่มี prod.step = นับต่อจากเดิม */
 function paddyKeep(w, s, action) {
-  if (!isPaddy(w, s)) return;
+  if (!isPaddy(w, s) && !isPlot(w, s)) return;
   if (s.prod.step != null && s.prod.step !== action) { s.prod.cycle = 0; s.prod.reaped = 0; }
   s.prod.step = action;
 }
@@ -172,8 +186,8 @@ export function farmStep(w, s, minutes) {
   if (!action) return 0;
   if (action === 'tend') return addTended(s, minutes);
   paddyKeep(w, s, action);
-  if (action === 'sow' && s.prod.cycle <= 0 && isPathB(w)) chooseCrop(w, s);   // เลือกพืชตอนลงมือหว่าน : ภาพระหว่างหว่านถูกชนิด
-  const total = hoursOf(action) * MIN_PER_HOUR;
+  if (action === 'plough' && s.prod.cycle <= 0) chooseCrop(w, s);   // เลือกพืชตอนลงมือไถ : ร่องถูกแบบของพืช (ยกร่อง · ร่องน้ำ)
+  const total = hoursOf(w, s, action) * MIN_PER_HOUR;
   const step = Math.max(0, Math.min(minutes, total - s.prod.cycle));
   s.prod.cycle += step;
   during(w, s, action, s.prod.cycle / total);
@@ -192,8 +206,28 @@ export function paddyView(w, s) {
   return { step, done: Math.round(done * SEED_DIGITS) / SEED_DIGITS, seedling: Math.round(seedlingAge(w, s) * SEED_DIGITS) / SEED_DIGITS, sheaves: Math.ceil(food / PADDY.sheafFood) };
 }
 
-/** งานที่ชาวไร่กำลังทำที่นานี้ (ชื่อท่าใน snapshot) : sow seedbed puddle pull plant tend harvest · ไม่มีงาน = 'tend' */
-export const farmTask = (w, s) => cropAction(s, w) || 'tend';
+/** งานที่ชาวไร่กำลังทำที่นานี้ (ชื่อท่าใน snapshot) : Path B = plough sow tend และวิธีเก็บของพืช (reap : dig lift pick) · โหมดเดิม = sow seedbed puddle pull plant tend harvest · ไม่มีงาน = 'tend' */
+export function farmTask(w, s) {
+  const action = cropAction(s, w) || 'tend';
+  return action === 'harvest' && isPlot(w, s) ? cropDef(w, s).reap : action;
+}
+
+/** ช่องข้างที่เป็นแปลงของบ้านเดียวกันและพื้นสูงเท่ากัน (บิต e = ด้าน e ของ HEX_DIRS) : ภาพวาดดินต่อกันเป็นผืนเดียว */
+function plotJoins(w, s) {
+  const t = w.map.tiles[s.tile];
+  return HEX_DIRS.reduce((mask, _, e) => {
+    const n = neighbor(w.map, t, e), f = n && n.type === t.type && n.h === t.h && w.sites.find((x) => x.tile === n.idx && x.type === s.type && x.home === s.home && !x.cancelled);
+    return f ? mask | (1 << e) : mask;
+  }, 0);
+}
+/** ภาพแปลงของ Path B (snapshot) : task = งานที่แปลงรออยู่ · done = ส่วนที่ทำแล้วของงานนั้น 0..1 · tilled = ไถแล้ว · worn = พืชรอบก่อนที่ทิ้งร่องกับซากไว้ (null = ยังไม่เคยไถ) · lay = เลขที่แปลงบ้านเดียวกันใช้ร่วม (ทิศร่อง)
+ *  planted = ลงพืชครบแล้ว · grow = ระยะโต 0..1 · ripe · joins = ด้านที่ต่อกับแปลงข้าง ๆ · โหมดเดิม = null */
+export function plotView(w, s) {
+  if (!isPlot(w, s)) return null;
+  const task = cropAction(s, w), same = s.prod.step == null || s.prod.step === task, r = (v) => Math.round(Math.max(0, Math.min(1, v)) * SEED_DIGITS) / SEED_DIGITS;
+  const done = task === 'tend' ? s.prod.tended / TEND_MIN.farm : task && same ? s.prod.cycle / (hoursOf(w, s, task) * MIN_PER_HOUR) : 0;
+  return { task, done: r(done), tilled: !!s.prod.tilled, worn: s.prod.worn || null, lay: s.home ?? s.id, planted: s.crop !== CROP.empty, grow: r(s.prod.growth / FARM.growDays), ripe: s.crop === CROP.ripe, joins: plotJoins(w, s) };
+}
 
 
 // ====================== นาโตรายวัน ======================
@@ -205,7 +239,7 @@ export function growCrop(w, s, season) {
   if (s.crop !== CROP.empty && !(s.seeds && s.seeds.length)) scatterSeeds(w, s, FARM_SOW.spots);   // บันทึกเก่าที่ปลูกไว้ก่อนมีนาหว่าน
   if (s.crop === CROP.sown || s.crop === CROP.growing) {
     const care = UNTENDED_GROWTH + (1 - UNTENDED_GROWTH) * Math.min(1, p.tended / TEND_MIN.farm);
-    p.growth = Math.min(FARM.growDays, p.growth + seasonMult(season) * care);
+    p.growth = Math.min(FARM.growDays, p.growth + seasonMult(season) * care * (magicSeed(w) ? TOWN.seed.growth : 1));
     s.crop = p.growth >= FARM.growDays - EPS ? CROP.ripe : p.growth >= FARM.growDays * SPROUT_SHARE ? CROP.growing : CROP.sown;
   }
   p.tended = 0;
@@ -235,8 +269,33 @@ export function orderZone(w, cmd) {
   return r.ok ? { ...r, skipped: asked.size - r.kept } : r;
 }
 
+/** เลือกช่องทำไร่ n ช่องให้ติดกันเป็นผืน (Path B) : เริ่มจาก keep (ช่องที่มีอยู่) แล้วต่อทีละช่อง เอาช่องที่ติดกับผืนเดิมหลายด้านและพื้นแบบเดียวกันก่อน แล้วใกล้บ้าน */
+function growParcel(w, home, n, keep = []) {
+  const at = w.map.tiles[home.tile], occ = occupiedTiles(w), got = new Set(keep);
+  const free = w.map.tiles.filter((t) => hexDist(t, at) <= siteDef(home).workRadius && zoneAccepts(w, home, t.idx) && fieldFits(w, home, t.idx, occ));
+  const score = (t) => HEX_DIRS.reduce((k, _, e) => { const q = neighbor(w.map, t, e); return k + (q && got.has(q.idx) ? (q.type === t.type && q.h === t.h ? 2 : 1) : 0); }, 0);
+  while (got.size < n) {
+    const next = free.filter((t) => !got.has(t.idx)).map((t) => ({ t, k: score(t) })).sort((a, b) => b.k - a.k || hexDist(a.t, at) - hexDist(b.t, at) || a.t.idx - b.t.idx)[0];
+    if (!next) break;
+    got.add(next.t.idx);
+  }
+  return [...got].sort((a, b) => a - b);
+}
+/** ขนาดไร่ตามจำนวนช่อง : ขนาดเล็กสุดที่ครอบจำนวนช่องนั้น */
+export const fieldSizeOf = (home) => Object.values(PATH_B.fieldSizes).find((z) => (home.zone?.length || 0) <= z.tiles) || PATH_B.fieldSizes.large;
+/** คำสั่ง field_size { site, size } (Path B) : ขยาย = ต่อจากผืนเดิม · ลด = คืนช่องที่ยังไม่ได้ปลูกและไกลบ้านก่อน (ช่องที่ปลูกอยู่คืนทีหลังสุด) */
+export function setFieldSize(w, { site, size }) {
+  const home = w.sites.find((s) => s.id === site && s.type === FARMSTEAD && isDone(s) && !s.cancelled), want = Object.hasOwn(PATH_B.fieldSizes, size || '') ? PATH_B.fieldSizes[size].tiles : 0;
+  if (!home || !want) return { ok: false, reason: home ? 'bad_command' : 'bad_site' };
+  const at = w.map.tiles[home.tile], planted = (idx) => (fieldAt(w, home, idx)?.crop ? 1 : 0), far = (idx) => hexDist(w.map.tiles[idx], at);
+  const keep = [...(home.zone || [])].sort((a, b) => planted(b) - planted(a) || far(a) - far(b) || a - b).slice(0, want), zone = growParcel(w, home, want, keep);
+  if (zone.length <= keep.length && want > keep.length) return { ok: false, reason: 'no_land' };
+  return setWorkZone(w, { site, tiles: zone });
+}
+
 /** เขตนาเริ่มต้นของบ้านที่เพิ่งเสร็จ : start ช่องที่รับได้ใกล้บ้านที่สุด (เท่ากัน = idx น้อยกว่า) */
 function startZone(w, home) {
+  if (isPathB(w)) return growParcel(w, home, siteDef(home).fields.start);
   const at = w.map.tiles[home.tile], near = (t) => hexDist(t, at), occ = occupiedTiles(w);
   return w.map.tiles.filter((t) => near(t) <= siteDef(home).workRadius && zoneAccepts(w, home, t.idx) && fieldFits(w, home, t.idx, occ))
     .sort((a, b) => near(a) - near(b) || a.idx - b.idx).slice(0, siteDef(home).fields.start).map((t) => t.idx).sort((a, b) => a - b);
@@ -249,17 +308,48 @@ function dropField(w, f) {
   retireIfEmpty(w, f);
 }
 
+/** แปลงของ Path B เป็นที่ดิน ไม่ต้องก่อสร้าง : พร้อมให้ชาวไร่มาไถทันที (โหมดเดิม = ช่างสร้างนาตามเดิม) */
+function openField(w, id) {
+  const f = id == null ? null : siteById(w, id);
+  if (!f || !isPathB(w)) return;
+  Object.assign(f, { stage: 'done', progress: 1, need: {} });
+  w.rolesDirty = true;
+}
+
 /** นาให้ตรงเขต (เช้า · หลังคำสั่ง · สร้างเสร็จกลางวัน) : บ้านเสร็จที่ยังไม่เคยมีเขต → เขตเริ่มต้น · ช่องในเขตที่ยังไม่มีนา → วางนา · นาที่หลุดเขตหรือบ้านหายแล้ว → เลิก
  *  นาที่ไม่มีบ้าน (site.home ไม่มีค่า · ฉากเทส) ไม่ถูกแตะ */
 export function syncFields(w) {
   const homes = w.sites.filter((s) => s.type === FARMSTEAD && isDone(s) && !s.cancelled);
   for (const home of homes) {
     home.zone ??= startZone(w, home);
-    for (const idx of home.zone) if (!fieldAt(w, home, idx)) placeSite(w, FIELD, idx, true, home.id);
+    for (const idx of home.zone) if (!fieldAt(w, home, idx)) openField(w, placeSite(w, FIELD, idx, true, home.id).siteId);
   }
   for (const f of w.sites.filter((s) => s.type === FIELD && s.home != null && !s.cancelled)) {
-    const home = homes.find((h) => h.id === f.home);
+    const home = homes.find((h) => h.id === f.home) || (isPathB(w) && w.sites.find((h) => h.id === f.home && h.wrecked && h.zone && !h.cancelled));   // บ้านโดนน้ำท่วมรอซ่อม : ที่ดินกับพืชยังอยู่
     if (!home || !home.zone.includes(f.tile)) dropField(w, f);
+  }
+}
+
+/** ต้นแบบเมือง : บ้านเพาะปลูกที่มีมาแต่แรกมีแปลงปลูกไว้แล้ว TOWN.sown.fields แปลง โตแล้ว TOWN.sown.growth วัน (ครั้งเดียวตอนเริ่ม) */
+export function prepareFields(w) {
+  if (!w.town || w.town.sown) return;
+  w.town.sown = true;
+  for (const s of w.sites) if (s.type === FARMSTEAD) s.cropPlan = ROTATE_PLAN;   // ปลูกซ้ำอย่างเดียวดินหมดใน 25 วัน แล้วเมืองอดทั้งเมือง
+  syncFields(w);
+  for (const f of w.sites.filter((s) => s.type === FIELD).slice(0, TOWN.sown.fields)) {
+    chooseCrop(w, f);
+    f.prod.tilled = 1;
+    sow(w, f);
+    f.prod.growth = TOWN.sown.growth;
+    f.crop = CROP.growing;
+  }
+}
+/** ปลูกเมล็ดปริศนา : แปลงที่ปลูกอยู่โตขึ้นทันที TOWN.seed.boost วัน (เห็นผลตอนนั้นเลย) */
+export function boostFields(w) {
+  for (const f of w.sites) {
+    if (f.type !== FIELD || (f.crop !== CROP.sown && f.crop !== CROP.growing)) continue;
+    f.prod.growth = Math.min(FARM.growDays, f.prod.growth + TOWN.seed.boost);
+    f.crop = f.prod.growth >= FARM.growDays - EPS ? CROP.ripe : CROP.growing;
   }
 }
 
@@ -274,6 +364,117 @@ export function migrateFarms(w) {
   }
 }
 
+
+// ====================== สวนส้ม (TOWN.orchard) : ปลูกครั้งเดียว เก็บทุกปี ======================
+// บ้านเพาะปลูก home.orchard = ขนาดสวน ('small' ...) · แปลงสวน = site 'orchard' (home = id บ้าน) · ต้นเก่า = ซากสวนส้มร้างที่ค้นแล้ว
+// s.tree = { n ต้น, phase, work นาทีของงานที่ค้าง, water นาทีรดน้ำวันนี้, age วันโต (young), days care = วันและส่วนที่ดูแลของรอบผลนี้, covered, rough (ปีนี้ยังไม่ได้ตัดแต่ง), old, quick = วันที่เหลือจนผลรอบฟื้นต้นสุก, got ผลที่เก็บแล้ว }
+// phase : dig → plant → young → rest → bloom → green → ripe → picked → rest … · ต้นเก่าเริ่มที่ wild
+const ORCHARD = 'orchard', OR = TOWN.orchard;
+const TREE_JOB = Object.freeze({ dig: 'dig', plant: 'plant', ripe: 'pick', picked: 'prune', wild: 'prune' });
+const newTree = (n, old = false) => ({ n, phase: old ? 'wild' : 'dig', work: 0, water: 0, age: 0, days: 0, care: 0, ...(old ? { old: 1 } : {}) });
+const waterMin = (t) => t.n * OR.hours.water * MIN_PER_HOUR;
+const frostNear = (w) => { const c = clockOf(w); return c.season === 'winter' || (c.season === 'rain' && c.day >= OR.frost.coverDay); };
+/** งานของต้นส้มที่ site นี้ : dig plant cover water pick prune · ไม่มี = null */
+export function orchardAction(w, s) {
+  const t = s.tree;
+  if (TREE_JOB[t.phase]) return TREE_JOB[t.phase];
+  if (t.phase === 'young' && !t.covered && frostNear(w)) return 'cover';
+  return t.phase !== 'rest' && t.water < waterMin(t) - EPS ? 'water' : null;
+}
+const treeMinutes = (t, job) => (t.phase === 'wild' ? OR.old.prune : t.old && job === 'pick' ? OR.old.pick : t.n * OR.hours[job]) * MIN_PER_HOUR;
+/** ผลของรอบนี้ทั้งช่อง : ดูแลครบทุกวัน = เต็ม */
+const fruitOf = (t) => Math.round((t.old ? OR.old.fruit : t.n * OR.fruit) * (OR.poor + (1 - OR.poor) * (t.days ? t.care / t.days : 0)) * (t.rough ? OR.unpruned : 1));
+function noteTree(w, s, type, extra = {}) {
+  if (!w.history.some((h) => h.type === type && w.tick - h.tick < GAME_META.ticksPerDay * 2)) w.history.push({ tick: w.tick, type, site: s.id, ...extra });
+}
+/** งานหนึ่งเสร็จทั้งช่อง → ระยะถัดไป */
+function treeDone(w, s, job) {
+  const t = s.tree;
+  t.work = 0;
+  if (job === 'dig') t.phase = 'plant';
+  else if (job === 'plant') { t.phase = 'young'; noteTree(w, s, 'orchard_plant'); }
+  else if (job === 'cover') t.covered = 1;
+  else if (job === 'pick') { t.phase = 'picked'; t.got = 0; noteTree(w, s, 'orchard_pick'); }
+  else if (t.phase === 'wild' && !s.picked) Object.assign(t, { phase: 'green', quick: OR.old.ripeDays, days: 0, care: 0 });
+  else { t.phase = 'rest'; t.trim = 1; delete t.rough; }
+}
+function orchardStep(w, s, minutes) {
+  const t = s.tree, job = orchardAction(w, s);
+  if (!job) return 0;
+  if (job === 'water') { const step = Math.min(minutes, waterMin(t) - t.water); t.water += step; return step; }
+  const total = treeMinutes(t, job), step = Math.max(0, Math.min(minutes, total - t.work));
+  t.work += step;
+  if (job === 'pick') {   // ผลเข้ากองของสวนทีละต้นตามที่เก็บแล้ว
+    const due = Math.floor(fruitOf(t) * Math.min(1, t.work / total) + EPS);
+    if (due > (t.got || 0)) { ledgerBump(w, s, FOOD, due - (t.got || 0), 'made'); t.got = due; }
+  }
+  if (t.work >= total - EPS) treeDone(w, s, job);
+  return step;
+}
+/** ต้นส้มของเมื่อวาน (season = ฤดูของเมื่อวาน) : ต้นเล็กโตตามน้ำ หน้าหนาวที่ไม่ได้คลุม = ถอยหลัง · ต้นโตแล้วเปลี่ยนระยะตามฤดู */
+function growTree(w, s, season, newSeason) {
+  const t = s.tree, cared = Math.min(1, t.water / waterMin(t)), now = clockOf(w).season;
+  t.water = 0;
+  if (t.phase === 'young') {
+    const step = OR.dry + (1 - OR.dry) * cared;
+    if (season !== 'winter') t.age += step; else if (t.covered) t.age += step * OR.frost.covered; else { t.age = Math.max(0, t.age - OR.frost.loss); noteTree(w, s, 'orchard_frost'); }
+    if (newSeason && now === 'spring') delete t.covered;
+    if (t.age >= OR.growDays - EPS) { t.phase = 'rest'; delete t.covered; }
+    else return;
+  }
+  if (t.phase === 'bloom' || t.phase === 'green') { t.days += 1; t.care += cared; }
+  if (t.quick != null) { t.quick -= 1; if (t.quick <= 0) { delete t.quick; t.phase = 'ripe'; } return; }
+  const next = OR.season[now];
+  if (next === 'bloom' && ['rest', 'ripe', 'picked'].includes(t.phase)) {   // ผลที่ไม่มีใครเก็บร่วงหมดก่อนออกดอกใหม่
+    if (t.phase === 'picked') t.rough = 1;
+    delete t.trim;
+    Object.assign(t, { phase: 'bloom', work: 0, days: 0, care: 0, got: 0 });
+    noteTree(w, s, 'orchard_bloom');
+  } else if ((t.phase === 'bloom' && next === 'green') || (t.phase === 'green' && next === 'ripe')) t.phase = next;
+}
+/** ซากสวนส้มร้างถูกค้นแล้ว : ต้นเก่าหนึ่งต้นกลับมามีคนดูแลได้ */
+export const wakeGrove = (w, s) => { s.tree ??= newTree(1, true); w.rolesDirty = true; };
+const orchardsOf = (w, home) => w.sites.filter((s) => s.type === ORCHARD && s.home === home.id && !s.cancelled);
+/** ช่องปลูกส้มถัดไปของบ้าน : ติดสวนเดิมและพื้นแบบเดียวกันก่อน แล้วใกล้บ้าน · วงใกล้ไม่มีที่ = ขยายวง · ไม่มีเลย = null */
+function orchardSpot(w, home) {
+  const at = w.map.tiles[home.tile], occ = occupiedTiles(w), own = new Set(orchardsOf(w, home).map((s) => s.tile));
+  const near = (t) => HEX_DIRS.reduce((k, _, e) => { const q = neighbor(w.map, t, e); return k + (q && own.has(q.idx) ? (q.h === t.h ? 2 : 1) : 0); }, 0);
+  for (const r of OR.radius) {
+    const free = w.map.tiles.filter((t) => hexDist(t, at) <= r && canPlace(w, ORCHARD, t.idx, occ, true).ok);
+    if (free.length) return free.map((t) => ({ t, k: near(t) })).sort((a, b) => b.k - a.k || hexDist(a.t, at) - hexDist(b.t, at) || a.t.idx - b.t.idx)[0].t.idx;
+  }
+  return null;
+}
+/** คำสั่ง orchard_size { site, size } (เมืองที่มีกล้าส้มแล้ว) : ใหญ่ขึ้น = ชาวไร่ลงกล้าเพิ่มในช่องถัดไป · เล็กลง = เลิกช่องที่ปลูกหลังสุดก่อน */
+export function setOrchardSize(w, { site, size }) {
+  const home = w.sites.find((s) => s.id === site && s.orchard && !s.cancelled);
+  if (!home || !Object.hasOwn(OR.sizes, size || '')) return { ok: false, reason: home ? 'bad_command' : 'bad_site' };
+  return plantOrchard(w, home, size);
+}
+/** ตั้งสวนส้มของบ้าน home ให้ได้ขนาด size (ชื่อใน TOWN.orchard.sizes) */
+export function plantOrchard(w, home, size = OR.sizes.small.id) {
+  const want = OR.sizes[size].tiles, have = orchardsOf(w, home);
+  for (const s of have.slice(want)) dropField(w, s);
+  let n = Math.min(want, have.length);
+  for (; n < want; n++) {
+    const idx = orchardSpot(w, home), id = idx === null ? null : placeSite(w, ORCHARD, idx, true, home.id).siteId;
+    if (id == null) break;
+    openField(w, id);
+    siteById(w, id).tree = newTree(OR.perTile);
+  }
+  if (n < want && n === have.length && n > 0) return { ok: false, reason: 'no_land' };
+  home.orchard = size;
+  w.rolesDirty = true;
+  return { ok: true };
+}
+/** ภาพและการ์ดของต้นส้ม (snapshot) : n ต้น · phase · task งานที่รอ · done ส่วนที่ทำแล้ว 0..1 · age ระยะโต 0..1 (โตแล้ว = 1) · covered · old · wait = อีกกี่วันผลสุก (ยังบอกไม่ได้ = null) */
+export function orchardView(w, s) {
+  const t = s.tree;
+  if (!t) return s.ruin === TOWN.ruins.grove.id ? { n: 1, phase: 'wild', task: null, done: 0, age: 1, covered: false, old: true, trimmed: false, wait: null } : null;   // ยังไม่ค้น : เห็นต้นเก่ารกอยู่กลางสวน
+  const task = orchardAction(w, s), c = clockOf(w), left = SEASONS.length * daysPerSeasonOf(w) - (c.seasonIndex * daysPerSeasonOf(w) + c.day - 1) - daysPerSeasonOf(w);
+  const r = (v) => Math.round(Math.max(0, Math.min(1, v)) * SEED_DIGITS) / SEED_DIGITS, total = task && task !== 'water' ? treeMinutes(t, task) : 0;
+  return { n: t.n, phase: t.phase, task, done: r(total ? t.work / total : task === 'water' ? t.water / waterMin(t) : 0), age: ['dig', 'plant'].includes(t.phase) ? 0 : t.phase === 'young' ? r(t.age / OR.growDays) : 1, covered: !!t.covered, old: !!t.old, trimmed: !!t.trim, ...(s.type === ORCHARD ? { joins: plotJoins(w, s) } : {}), wait: t.quick != null ? Math.ceil(t.quick) : t.phase === 'bloom' || t.phase === 'green' ? left : null };
+}
 
 // ====================== สวนผักหลังบ้าน (GARDEN · บ้านจั่ว) ======================
 // แปลงผักเป็นส่วนหนึ่งของช่องบ้านเอง (site.garden) ไม่กินช่องอื่น ไม่ต้องวาง ไม่ขวางทาง · บ้านที่ไม่มี site.garden (บันทึกเก่า บ้านที่เพิ่งเสร็จ) = แปลงว่างรอหว่าน
@@ -428,6 +629,7 @@ function addTended(s, minutes) {
 /** ชาวไร่/คนเลี้ยงสัตว์ลงมือ `minutes` นาที (งาน tend) · ไม่มีอะไรให้ทำ = 0 */
 export function tendStep(w, s, minutes) {
   if (s.type === FIELD) return farmStep(w, s, minutes);
+  if (s.tree) return orchardStep(w, s, minutes);
   return s.herd > 0 ? addTended(s, minutes) : 0;
 }
 
@@ -440,6 +642,7 @@ export function dailyProduction(w) {
     if (!isDone(s) || s.cancelled) continue;
     if (s.type === FIELD) growCrop(w, s, season);
     else if (s.type === PEN_SITE) dayPen(w, s, newSeason);
+    else if (s.tree) growTree(w, s, season, newSeason);
     else if (s.garden) growGarden(s, season);   // สวนผักหลังบ้าน
   }
 }

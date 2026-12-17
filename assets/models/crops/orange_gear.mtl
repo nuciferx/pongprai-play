@@ -1,0 +1,20 @@
+newmtl oak
+Kd 0.6824 0.4235 0.2157
+
+newmtl rail
+Kd 0.8549 0.6000 0.3216
+
+newmtl cut
+Kd 0.9333 0.7412 0.4549
+
+newmtl earth
+Kd 0.5725 0.3255 0.1922
+
+newmtl shade
+Kd 0.4039 0.2745 0.1961
+
+newmtl gold
+Kd 1.0000 0.5961 0.0706
+
+newmtl orange
+Kd 1.0000 0.4667 0.0627

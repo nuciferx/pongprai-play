@@ -11,7 +11,7 @@ import { S3, TILE_TYPE, neighbor, tileHash } from '../sim/map.js';
 import { CAM } from './camera3d.js';
 import { mulberry32 } from './rig3d.js';
 import { TIER, tileTopY } from './terrain3d.js';
-import { CELL, TERRAIN_HOOK, TEX, WIND_HOOK, fieldMaterial } from './textures3d.js';
+import { CELL, TERRAIN_HOOK, TEX, WIND_HOOK, fieldMaterial, soilMaterials } from './textures3d.js';
 
 // ====================== ค่าคงที่ภาพ (ที่เดียวของไฟล์) ======================
 /** ช่องค่าอากาศต่อชนิดอากาศของวัน (จาก snap.weather : rain | snow | drought | calm) : [ค่าต้น, ค่าปลาย, f เริ่ม, f จบ] ไล่แบบ smoothstep · f = สัดส่วนของฤดูที่ผ่านไป 0..1 · ไม่อยู่ในตาราง = 0
@@ -554,6 +554,7 @@ export function createWeather3d(view, params) {
   const uni = Object.fromEntries(['uWxWet', 'uWxSnow', 'uWxDry', 'uWxPuddle', 'uWxLow', 'uWxRain', 'uWxTime'].map((k) => [k, { value: 0 }]));
   patchTerrain(view.terrainMat, uni);
   patchCover(view.propMat, uni, 'prop-wx');
+  for (const mat of [soilMaterials().fresh, soilMaterials().dry]) patchCover(mat, uni, 'prop-wx');   // ดินไถในแปลง
   patchCover(view.treeMat, uni, 'sight-fade-wx', { leaf: true });
   patchCover(fieldMaterial(), uni, 'field-wind-wx', { frost: true, hook: WIND_HOOK });   // ต้นข้าว/กล้าในนา : น้ำค้างแข็งหน้าหนาว
   const water = waterMaterial(uni), pr = createPrecip(view.scene), river = { map: null, mesh: null };

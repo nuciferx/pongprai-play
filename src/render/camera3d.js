@@ -1,6 +1,9 @@
 // camera3d.js — กล้อง Orthographic ของฉาก 3D : หมุนรอบจุดโฟกัส 360° · สลับมุมก้ม 40°/64° · ซูม · เลื่อน (ลาก/คีย์บอร์ด)
-// ไม่ import อะไรจาก sim · รับ element ที่จะฟังเหตุการณ์ · ส่งมุมกล้องให้ฉากผ่าน rig.camera
-import { AmbientLight, Color, DirectionalLight, HemisphereLight, OrthographicCamera } from '../../vendor/three.module.js';
+// + แสงตามเวลา ต้นไม้บังสายตา และหมอกเช้า · จาก sim ใช้แค่ขนาดช่อง S3 · รับ element ที่จะฟังเหตุการณ์ · ส่งมุมกล้องให้ฉากผ่าน rig.camera
+import {
+  AmbientLight, CircleGeometry, Color, DataTexture, DirectionalLight, HemisphereLight, InstancedMesh, Matrix4, MeshBasicMaterial, OrthographicCamera, Quaternion, RGBAFormat, Vector3,
+} from '../../vendor/three.module.js';
+import { S3 } from '../sim/map.js';
 
 /** viewHalf = ครึ่งความสูงจอ (หน่วยโลก) ที่ zoom 1 · zoomDefault = ซูมเริ่มต้น (ให้ px ต่อหน่วยบนจอใกล้เกม 2D) · dist = ระยะกล้องจากโฟกัส · tilts = มุมก้มที่สลับได้ (องศา) */
 export const CAM = Object.freeze({
@@ -315,4 +318,106 @@ export function aimSun(lights, rig, aspect) {
   sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = dist - half; sc.far = dist + half;
   sc.updateProjectionMatrix();
   sun.target.updateMatrixWorld();
+}
+
+// ====================== ต้นไม้บังสายตา ======================
+/** ส่วนของต้นไม้ที่อยู่ในทรงกระบอกรัศมี radius รอบแนว จุดที่มอง → กล้อง จางแบบตาข่าย (dither · ไม่ต้องเรียงความลึก) · soft = ช่วงขอบที่ค่อย ๆ จาง
+ *  near = ระยะจากจุดที่มองที่เริ่มจาง (ต้นที่จุดมองเองไม่จาง) · keep = สัดส่วนพิกเซลที่ยังเหลือตอนจางสุด */
+const SIGHT = Object.freeze({ radius: 1.5, soft: 0.6, near: 0.6, keep: 0.18 });
+/** แปะ shader ใส่ material (ใช้กับ InstancedMesh ได้) · คืน uniforms { uEye, uFocus } ให้ตั้งทุกเฟรม */
+export function addSightFade(material) {
+  const u = { uEye: { value: new Vector3() }, uFocus: { value: new Vector3() }, uSight: { value: [SIGHT.radius, SIGHT.soft, SIGHT.near, 1 - SIGHT.keep] } };
+  material.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = 'varying vec3 vSightW;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+  vec4 sightW = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  sightW = instanceMatrix * sightW;
+  #endif
+  vSightW = (modelMatrix * sightW).xyz;`);
+    sh.fragmentShader = 'uniform vec3 uEye; uniform vec3 uFocus; uniform float uSight[4]; varying vec3 vSightW;\n' + sh.fragmentShader.replace('void main() {', `void main() {
+  vec3 sightD = uEye - uFocus;
+  float sightL = length(sightD), sightA = dot(vSightW - uFocus, sightD) / max(sightL, 1e-4);
+  float sightR = length(vSightW - uFocus - sightD * clamp(sightA / max(sightL, 1e-4), 0.0, 1.0));
+  float sightK = (1.0 - smoothstep(uSight[0] - uSight[1], uSight[0], sightR)) * step(uSight[2], sightA) * uSight[3];
+  if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < sightK) discard;`);
+  };
+  material.customProgramCacheKey = () => 'sight-fade';
+  return u;
+}
+
+// ====================== หมอกเช้าในหุบ ======================
+/** แผ่นกลมจางวางราบลอยเหนือน้ำ ริมน้ำ หนอง (InstancedMesh เดียว) · ความทึบและสีตามเวลา (เช้ามืดหนาสุด สายจางหาย) ค่อย ๆ เปลี่ยน · ลอยเลื่อนช้า ๆ
+ *  keys = [ชั่วโมง, ความทึบ, สี] ไล่ต่อเนื่องระหว่างแถว (วนรอบวัน) · types = ชนิดช่องที่หมอกเกาะ · ease = ความเร็วไล่ตามค่าเป้า (ต่อวินาที) · drift = [ความถี่, ระยะ] */
+const MIST = Object.freeze({
+  types: ['stream', 'lowland', 'marsh'], count: 140, size: [1.6, 3.2], above: [0.12, 0.55], squash: [0.6, 1.1], seed: 7, jitter: 1.6,
+  ease: 0.6, drift: [0.05, 0.35], driftZ: 0.7, renderOrder: 2, alphaRes: 32, segs: 14, minOpacity: 0.01, minutesPerHour: 60, hoursPerDay: 24,
+  keys: [
+    [0, 0.04, '#1A2130'], [4.5, 0.12, '#3A4258'], [6, 0.22, '#E9D8CC'], [7.5, 0.18, '#EEF2F0'],
+    [9.5, 0, '#EEF2F0'], [17.5, 0, '#EEE0D0'], [19.5, 0.06, '#6A5A6A'], [21, 0.04, '#1A2130'],
+  ],
+});
+
+function lcg(seed) {
+  let x = (seed >>> 0) || 1;
+  return () => (x = (x * 1664525 + 1013904223) >>> 0) / 4294967296;
+}
+
+/** ขอบจางแบบรัศมี (ใช้เป็น alphaMap) */
+function radialAlpha(n) {
+  const d = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const r = Math.hypot(i - n / 2 + 0.5, j - n / 2 + 0.5) / (n / 2), a = Math.max(0, 1 - r * r) * 255;
+      d.set([a, a, a, 255], (j * n + i) * 4);
+    }
+  }
+  const tex = new DataTexture(d, n, n, RGBAFormat);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** ความทึบ/สีของเวลา (นาทีของวัน) จากตาราง keys */
+function mistAt(minute) {
+  const H = MIST.hoursPerDay, h = (((minute / MIST.minutesPerHour) % H) + H) % H, K = MIST.keys;
+  let i = K.length - 1;
+  while (i > 0 && K[i][0] > h) i -= 1;
+  const a = K[i], b = K[(i + 1) % K.length], span = ((b[0] - a[0] + H) % H) || H, t = ((h - a[0] + H) % H) / span;
+  return { op: a[1] + (b[1] - a[1]) * t, color: new Color(a[2]).lerp(new Color(b[2]), t) };
+}
+
+/** จุดวางแผ่นหมอก : ช่องที่เห็นเต็มและเป็นชนิด MIST.types · ground(x, z) → y */
+function mistSpots(snap, ground) {
+  const cells = snap.map.tiles.filter((t) => MIST.types.includes(t.type) && snap.vis[t.idx] === 1), rnd = lcg(MIST.seed + snap.seed * 7), out = [];
+  const n = Math.min(MIST.count, cells.length * 2), mix = (r) => r[0] + rnd() * (r[1] - r[0]);
+  for (let k = 0; k < n && cells.length; k++) {
+    const t = cells[Math.floor(rnd() * cells.length)], x = t.px * S3 + (rnd() - 0.5) * MIST.jitter, z = t.py * S3 + (rnd() - 0.5) * MIST.jitter;
+    out.push({ x, y: ground(x, z) + mix(MIST.above), z, size: mix(MIST.size), sq: mix(MIST.squash) });
+  }
+  return out;
+}
+
+/** createMist(scene, snap, ground) → { update(dt, t, minute), dispose() } · สร้างใหม่เมื่อหมอกสงครามเปลี่ยน (ไม่ใช่ทุกเฟรม) */
+export function createMist(scene, snap, ground) {
+  const spots = mistSpots(snap, ground), geo = new CircleGeometry(1, MIST.segs).rotateX(-Math.PI / 2), alpha = radialAlpha(MIST.alphaRes);
+  const mat = new MeshBasicMaterial({ color: '#EEF2F0', transparent: true, opacity: 0, depthWrite: false, alphaMap: alpha, fog: false });
+  const mesh = new InstancedMesh(geo, mat, Math.max(1, spots.length)), m = new Matrix4(), q = new Quaternion(), p = new Vector3(), sc = new Vector3();
+  spots.forEach((o, i) => mesh.setMatrixAt(i, m.compose(p.set(o.x, o.y, o.z), q, sc.set(o.size, 1, o.size * o.sq))));
+  mesh.count = spots.length;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = MIST.renderOrder;
+  scene.add(mesh);
+  const st = { op: 0, init: false };
+  return {
+    update(dt, t, minute) {
+      const L = mistAt(minute), k = st.init ? Math.min(1, dt * MIST.ease) : 1;
+      st.init = true;
+      st.op += (L.op - st.op) * k;
+      mat.color.lerp(L.color, k);
+      mat.opacity = st.op;
+      mesh.visible = st.op > MIST.minOpacity;
+      mesh.position.set(Math.sin(t * MIST.drift[0]) * MIST.drift[1], 0, Math.cos(t * MIST.drift[0] * MIST.driftZ) * MIST.drift[1]);
+    },
+    dispose() { scene.remove(mesh); mesh.dispose(); geo.dispose(); alpha.dispose(); mat.dispose(); },
+  };
 }

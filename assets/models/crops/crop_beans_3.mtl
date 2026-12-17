@@ -1,0 +1,29 @@
+newmtl cut
+Kd 1.0000 0.8627 0.5373
+
+newmtl cane
+Kd 0.6745 0.4118 0.2118
+
+newmtl ivy
+Kd 0.2157 0.3961 0.1804
+
+newmtl grass
+Kd 0.3961 0.6039 0.1961
+
+newmtl pear
+Kd 0.5922 0.7294 0.2196
+
+newmtl lime
+Kd 0.5804 0.7647 0.2235
+
+newmtl shoot
+Kd 0.7373 0.8431 0.3059
+
+newmtl stem
+Kd 0.3294 0.5098 0.2549
+
+newmtl cream
+Kd 1.0000 0.9725 0.8627
+
+newmtl gold
+Kd 0.8980 0.6824 0.2157

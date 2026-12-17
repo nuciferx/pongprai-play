@@ -60,16 +60,16 @@ export function buildRig(model, spec, mat, scale = MODEL_SCALE) {
     body.add(g);
     items[name] = g;
   }
-  return { root, body, joints, items, pose: (p) => applyPose(joints, body, p), point: (j, local) => pointIn(body, joints[j], local) };
+  return { root, body, joints, items, lift: spec.lift || 0, pose: (p) => applyPose(joints, body, p, spec.sink), point: (j, local) => pointIn(body, joints[j], local) };
 }
 
 /** ท่า : { ข้อ: [rx, ry, rz] } · _y = ยกลำตัวทั้งตัวขึ้นลง (หน่วยโมเดล) · _tilt = เอนทั้งตัว [rx, ry, rz] (นอนราบ) */
-function applyPose(joints, body, p) {
+function applyPose(joints, body, p, sink = 1) {
   for (const [name, g] of Object.entries(joints)) {
     const r = p[name] || ZERO3;
     g.rotation.set(r[0], r[1], r[2]);
   }
-  body.position.y = (p._y || 0) * body.scale.y;
+  body.position.y = (p._y || 0) * (p._y < 0 ? sink : 1) * body.scale.y;   // ขายาวกว่าปกติต้องย่อลึกกว่า ก้นจึงถึงพื้น
   body.rotation.set(...(p._tilt || ZERO3));
 }
 
@@ -135,17 +135,22 @@ export function placeOn(rig, ground, x, z, yaw) {
 export const yawTo = (ax, az, bx, bz) => Math.atan2(bx - ax, bz - az);
 
 /* ---------- ข้อต่ออัตโนมัติจากขอบเขตชิ้น (โมเดลชุด 3 ตั้งชื่อชิ้นตรงกันทุกตัว) ---------- */
+/** ของประจำมือซ้ายในโมเดล (โล่ยาม คีมช่าง) และหอกในมือขวาของโจร : ติดกับแขน ไม่ใช่ลำตัว */
+const OFF_HAND = Object.freeze(['shield', 'tongs']);
 const HUMAN_HEAD = ['head', 'hair', 'hood', 'mask_paint', 'hat', 'helmet', 'conical_hat'];
 const QUAD_HEAD = ['head', 'horns', 'antlers', 'tusks'];
 const QUAD_LEGS = Object.freeze({ legFL: 'leg_fl', legFR: 'leg_fr', legBL: 'leg_bl', legBR: 'leg_br' });
+
+/** สัดส่วนที่ท่าทุกท่าตั้งไว้ (โมเดลผู้ชายพื้นฐาน) : ความยาวขา ความสูงไหล่ · โมเดลที่สูงกว่านี้ย่อลึกขึ้น (sink) และถือของสูงขึ้น (lift) */
+const STOCK_BODY = Object.freeze({ leg: 0.28, arm: 0.6 });
 
 /** คนแบบกล่อง : ขา หมุนที่ปลายบน · แขน หมุนที่ไหล่ · หัว หมุนที่คอ · ชิ้นเกิน (hand.R/hand.L/ที่เหลือ) ติดแขนขวา/ซ้าย/ลำตัว */
 export function humanSpec(model, hand = {}) {
   const B = (n) => boundsOf(model.parts[n]), legTop = B('leg_l')[4], headY = B('head')[1];
   const arm = (n) => { const b = B(n); return [(b[0] + b[3]) / 2, b[4] - 0.03, (b[2] + b[5]) / 2]; };
   const has = (n) => !!model.parts[n], extra = Object.keys(model.parts).filter((n) => !['leg_l', 'leg_r', 'torso', 'arm_l', 'arm_r', ...HUMAN_HEAD].includes(n));
-  const toArm = (side) => extra.filter((n) => (hand[side] || []).includes(n));
-  return { joints: {
+  const toArm = (side) => extra.filter((n) => (hand[side] || []).includes(n) || (side === 'L' && OFF_HAND.includes(n)));
+  return { sink: Math.max(1, legTop / STOCK_BODY.leg), lift: Math.max(0, arm('arm_r')[1] - STOCK_BODY.arm), joints: {
     legL: { pivot: [(B('leg_l')[0] + B('leg_l')[3]) / 2, legTop, 0], parts: ['leg_l'] },
     legR: { pivot: [(B('leg_r')[0] + B('leg_r')[3]) / 2, legTop, 0], parts: ['leg_r'] },
     torso: { pivot: [0, legTop, 0], parts: ['torso', ...extra.filter((n) => !toArm('L').includes(n) && !toArm('R').includes(n))] },
@@ -193,9 +198,15 @@ export const ACTOR_MODEL_URLS = Object.freeze({
   folk: new URL('../../assets/models/folk.json', import.meta.url),
 });
 
+/** ชิ้นที่เขียนเป็น { same: 'โมเดล/ชิ้น' } (objToJson.mjs) → ชี้ไปชิ้นจริง */
+function unshare(models) {
+  for (const m of Object.values(models)) for (const [n, p] of Object.entries(m.parts)) if (p.same) { const [from, part] = p.same.split('/'); m.parts[n] = models[from].parts[part]; }
+  return models;
+}
+
 /** โหลดโมเดลคน/สัตว์/เครื่องมือ → { chars, animals, tools, res } (แต่ละอันคือ { ชื่อโมเดล: { parts } }) */
 export async function loadActorModels() {
-  const keys = Object.keys(ACTOR_MODEL_URLS), got = await Promise.all(keys.map((k) => fetch(ACTOR_MODEL_URLS[k]).then((r) => r.json())));
+  const keys = Object.keys(ACTOR_MODEL_URLS), got = await Promise.all(keys.map((k) => fetch(ACTOR_MODEL_URLS[k]).then((r) => r.json()).then(unshare)));
   return Object.fromEntries(keys.map((k, i) => [k, got[i]]));
 }
 
@@ -219,17 +230,33 @@ const TOOL_OF_ROLE = Object.freeze({ builder: 'tool_hammer', farmer: 'tool_hoe',
 /** null = มือเปล่า (ตกกล้า หว่าน ถอนกล้า ปักดำ ใช้มือ) · เคียว tool_sickle ปั้นจาก tools/art/farmTools.mjs */
 const TOOL_OF_TASK = Object.freeze({
   build: 'tool_hammer', clear: 'tool_hoe', fell_chop: 'tool_axe', fell_fall: 'tool_axe', fell_limb: 'tool_axe', fell_buck: 'tool_axe', plant: 'tool_hoe', prospect: 'tool_hammer',
-  farm_sow: null, farm_seedbed: null, farm_puddle: 'tool_hoe', farm_pull: null, farm_plant: null, farm_harvest: 'tool_sickle',
+  farm_sow: 'tool_seed_basket', farm_plough: 'tool_wheel_plough', farm_tend: 'tool_hoe', farm_dig: 'tool_hoe', farm_lift: null, farm_pick: null, farm_seedbed: null, farm_puddle: 'tool_hoe', farm_pull: null, farm_plant: null, farm_harvest: 'tool_sickle',
+  tree_dig: 'tool_shovel', tree_plant: null, tree_cover: null, tree_water: 'tool_watering_can', tree_pick: null, tree_prune: 'tool_pruner',   // สวนส้ม
   garden_sow: null, garden_tend: null, garden_harvest: null,   // แปลงผักข้างบ้าน : มือเปล่า
 });
+/** ทีมสำรวจซาก (a.trip) : ถือชะแลงตลอดทางและตอนค้น · ติดตั้งของใช้ค้อนตามงาน */
+const TOOL_TRIP = 'tool_crowbar', TRIP_OUTFIT = 'scavenger';
+/** โลกหลังล่ม (snap.pathB) : ชุดตามแผ่นต้นแบบ (tools/art/heroFolk.mjs) แทนชุดอาชีพเดิม · ฤดูหนาวคนที่มีชุดกันหนาวสวมทับชุดอาชีพ · tool = เครื่องมือประจำตัวที่ต่างจากเดิม */
+const RUIN = Object.freeze({ town: 3, children: 2, alias: Object.freeze({ carrier: 'hauler' }), coat: 'ruin_coat', bandit: Object.freeze({ name: 'folk_ruin_bandit_m', hand: { R: ['spear'] } }), tool: Object.freeze({ smith: 'tool_sledge', warrior: 'tool_pike' }) });
 const TOOL_TORCH = 'tool_torch', ROLE_GUARD = 'warrior';
 /** แสงคบเพลิง : เปลวแบบกองไฟ (env.flame · โคนเปลวที่ tip ของโมเดลคบ กว้าง flame หน่วยโลก) + วงแสงบนพื้นรอบตัวแบบบวกสี (ไม่ใช้ PointLight ต่อคน) · radius หน่วยโมเดลคน · pulse = [ฐาน, แกว่ง, ความถี่] */
 const TORCH_GLOW = Object.freeze({ color: '#FF9A40', radius: 1.1, segs: 20, alpha: 0.4, lift: 0.04, pulse: [0.85, 0.15, 9], tip: [0, 0.36, 0], flame: 0.17 });
-const TOOL_GRIP = Object.freeze({ tool_hammer: [HALF_PI, 0, 0], tool_hoe: [HALF_PI, 0, 0], tool_axe: [HALF_PI, 0, 0], tool_spear: [0.15, 0, 0], tool_torch: [1.1, 0, 0], tool_sickle: [HALF_PI, 0, 0] });
+const TOOL_GRIP = Object.freeze({ tool_hammer: [HALF_PI, 0, 0], tool_hoe: [HALF_PI, 0, 0], tool_axe: [HALF_PI, 0, 0], tool_spear: [0.15, 0, 0], tool_torch: [1.1, 0, 0], tool_sickle: [HALF_PI, 0, 0], tool_shovel: [HALF_PI + 0.35, 0, 0], tool_pruner: [0.5, 0, 0], tool_watering_can: [1.15, 0, 0], tool_crowbar: [1.2, 0, 0], tool_sledge: [HALF_PI, 0, 0], tool_pike: [0.1, 0, 0] });
+/** ของที่ไม่แกว่งตามแขน (จุดวางในกรอบตัวคน) : ไถล้อเข็นอยู่บนพื้นข้างหน้า · ตะกร้าเมล็ดที่เอวซ้าย */
+const TOOL_ON_BODY = Object.freeze({ tool_wheel_plough: [0, 0, 0], tool_seed_basket: [0.24, 0.5, 0.06] });
+/** เม็ดดิน/เมล็ด (หน่วยโมเดลคน) : at = จุดออก · spread/reach/up = ไปข้าง/หน้า/สูง · from = เริ่มร่วงที่ส่วนไหนของรอบ · lag = เหลื่อมรายเม็ด · sides = แยกสองข้าง */
+const GRAINS = Object.freeze({
+  farm_plough: Object.freeze({ at: [0, 0.05, 0.5], spread: 0.3, reach: -0.12, up: 0.2, from: 0, period: 0.7, lag: 0.13, sides: true, size: 0.055, color: ['#4A3020', '#6B4930', '#80603C'] }),
+  farm_sow: Object.freeze({ at: [-0.1, 0.5, 0.2], spread: 0.34, reach: 0.62, up: 0.14, from: 0.5, period: 1.6, lag: 0.004, sides: false, size: 0.034, color: ['#F2DFA0', '#E3C078', '#FFF0C2'] }),
+  tree_dig: Object.freeze({ at: [0.1, 0.1, 0.42], spread: 0.22, reach: -0.1, up: 0.26, from: 0.55, period: 1.5, lag: 0.02, sides: false, size: 0.055, color: ['#4A3020', '#6B4930', '#80603C'] }),
+  tree_water: Object.freeze({ at: [-0.16, 0.42, 0.5], spread: 0.1, reach: 0.18, up: 0.02, from: 0, period: 0.5, lag: 0.08, sides: false, size: 0.03, color: ['#9ED8F0', '#6FB8DC', '#D6F2FF'] }),
+});
+const GRAIN_N = 12, grainGeo = new BoxGeometry(1, 1, 1), grainMat = new MeshStandardMaterial({ roughness: 1, flatShading: true }), _gm = new Matrix4(), _gs = new Vector3(), _gc = new Color();
 /** งาน work:<task> → ชื่อท่า (ใน WORK_ANIM) · งานที่ไม่อยู่ในตารางยืนเฉย ๆ */
 const WORK_OF_TASK = Object.freeze({
   build: 'hammer', clear: 'chop', gather: 'gather', craft: 'craft', tend: 'sprinkle', operate: 'stir',
-  farm_sow: 'sprinkle', farm_tend: 'sprinkle', farm_seedbed: 'sprinkle', farm_puddle: 'chop', farm_pull: 'pull', farm_plant: 'transplant', farm_harvest: 'reap',
+  farm_sow: 'cast', farm_tend: 'hoe', farm_plough: 'plough', farm_dig: 'chop', farm_lift: 'pull', farm_pick: 'pick', farm_seedbed: 'sprinkle', farm_puddle: 'chop', farm_pull: 'pull', farm_plant: 'transplant', farm_harvest: 'reap',
+  tree_dig: 'shovel', tree_plant: 'transplant', tree_cover: 'gather', tree_water: 'pour', tree_pick: 'reach', tree_prune: 'snip',   // สวนส้ม
   garden_sow: 'sprinkle', garden_tend: 'pull', garden_harvest: 'gather',   // แปลงผักข้างบ้าน : หยอดเมล็ด · ก้มถอนหญ้า · เก็บผัก
 });
 export const POSE = Object.freeze({ walk: 'walk', sit: 'sit', sleep: 'sleep', fight: 'fight', flee: 'flee', graze: 'graze', workPrefix: 'work:' });
@@ -237,17 +264,17 @@ const SQRT3 = Math.sqrt(3);
 /** แขนขวาของผู้สูงอายุที่ถือไม้เท้า : ยื่นไปข้างหน้าจับไม้เท้า (ไม้เท้าติดกับลำตัว ไม่แกว่งตามแขน) */
 const CANE_ARM = Object.freeze([-0.62, 0, -0.04]);
 /** ชิ้น gear ในโมเดลชุดอาชีพ (folk.json) = ของประจำอาชีพที่สะพายหลัง (ธนูกับกระบอกลูกศร คันเบ็ด ขวาน) · ซ่อนเมื่อของชนิดเดียวกันอยู่ในมือ */
-const BACK_GEAR = 'gear';
+const BACK_GEAR = 'gear', WORN = Object.freeze(['quiver', 'pack']);   // WORN = กระบอกลูกธนู ตะกร้า : สะพายอยู่แม้ถือเครื่องมือ
 /** สีกล่องของที่แบก (ตัวสำรองเมื่อไม่มีโมเดล/ยังโหลดไม่เสร็จ) ตามชนิดทรัพยากร · ชนิดอื่นใช้ carryDefault */
 const CARRY_COLOR = Object.freeze({
   wood: '#8A6238', clay: '#B5744A', stone: '#8E949B', food: '#C9A43E', herb: '#5E9A4A', pottery: '#C26A3A', hide: '#7A5A44', salt: '#E8E4D8',
   copper_ore: '#B87333', tin_ore: '#A9B0B8', bronze: '#C79A3C', spear_wood: '#6E4F31', spear_brz: '#C79A3C',
   meat: '#B04A3A', fish: '#8FA8B8', smoked: '#7A4A30', sapling: '#5E9A4A', rice: '#E3D28A',
-  clothes: '#6E7F91', tools: '#8D97A0',
+  clothes: '#6E7F91', tools: '#8D97A0', scrap: '#8A7F78', seed: '#7FD06A', pump: '#3F8F8A', dryer: '#C08A4A', citrus: '#F08A24',
 });
 /** ท่าแขนของกล่องสำรอง : ยื่นสองแขนไปข้างหน้า */
 const BOX_HOLD = Object.freeze({ parent: 'body', arms: Object.freeze({ armL: [-1.15, 0, 0.12], armR: [-1.15, 0, -0.12] }) });
-const HOLD = Object.freeze({ shoulder: 'shoulder', chest: 'chest', head: 'head', hand: 'hand', grip: 'grip' });
+const HOLD = Object.freeze({ big: 'big', shoulder: 'shoulder', chest: 'chest', head: 'head', hand: 'hand', grip: 'grip' });
 const carryOf = (id, hold) => Object.freeze(['item_' + id + '_carry', hold]);
 /** ทรัพยากรของ sim → [ชื่อโมเดล (items.json ปั้นจาก tools/art/itemModels.mjs · tools.json), ท่าถือ] · ไม่อยู่ในตารางหรือโมเดลไม่มี = กล่องสี */
 const CARRY_MODEL = Object.freeze({
@@ -256,7 +283,8 @@ const CARRY_MODEL = Object.freeze({
   food: carryOf('food', HOLD.chest), hide: carryOf('hide', HOLD.chest), smoked: carryOf('smoked', HOLD.chest), bronze: carryOf('bronze', HOLD.chest),
   sapling: carryOf('sapling', HOLD.chest), charcoal: carryOf('charcoal', HOLD.chest), leather: carryOf('leather', HOLD.chest), pottery: carryOf('pottery', HOLD.chest), salt: carryOf('salt', HOLD.chest),
   rice: carryOf('rice', HOLD.head),
-  clothes: carryOf('clothes', HOLD.chest),
+  clothes: carryOf('clothes', HOLD.chest), scrap: carryOf('tin', HOLD.chest),
+  seed: ['bldg_71_item_seed', HOLD.big], pump: ['bldg_69_item_pump', HOLD.big], dryer: ['bldg_70_item_dryer', HOLD.big], citrus: ['bldg_73_item_citrus', HOLD.big],   // ของมีค่าจากซาก (ต้นแบบเมือง)
   fish: carryOf('fish', HOLD.hand), herb: carryOf('herb', HOLD.hand),
   tools: ['tool_hammer', HOLD.grip], spear_wood: ['tool_spear', HOLD.grip], spear_brz: ['tool_spear', HOLD.grip],
 });
@@ -266,6 +294,7 @@ const CARRY_MODEL = Object.freeze({
  */
 const HOLD_POSE = Object.freeze({
   shoulder: { parent: 'body', at: [0.27, 0.62, 0], rot: [0, 0, 0], arms: { armR: [-1.9, 0, -0.1] } },
+  big: { parent: 'body', at: [0, 1.0, 0.02], rot: [0, 0, 0], scale: 0.36, arms: { armL: [-2.7, 0, 0.15], armR: [-2.7, 0, -0.15] } },
   chest: { parent: 'body', at: [0, 0.34, 0.3], rot: [0, 0, 0], arms: { armL: [-1.1, 0, 0.4], armR: [-1.1, 0, -0.4] } },
   head: { parent: 'body', at: [0, 1.02, 0], rot: [0, 0, 0], arms: { armL: [-2.7, 0, 0.15], armR: [-2.7, 0, -0.15] } },
   hand: { parent: 'armR', at: [0.1, -0.4, 0.04], rot: [0, 0, 0], arms: null },
@@ -281,7 +310,7 @@ export const FISH_T = Object.freeze({ back: [0, 0.35], snap: [0.35, 0.5], ready:
 export const CHOP_T = Object.freeze({ swing: 0.8, hitAt: 0.6, drop: 0.2, hitFrac: 0.95, limb: 0.6, tap: 0.7 });
 export const PLANT_T = Object.freeze({ cycle: 4.4, dig: 2.4, kneel: 3.4 });
 /** งานนาดำ (วินาที) : pull = คาบถอนกล้า · plant = คาบปักหนึ่งกอ · step = ถอยเท้าทุกกี่กอ · reap = คาบเกี่ยวหนึ่งกำ */
-const FARM_T = Object.freeze({ pull: 2.2, plant: 0.9, step: 3, reap: 1.3 });
+const FARM_T = Object.freeze({ push: 5, cast: 1.6, pull: 2.2, plant: 0.9, step: 3, reap: 1.3 });
 /** ท่าก้มลึกในนา (หลังเกือบขนานพื้น ขาแยกงอเข่าเล็กน้อย) */
 const FARM_BEND = Object.freeze({ _y: -0.06, torso: [1.15, 0, 0], head: [-0.45, 0, 0], legL: [-0.35, 0, 0.12], legR: [-0.35, 0, -0.12] });
 const HT = HUNT_T, FT = FISH_T;
@@ -378,6 +407,46 @@ const WORK_ANIM = Object.freeze({
   sprinkle(t) {
     const pinch = Math.sin(((t % 2) / 2) * TWO_PI);
     return { torso: [0.1, 0, 0], head: [0.3, 0, 0], armL: [-0.9, 0, 0.15], armR: [-0.9 - pinch * 0.45, 0, -0.25 + Math.max(0, pinch) * 0.2] };
+  },
+  /** เข็นไถล้อ : โน้มตัวดันคันไถ ก้าวขาหนักสลับกัน แขนยันคันจับ */
+  plough(t) {
+    const s = Math.sin(t * FARM_T.push), heave = Math.abs(Math.cos(t * FARM_T.push)) * 0.05;
+    return { _y: -0.04, torso: [0.34 + heave, 0, 0], head: [-0.18, 0, 0], legL: [s * 0.55 - 0.1, 0, 0], legR: [-s * 0.55 - 0.1, 0, 0], armL: [-1.0 - heave, 0, 0], armR: [-1.0 - heave, 0, 0] };
+  },
+  /** หว่าน : เดินช้า ๆ มือล้วงตะกร้าข้างเอว แล้วเหวี่ยงกวาดออกข้างหน้าเป็นวง */
+  cast(t) {
+    const c = (t % FARM_T.cast) / FARM_T.cast, s = Math.sin(t * 3.2) * 0.22, dip = c < 0.4 ? ease(c / 0.4) : 1 - ease((c - 0.4) / 0.25), fling = c > 0.4 ? ease((c - 0.4) / 0.3) * (1 - ease((c - 0.75) / 0.25)) : 0;
+    return { torso: [0.08 + dip * 0.12, dip * 0.35 - fling * 0.5, 0], head: [0.28, fling * 0.2, 0], legL: [s, 0, 0], legR: [-s, 0, 0], armL: [-0.45, 0, 0.35], armR: [-0.75 - fling * 0.75, 0, 0.75 * dip - fling * 0.9] };
+  },
+  /** พรวนดิน : ดึงจอบเข้าหาตัวสั้น ๆ */
+  hoe(t) {
+    const k = 0.5 + 0.5 * Math.sin(t * 3.4);
+    return { torso: [0.32 + k * 0.12, 0, 0], head: [0.12, 0, 0], legL: [-0.25, 0, 0], legR: [0.2, 0, 0], armL: [-0.95 + k * 0.4, 0, 0.1], armR: [-1.15 + k * 0.4, 0, -0.1] };
+  },
+  /** เด็ดฝัก : ยืนเอื้อมสองมือสลับที่เถาบนค้าง */
+  pick(t) {
+    const a = Math.sin(t * 3), b = Math.sin(t * 3 + Math.PI);
+    return { torso: [0.12, a * 0.08, 0], head: [0.1, 0, 0], armL: [-1.35 + Math.max(0, a) * 0.6, 0, 0.1], armR: [-1.35 + Math.max(0, b) * 0.6, 0, -0.1] };
+  },
+  /** ขุดหลุม : กดพลั่วลงดิน งัดขึ้น แล้วบิดตัวเทดินข้างหลุม */
+  shovel(t) {
+    const c = (t % 1.5) / 1.5, push = c < 0.35 ? ease(c / 0.35) : 1 - ease((c - 0.35) / 0.2), toss = c > 0.55 ? Math.sin(((c - 0.55) / 0.45) * Math.PI) : 0;
+    return { torso: [0.3 + push * 0.3 - toss * 0.2, toss * 0.6, 0], head: [0.2, 0, 0], legL: [-0.3 - push * 0.25, 0, 0], legR: [0.25, 0, 0], armL: [-0.9 + push * 0.25 - toss * 0.5, 0, 0.15], armR: [-0.75 + push * 0.3 - toss * 0.6, 0, -0.15] };
+  },
+  /** รดน้ำ : ก้มนิด เอียงบัวส่ายช้า ๆ รอบโคน */
+  pour(t) {
+    const s = Math.sin(t * 1.6);
+    return { torso: [0.22, s * 0.16, 0], head: [0.28, 0, 0], legL: [-0.15, 0, 0], legR: [0.15, 0, 0], armL: [-0.5, 0, 0.1], armR: [-1.05 + s * 0.06, 0, -0.08] };
+  },
+  /** เก็บส้ม : เอื้อมสองมือขึ้นบนพุ่มสลับกัน แล้วก้มวางลงลัง */
+  reach(t) {
+    const c = (t % 2.6) / 2.6, low = c > 0.72 ? Math.sin(((c - 0.72) / 0.28) * Math.PI) : 0, a = Math.sin(t * 4.2);
+    return { torso: [0.05 + low * 0.55, low * 0.5, 0], head: [-0.25 + low * 0.5, 0, 0], armL: [-2.3 - a * 0.25 + low * 1.3, 0, 0.15], armR: [-2.3 + a * 0.25 + low * 1.3, 0, -0.15] };
+  },
+  /** ตัดกิ่ง : ยกกรรไกรสองมือ หนีบเป็นจังหวะ */
+  snip(t) {
+    const c = (t % 1.2) / 1.2, k = c < 0.3 ? Math.sin((c / 0.3) * Math.PI) : 0, sway = Math.sin(t * 0.9);
+    return { torso: [0, sway * 0.2, 0], head: [-0.2, 0, 0], armL: [-1.75, 0, 0.3 - k * 0.3], armR: [-1.75, 0, -0.3 + k * 0.3], legL: [-0.12, 0, 0], legR: [0.12, 0, 0] };
   },
   stir(t) {
     const s = Math.sin(t * 4);
@@ -557,20 +626,30 @@ function carryBox(res) {
 function carryModel(res, models, mat) {
   const spec = CARRY_MODEL[res], model = spec && models[spec[0]];
   if (!model) return null;
-  const hold = HOLD_POSE[spec[1]], obj = buildStaticModel(model, mat, { scale: 1 });
+  const hold = HOLD_POSE[spec[1]], obj = buildStaticModel(model, mat, { scale: hold.scale || 1 });
   obj.userData.shared = true;
   obj.position.set(...hold.at);
   obj.rotation.set(...hold.rot);
   return { obj, hold };
 }
 
-/** โมเดลของคนในหมู่บ้าน : วัย + เพศจาก look (คู่ = ชาย) */
-const baseModelOf = (a) => (a.kind === 'child' ? KIND.child : a.kind === 'elder' ? KIND.elder : a.look % 2 ? KIND.woman : KIND.man);
+/** โมเดลของคนในหมู่บ้าน : วัย + เพศจริงของคน */
+const isWoman = (a) => a.sex === 'f';
+const baseModelOf = (a) => (a.kind === 'child' ? KIND.child : a.kind === 'elder' ? KIND.elder : isWoman(a) ? KIND.woman : KIND.man);
 /** ชุดตามอาชีพ (folk.json ปั้นจาก tools/art/folkModels.mjs) : folk_<อาชีพ>_<m ชาย | f หญิง | e ผู้สูงอายุ> · เด็ก คนว่างงาน และอาชีพที่ไม่มีชุด ใช้โมเดลพื้นฐาน */
 const FOLK_SEX = Object.freeze({ elder: 'e', woman: 'f', man: 'm' });
-const folkSexOf = (a) => (a.kind === 'elder' ? FOLK_SEX.elder : a.look % 2 ? FOLK_SEX.woman : FOLK_SEX.man);
-const folkModelOf = (a) => (a.role && a.kind !== 'child' ? 'folk_' + a.role + '_' + folkSexOf(a) : null);
-const villagerModelOf = (a, M) => { const folk = folkModelOf(a); return { name: folk && M[folk] ? folk : baseModelOf(a) }; };
+const folkSexOf = (a) => (a.kind === 'elder' ? FOLK_SEX.elder : isWoman(a) ? FOLK_SEX.woman : FOLK_SEX.man);
+/** ออกสำรวจ = ชุดคนเก็บซาก (tools/art/heroModels.mjs) กลับถึงเมืองแล้วจึงกลับไปใส่ชุดตามอาชีพ */
+const outfitOf = (a) => (a.trip ? TRIP_OUTFIT : a.coat && a.kind === 'adult' ? RUIN.coat : a.role);
+/** ชื่อโมเดลของคนในโลกหลังล่ม : เด็กและคนไม่มีอาชีพมีหลายชุด เลือกจาก look (คนเดิมได้ชุดเดิมตลอด) · ผู้สูงอายุมี em / ef */
+function ruinModelOf(a) {
+  const sex = folkSexOf({ ...a, kind: 'adult' });
+  if (a.kind === 'child') return `folk_ruin_child${a.look % RUIN.children}_${sex}`;
+  if (a.kind === 'elder') return `folk_ruin_${a.role === 'healer' ? 'healer' : 'elder'}_e${sex}`;
+  return a.role ? `folk_ruin_${RUIN.alias[a.role] || a.role}_${sex}` : `folk_ruin_town${a.look % RUIN.town}_${sex}`;
+}
+const folkModelOf = (a) => (outfitOf(a) && a.kind !== 'child' ? 'folk_' + outfitOf(a) + '_' + folkSexOf(a) : null);
+const villagerModelOf = (a, M) => { const folk = a.pathB && !a.trip && !a.coat ? ruinModelOf(a) : folkModelOf(a); return { name: folk && M[folk] ? folk : baseModelOf(a) }; };
 
 /** ตัวเรียกใช้ : createActors(scene, models, mat, env) → { update(snap, alpha, time, look), count() } · env = { unit, hash(id, salt), ground(snap, x, z) → y } */
 /** วงแสงพื้นของคบ : จาน สีคบเพลิงที่กลาง จางเป็น 0 ที่ขอบ (สีคูณ alpha ไว้ในสีเลยเพราะผสมแบบบวก) */
@@ -646,8 +725,8 @@ export function createActors(scene, models, mat, env) {
   }
 
   function newRec(spec) {
-    const rig = makeRig(spec), backGear = rig.joints.torso ? rig.joints.torso.children.filter((c) => c.name === BACK_GEAR) : [];
-    return { name: spec.name, rig, backGear, spec, phase: 0, yaw: 0, tools: {}, tool: null, box: null, boxRes: null, x: 0, z: 0, prev: null, cur: null, tick: -1, gear: {}, world: null, fired: new Set(), poseKey: null, poseT0: 0, fishT0: null, shot: null };
+    const rig = makeRig(spec), backGear = rig.joints.torso ? rig.joints.torso.children.filter((c) => c.name === BACK_GEAR || WORN.includes(c.name)) : [], offHand = rig.joints.armL ? rig.joints.armL.children.filter((c) => OFF_HAND.includes(c.name)) : [];
+    return { name: spec.name, rig, backGear, offHand, spec, phase: 0, yaw: 0, tools: {}, tool: null, box: null, boxRes: null, x: 0, z: 0, prev: null, cur: null, tick: -1, gear: {}, world: null, fired: new Set(), poseKey: null, poseT0: 0, fishT0: null, shot: null };
   }
 
   /** ป่าของช่อง (snap.forest) : ทำดัชนีใหม่เมื่อ tick เปลี่ยน */
@@ -662,7 +741,7 @@ export function createActors(scene, models, mat, env) {
     const bed = a.pose === POSE.sleep && env.sleepSpot ? env.sleepSpot(snap, a) : null;   // หลับกลางแจ้ง : ที่นอนรอบไฟ (world3d)
     if (bed) return { x: bed.x, z: bed.z, y: env.ground(snap, bed.x, bed.z), face: bed.face };
     const fs = a.at === a.to && task && env.fieldSpot ? env.fieldSpot(snap, a.at, task) : null;
-    if (fs) return { x: fs.x, z: fs.z, y: env.ground(snap, fs.x, fs.z), face: fs.face };
+    if (fs) return { x: fs.x, z: fs.z, y: env.ground(snap, fs.x, fs.z) + (fs.lift || 0), face: fs.face };
     if (a.at === a.to && task && st.siteTiles.has(a.at)) {
       const r = ringSpot(A, a.id, env);
       return { x: r.x, z: r.z, y: env.ground(snap, r.x, r.z), face: r.face };
@@ -696,7 +775,24 @@ export function createActors(scene, models, mat, env) {
     const task = taskOf(a.pose);
     if (a.torch || (night && a.role === ROLE_GUARD)) return TOOL_TORCH;
     if (task && task in TOOL_OF_TASK) return TOOL_OF_TASK[task];
-    return TOOL_OF_ROLE[a.role] || null;
+    if (!a.trip) return (a.pathB && a.pose !== POSE.sleep && RUIN.tool[a.role]) || TOOL_OF_ROLE[a.role] || null;
+    return a.pose === POSE.sleep ? null : TOOL_TRIP;
+  }
+
+  /** ดินแตกสองข้างผาลไถ / เมล็ดที่เหวี่ยงจากมือ : เม็ดเล็กในกรอบของตัวคน วนตามเวลา */
+  function grainsFor(rec, task, t) {
+    const G = GRAINS[task];
+    if (!G) { if (rec.grains) rec.grains.visible = false; return; }
+    if (!rec.grains) { rec.grains = new InstancedMesh(grainGeo, grainMat, GRAIN_N); rec.grains.userData.shared = true; rec.grains.frustumCulled = false; rec.rig.root.add(rec.grains); }
+    rec.grains.visible = true;
+    for (let i = 0; i < GRAIN_N; i++) {
+      const c = ((t / G.period + i * G.lag) % 1 + 1) % 1, k = clamp01((c - G.from) / (1 - G.from)), side = G.sides ? (i & 1 ? 1 : -1) : (i / (GRAIN_N - 1)) * 2 - 1, far = 0.6 + 0.4 * env.hash(i, 7);
+      _tip.set(G.at[0] + side * G.spread * k * far, Math.max(0.02, G.at[1] + G.up * 4 * k * (1 - k) * far - G.at[1] * k * k), G.at[2] + G.reach * k * far);
+      _gm.makeScale(1, 1, 1).scale(_gs.setScalar(c < G.from || k >= 1 ? 0 : G.size * (0.7 + 0.6 * env.hash(i, 8)))).setPosition(_tip);
+      rec.grains.setMatrixAt(i, _gm);
+      rec.grains.setColorAt(i, _gc.set(G.color[i % G.color.length]));
+    }
+    rec.grains.instanceMatrix.needsUpdate = rec.grains.instanceColor.needsUpdate = true;
   }
 
   /** เครื่องมือถือมือขวา : สร้างตอนต้องใช้ครั้งแรก · ซ่อนตัวอื่น · ไม่ถือเมื่อแบกของ */
@@ -704,7 +800,8 @@ export function createActors(scene, models, mat, env) {
     for (const [n, g] of Object.entries(rec.tools)) g.visible = n === name;
     if (!name || !models3[name]) return;
     if (!rec.tools[name]) rec.tools[name] = toolGroup(rec.rig, models3[name], mat, glow.flame);
-    holdTool(rec.rig, rec.tools[name], 'armR', ACTOR.hand, TOOL_GRIP[name]);
+    if (TOOL_ON_BODY[name]) rec.tools[name].position.set(...TOOL_ON_BODY[name]);
+    else holdTool(rec.rig, rec.tools[name], 'armR', ACTOR.hand, TOOL_GRIP[name]);
   }
 
   /** ของที่แบก : โมเดลตามตาราง (ติดกับลำตัวหรือแขนขวา) · ไม่มีโมเดล = กล่องสี · คืนท่าถือที่ใช้ (null = ท่ากล่อง) */
@@ -715,6 +812,7 @@ export function createActors(scene, models, mat, env) {
       const m = res ? carryModel(res, carryModels, mat) : null;
       rec.box = m ? m.obj : res ? carryBox(res) : null;
       rec.hold = m ? m.hold : res ? BOX_HOLD : null;
+      if (rec.box && rec.hold.parent === 'body') rec.box.position.y += rec.rig.lift;
       if (rec.box) (rec.hold.parent === 'body' ? rec.rig.body : rec.rig.joints[rec.hold.parent]).add(rec.box);
       rec.boxRes = res;
     }
@@ -746,18 +844,20 @@ export function createActors(scene, models, mat, env) {
     rec.rig.pose(pose);
     holdFor(rec, name, tools);
     torchGlow(rec, name === TOOL_TORCH, t);
+    grainsFor(rec, task, t + rec.offset);
     fellEvents(rec, a, task);
     rec.rig.root.updateMatrixWorld(true);
     if (name === TOOL_TORCH && env.flame && rec.tools[name]) { rec.tools[name].localToWorld(_tip.set(...TORCH_GLOW.tip)); env.flame('torch' + a.id, _tip.x, _tip.y, _tip.z, TORCH_GLOW.flame); }
     const inHand = gear.apply(rec, a, task, t, snap) || name === 'tool_axe';
-    for (const g of rec.backGear) g.visible = !inHand;
+    for (const g of rec.offHand) g.visible = !a.carry && a.pose !== POSE.sleep;
+    for (const g of rec.backGear) g.visible = (!inHand || WORN.includes(g.name)) && a.pose !== POSE.sleep;   // นอน = วางของที่สะพาย
   }
 
   /** ซิงก์ชุดหนึ่ง (people | animals) : สร้างตัวใหม่ · เปลี่ยนโมเดลเมื่อวัยเปลี่ยน · ลบตัวที่หาย */
   function sync(store, list, snap, alpha, dt, t, creature, night) {
     const live = new Set();
-    for (const a of list) {
-      const spec = creature ? CREATURE_MODEL[a.type] : villagerModelOf(a, M);
+    for (const a0 of list) {
+      const a = snap.pathB ? { ...a0, pathB: true } : a0, spec = !creature ? villagerModelOf(a, M) : a.pathB && a.type === 'bandit' ? RUIN.bandit : CREATURE_MODEL[a.type];
       if (!spec) continue;
       let rec = store.get(a.id);
       if (rec && rec.name !== spec.name) { disposeRec(rec); store.delete(a.id); rec = null; }

@@ -1,0 +1,8 @@
+newmtl clay
+Kd 0.7294 0.4706 0.2667
+
+newmtl earth
+Kd 0.5725 0.3255 0.1922
+
+newmtl pit
+Kd 0.2784 0.1647 0.1412

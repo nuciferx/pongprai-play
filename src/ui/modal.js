@@ -1,11 +1,11 @@
 // modal.js — หน้าต่างลอย (โครงเปิด/ปิด) + แผงการ์ดด้านขวา (แบบ ข) : การ์ดสิ่งปลูกสร้าง/อาคารผลิต และการ์ดคน
 // open(title, body) : body เป็น Node · ปิดด้วยปุ่ม ✕ · คลิกฉากหลัง · Esc จัดการที่ app.js (ปุ่มลัดอยู่ที่เดียว)
-import { BUILDINGS, GATHER, PATH_B, PEN, PROTO, RECIPES, UNITS, WORK_ZONE } from '../sim/gameDb.js';
-import { bldgDef, clockAt, isBuildingRetired, isPathB, isProto, resDef, resourceIdsOf, stagesOf } from '../sim/state.js';
+import { BUILDINGS, GATHER, PATH_B, PEN, PROTO, RECIPES, TOWN, UNITS, WORK_ZONE } from '../sim/gameDb.js';
+import { bldgDef, clockAt, isBuildingRetired, isPathB, isProto, isTown, resDef, resourceIdsOf, stagesOf } from '../sim/state.js';
 import { icon } from '../../assets/icons/icons.js';
 import * as summary from '../sim/summary.js';
 import { VILLAGER } from '../render/isoMap.js';
-import { CHRONICLE_UI, PATH_B_UI, PERSON_UI, PIONEER_UI, PROTO_UI, REASON_TEXT, REASON_UNKNOWN, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, UI, personName, resDescText, taskText, zoneLabel } from './strings.js';
+import { CHRONICLE_UI, PATH_B_UI, PERSON_UI, PIONEER_UI, PROTO_UI, REASON_TEXT, REASON_UNKNOWN, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, TOWN_UI, UI, personName, resDescText, taskText, zoneLabel } from './strings.js';
 
 /** สร้าง element (ตัวช่วยร่วมของไฟล์ ui) */
 export function el(tag, cls, text) {
@@ -65,7 +65,7 @@ const hasKey = (obj, id) => !!obj && Object.prototype.hasOwnProperty.call(obj, i
 const addAt = (out, ats) => { for (const at of ats) if (!out.includes(at)) out.push(at); return out; };
 
 /** อาคารและสูตรทั้งหมดของโหมด (rules = โลกหรือ summary) : โลกหลังล่มไม่มีของที่ปิดใช้ */
-const bldgRows = (rules) => (isPathB(rules) ? [...Object.keys(BUILDINGS), ...Object.keys(PATH_B.buildings)].filter((id) => !isBuildingRetired(rules, id)).map((id) => bldgDef(rules, id)) : Object.values(BUILDINGS));
+const bldgRows = (rules) => (isPathB(rules) ? [...Object.keys(BUILDINGS), ...Object.keys(PATH_B.buildings), ...(isTown(rules) ? TOWN.buildings.filter((id) => TOWN.sites[id]) : [])].filter((id) => !isBuildingRetired(rules, id)).map((id) => bldgDef(rules, id)) : Object.values(BUILDINGS));
 const recipesOf = (rules) => Object.entries(RECIPES).filter(([id]) => resourceIdsOf(rules).includes(id));
 
 /** อาคารที่ได้ของชนิดนี้ (yields · outputs · สูตรอาวุธ · นาและคอก) */
@@ -307,9 +307,16 @@ function stockRows(card, def) {
   return out;
 }
 
+/** แปลงที่ยังไม่มีพืช : รอไถ · กำลังไถกี่ส่วน · ไถแล้วรอหว่าน · กำลังหว่านกี่ส่วน */
+function plotText(plot) {
+  const pct = Math.round(plot.done * PCT);
+  if (!plot.tilled) return pct ? PATH_B_UI.ploughing(pct) : PATH_B_UI.plough;
+  return pct ? PATH_B_UI.sowing(pct) : PATH_B_UI.crops[0];
+}
 /** ระยะพืชของนา (โลกหลังล่ม = พืชไร่ ไม่มีขั้นนาดำ) : นาดำที่ยังไม่ปักดำบอกขั้น (ถอนกล้าที่ยังไม่เริ่มและกล้ายังไม่โต = รอกล้าโต) · อื่น ๆ ตาม crop */
 function cropText(card) {
   const p = card.paddy;
+  if (card.plot && !card.crop) return plotText(card.plot);
   if (card.cropKind) return PATH_B_UI.crops[card.crop || 0];
   if (!p || !p.step) return SITE_UI.crops[card.crop || 0];
   return p.step === 'pull' && !p.done && p.seedling < 1 ? SITE_UI.paddyWait : SITE_UI.paddySteps[p.step];
@@ -363,6 +370,31 @@ function planRows(card, acts) {
     row.append(b);
   }
   return [kv(PIONEER_UI.planLabel, row), el('div', 'note', PIONEER_UI.planHint[card.cropPlan])];
+}
+
+/** ขนาดไร่ (โลกหลังล่ม) : เล็ก | กลาง | ใหญ่ · บอกจำนวนแปลงและชาวไร่ที่ต้องใช้ */
+function sizeRows(card, acts) {
+  if (!card.fieldSize) return [];
+  const { now, tiles } = card.fieldSize;
+  return [kv(PATH_B_UI.sizeLabel, sizeTabs(PATH_B.fieldSizes, now, (id) => acts.size(card.id, id))), el('div', 'note', PATH_B_UI.sizeNote(tiles, PATH_B.fieldSizes[now]))];
+}
+
+/** ขนาดสวนส้มของบ้านเพาะปลูก (เมืองที่ได้กล้าส้มแล้ว) */
+function orchardRows(card, acts) {
+  if (!card.orchardSize) return [];
+  const O = TOWN.orchard, trees = O.sizes[card.orchardSize].tiles * O.perTile;
+  return [kv(TOWN_UI.orchardLabel, sizeTabs(O.sizes, card.orchardSize, (id) => acts.orchard(card.id, id))), el('div', 'note', TOWN_UI.orchardNote(trees, trees * O.fruit))];
+}
+/** แถบเลือก เล็ก กลาง ใหญ่ */
+function sizeTabs(sizes, now, pick) {
+  const row = el('div', 'tabs row');
+  for (const z of Object.values(sizes)) {
+    const b = actButton(PATH_B_UI.sizes[z.id], '', () => pick(z.id));
+    b.className = z.id === now ? 'on' : '';
+    b.setAttribute('aria-pressed', String(z.id === now));
+    row.append(b);
+  }
+  return row;
 }
 
 /** ปุ่มสั่งตัวฉัน : on = กำลังทำงานนี้อยู่ (ปุ่มเป็นปล่อยอิสระ) · order = เป้าของคำสั่ง { site | tile } */
@@ -419,7 +451,65 @@ export function showProtoEnd(modal, proto, { onAgain, onFresh }) {
   modal.open(PROTO_UI.endTitle(proto.alive, proto.start), body);
 }
 
+// ---------- ต้นแบบเมือง : การ์ดซาก หน้าเปิด หน้าของที่เจอ หน้าสรุป ----------
+/** การ์ดซาก : ยังไม่ค้น = น่าจะมีอะไร ใช้คนกับเสบียงเท่าไร ปุ่มส่งทีม · ทีมไปอยู่ = ความคืบหน้า · ค้นแล้ว = เจออะไร */
+function townRuinPaint(card, hide, acts) {
+  const r = card.townRuin, body = el('div', 'card panel'), head = el('div', 'row between'), row = el('div', 'row acts');
+  head.append(el('h3', '', TOWN_UI.ruin(r.kind)), actButton(SITE_UI.closeCard, '', hide));
+  body.append(head);
+  if (r.state === 'done') {
+    body.append(el('div', 'note', TOWN_UI.found(resDef(r.item).name)), el('div', 'muted', TOWN_UI.states.done), ...treeRows(card));
+    return body;
+  }
+  if (r.team) {
+    body.append(el('div', 'note', TOWN_UI.team(r.team, TOWN_UI.ruin(r.kind))));
+    return body;
+  }
+  const send = actButton(TOWN_UI.send, TOWN_UI.sendTip, () => acts.explore(card.id), 'primary');
+  send.disabled = !!r.plan.reason;
+  row.append(send);
+  if (r.picked) body.append(...treeRows(card));
+  body.append(el('div', 'note', r.picked ? TOWN_UI.grovePicked : TOWN_UI.hint[r.kind]), kv(TOWN_UI.dist, TOWN_UI.distN(r.dist)), kv(TOWN_UI.crew, TOWN_UI.crewN(r.plan.team)), kv(TOWN_UI.ration, TOWN_UI.rationN(r.plan.food)), row);
+  if (r.plan.reason) body.append(el('div', 'muted', REASON_TEXT[r.plan.reason]));
+  return body;
+}
+/** ระยะของต้นส้มในช่องนี้ */
+const treeRows = (card) => (card.orchard ? [kv(card.townRuin ? TOWN_UI.groveTree : TOWN_UI.treeLabel, TOWN_UI.tree(card.orchard))] : []);
+export function showTownIntro(modal, onClose) {
+  const body = el('div', 'page');
+  body.append(...TOWN_UI.intro.map((t) => el('p', '', t)), pageButton(modal, TOWN_UI.introGo));
+  modal.open(TOWN_UI.introTitle, body, onClose);
+}
+/** หน้าของที่เจอ : โมเดลหมุนดูได้ + ชื่อ คืออะไร เอาไปทำอะไร · สวนส้มร้าง (entry.fruit) : เลือกกล้าหรือผล · entry = history town_found · view(canvas, item) → dispose (ตัววาด 3D จาก render) */
+export function showTownFound(modal, entry, view, onChoose, onClose) {
+  const body = el('div', 'page found'), canvas = el('canvas', 'found-view'), text = TOWN_UI.items[entry.item];
+  body.append(canvas, el('div', 'muted', TOWN_UI.turn), el('h3', 'gold', resDef(entry.item).name), el('p', '', text.what), el('p', 'note', text.will), el('p', 'muted', TOWN_UI.foundAt(TOWN_UI.ruin(entry.ruin), entry.scrap)));
+  const D = TOWN.deeper, pct = (v) => Math.round(v * PCT), row = el('div', 'row found-ask');
+  let stop = null, deep = false;
+  const grove = !!entry.fruit, more = actButton(grove ? TOWN_UI.grovePick : TOWN_UI.deeper, '', () => { deep = true; modal.close(); });
+  row.append(pageButton(modal, grove ? TOWN_UI.groveDig : TOWN_UI.carry), more);
+  body.append(el('p', '', grove ? TOWN_UI.groveAsk : TOWN_UI.deeperAsk), el('p', 'muted', grove ? TOWN_UI.groveNote(entry.fruit) : TOWN_UI.deeperNote(Math.round(D.hours / TOWN.trip.team), pct(D.luck), pct(D.hurt))), row);
+  modal.open(TOWN_UI.foundTitle, body, () => { stop?.(); onChoose(deep); onClose(); });
+  stop = view(canvas, entry.item);
+}
+/** ผลของการค้นลึก : ได้อะไรเพิ่ม · มีใครเจ็บไหม */
+export function showTownDeep(modal, entry, onClose) {
+  const body = el('div', 'page found');
+  if (entry.item) body.append(icon(entry.item, 64));
+  body.append(el('p', entry.item ? 'gold' : '', entry.item ? TOWN_UI.deepLoot(resDef(entry.item).name, entry.n) : TOWN_UI.deepNone), el('p', 'note', entry.hurt == null ? TOWN_UI.deepSafe : TOWN_UI.deepHurt(personName(entry.hurt))), pageButton(modal, TOWN_UI.deepGo));
+  modal.open(TOWN_UI.deepTitle, body, onClose);
+}
+/** หน้าสรุปเมื่อได้ของครบ (ครั้งเดียว เล่นต่อได้) : gap = ชั่วโมงเกมจากติดตั้งชิ้นแรกถึงส่งทีมถัดไป (null = ไม่มี) */
+export function showTownEnd(modal, { day, people, gap, items }, onClose) {
+  const body = el('div', 'page');
+  body.append(el('p', '', TOWN_UI.endBody(day, people)), ...items.map((id) => { const row = kv(resDef(id).name, TOWN_UI.items[id].now); row.firstChild.prepend(icon(id, 24)); return row; }));
+  if (gap !== null) body.append(el('p', 'muted', TOWN_UI.endGap(gap)));
+  body.append(el('p', 'gold', TOWN_UI.endAsk), pageButton(modal, TOWN_UI.endGo));
+  modal.open(TOWN_UI.endTitle, body, onClose);
+}
+
 function sitePaint(card, world, hide, acts, editZone) {
+  if (card.townRuin) return townRuinPaint(card, hide, acts);
   if (card.ruin) return ruinPaint(card, world, hide, acts);
   const head = el('div', 'row between'), close = el('button', 'btn', SITE_UI.closeCard), body = el('div', 'card panel');
   close.type = 'button';
@@ -428,12 +518,14 @@ function sitePaint(card, world, hide, acts, editZone) {
   body.append(head, stageBar(card), kv(SITE_UI.stage, SITE_UI.stages[card.stage]));
   if (!card.done) body.append(kv(SITE_UI.progress, `${Math.round(card.progress * PCT)}%`), ...materialRows(card), kv(SITE_UI.workers, SITE_UI.workersN(card.workers)));
   else body.append(...productionRows(card, bldgDef(world, card.type), isPathB(world)));
-  body.append(...planRows(card, acts), ...zoneRows(card, editZone, isPathB(world)));
+  if (card.installed) { const row = kv(resDef(card.installed).name, TOWN_UI.installed); row.firstChild.prepend(icon(card.installed, 22)); body.append(row, el('div', 'note', TOWN_UI.items[card.installed].now)); }
+  body.append(...treeRows(card), ...sizeRows(card, acts), ...orchardRows(card, acts), ...planRows(card, acts), ...zoneRows(card, editZone, isPathB(world)));
   const note = card.noHands ? SITE_UI.noHands : card.tapped ? SITE_UI.tapped : card.blocked ? SITE_UI.blocked[card.blocked] : !card.done && !card.workers ? SITE_UI.noWorker : '';
   if (note) body.append(el('div', 'note', note));
   for (const x of card.waits || []) body.append(el('div', 'note', SITE_UI.wait(resDef(x.res).name, x.n, x.why, x.building && bldgDef(world, x.building).name)));
-  if (card.house) body.append(...houseRows(card, acts));
-  if (card.camp) body.append(...campRows(isProto(world) ? { ...card.camp, next: null } : card.camp, acts, isProto(world)));
+  if (card.house) body.append(...houseRows(card, acts, isTown(world)));
+  const brief = isProto(world) || isTown(world);
+  if (card.camp) body.append(...campRows(brief ? { ...card.camp, next: null } : card.camp, acts, brief));
   if (card.canHelp) body.append(orderRow(card.helping, PIONEER_UI.help, { site: card.id }, acts));
   if (!card.done && !card.cancelled) body.append(actButton(SITE_UI.cancel, '', () => acts.cancel(card.id), 'danger'));
   return body;
@@ -448,11 +540,11 @@ function actButton(text, tip, onClick, kind = '') {
 }
 
 /** บ้าน : ครอบครัวเจ้าของ คนอยู่/เตียง ที่มา · ปุ่มรื้อและย้าย (บ้านที่เสร็จแล้ว) */
-function houseRows(card, acts) {
+function houseRows(card, acts, brief = false) {
   const h = card.house, rows = [kv(SITE_UI.house, h.family === null ? SITE_UI.houseEmpty : SITE_UI.houseFamily(h.family, h.residents)), kv(SITE_UI.beds, SITE_UI.houseBeds(h.residents, h.beds))];
   const note = h.moving ? SITE_UI.houseMoving : h.upgradeFrom ? SITE_UI.houseGrowing(BUILDINGS[h.upgradeFrom].name) : h.selfBuilt ? SITE_UI.houseSelf : '';
   if (note) rows.push(el('div', 'note', note));
-  if (!card.done) return rows;
+  if (!card.done || brief) return rows;   // ต้นแบบเมืองไม่ย้ายและไม่รื้อบ้าน
   const row = el('div', 'row acts');
   if (h.family !== null && !h.moving) row.append(actButton(SITE_UI.move, SITE_UI.moveTip, () => acts.move(card.id)));
   row.append(actButton(SITE_UI.demolish, SITE_UI.demolishTip, () => acts.demolish(card.id), 'danger'));
@@ -577,7 +669,10 @@ export function createSiteSheet(root, deps) {
     demolish: (id) => { deps.run({ type: 'demolish', site: id }); hide(); },
     move: (id) => { hide(); deps.moveHome(id); },
     ruin: (id, act) => tell(deps.run({ type: 'ruin', site: id, act })),
+    explore: (id) => tell(deps.run({ type: 'explore', site: id })),
     campUp: () => { deps.run({ type: 'camp_up' }); },
+    size: (id, size) => tell(deps.run({ type: 'field_size', site: id, size })),
+    orchard: (id, size) => tell(deps.run({ type: 'orchard_size', site: id, size })),
     plan: (id, plan) => tell(deps.run({ type: 'crop_plan', site: id, plan })),
     order: (target) => tell(deps.run({ type: 'pioneer_order', ...target })),
     follow: () => { deps.onFollow(); update(); },

@@ -173,6 +173,10 @@
   .kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid rgba(255, 240, 215, 0.07); }
   .kv:last-of-type { border-bottom: 0; }
   .note { margin-top: 6px; font-size: 12px; color: #f0b66c; }
+  .found { text-align: center; } .found h3 { margin: 10px 0 6px; font-size: 22px; } .found p { margin: 0 0 8px; font-size: 15px; } .found p.muted { font-size: 12.5px; }
+  .found-ask { justify-content: center; gap: 10px; flex-wrap: wrap; }
+  .found-view { display: block; width: 100%; height: min(44vh, 360px); touch-action: none; cursor: grab; border-radius: 10px; background: radial-gradient(ellipse at 50% 60%, rgba(232, 197, 132, 0.28), rgba(0, 0, 0, 0) 68%); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
   .ruin-choice { margin-top: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; line-height: 1.6; }
   .acts { gap: 6px; margin-top: 8px; }
   .acts .btn { flex: 1; white-space: nowrap; }

@@ -4,11 +4,11 @@
 import { AdditiveBlending, BufferGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
 import { BUILDINGS, GAME_META } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, hexDist, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
-import { CAM } from './camera3d.js';
+import { CAM, createMist } from './camera3d.js';
 import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
-import { FLAME_WHEN, MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createSowField, createWorkGear, fireSpot, gardenStand, isFire, isVillageFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields, windowGeometry } from './buildings3d.js';
+import { CROPS_URL, FLAME_WHEN, ITEM_MODEL, MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createOrchard, createPlot, createSowField, createWorkGear, fireSpot, gardenStand, isFire, isVillageFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields, windowGeometry } from './buildings3d.js';
 import { MODEL_SCALE, POSE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
-import { SEEN, createMist, pathGeometry, wornPlazas } from './textures3d.js';
+import { SEEN, pathGeometry, wornPlazas } from './textures3d.js';
 import { createCampfire, createFlames, createWeather3d } from './weather3d.js';
 
 /** zoomParam / focusParam / crispParam = พารามิเตอร์ URL ของหน้าตรวจภาพ (?zoom=N ?focus=x,y ?crisp=1 เริ่มที่โหมดเต็มความละเอียด) · dragPx = ระยะลาก (พิกเซล) ที่ยังนับเป็นคลิก · tilt = มุมก้มเริ่มต้น */
@@ -189,13 +189,14 @@ export function createWorld3dView(canvas) {
   const weather = createWeather3d(view, q);   // ฤดูและอากาศ (ฝน หิมะ แล้ง น้ำท่วม) · ?wx= ?wxday= บังคับภาพตอนถ่าย
 
   /** โมเดลอาคาร + กองของ + โมเดลกองทรัพยากร (คีย์ไม่ซ้ำกัน) รวมเป็นก้อนเดียว */
-  Promise.all([MODELS_URL, PROPS_URL, RES_URL].map((u) => fetch(u).then((r) => r.json()))).then(([b, p, r]) => { st.models = { ...r, ...p, ...b }; }).catch((err) => console.warn('models', err));
+  const siteModels = Promise.all([MODELS_URL, PROPS_URL, RES_URL, CROPS_URL].map((u) => fetch(u).then((r) => r.json()))).then(([b, p, r, c]) => { st.models = { ...c, ...r, ...p, ...b }; return b; }).catch((err) => console.warn('models', err));
   /** คนและสัตว์ : สร้างตัววาดเมื่อโหลดโมเดลเสร็จ (ก่อนนั้นยังไม่วาดคน) */
   const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => deckHeight(st.decks, x, z) ?? groundAt(snap, x, z).y, flame: flames.put, sleepSpot, inTent };
   const poses = new Map();
   // รับตำแหน่งหลัง rig3d เกลี่ยด้วย alpha แล้ว รวมจุดยืนทำงานและที่นอนรอบไฟ
   actorEnv.onPersonPose = (id, pos) => { if (id === st.snap.pioneer?.id || id === view.rig.state.personId) poses.set(id, pos); };
-  loadActorModels().then((m) => {
+  Promise.all([loadActorModels(), siteModels]).then(([m, b]) => {
+    for (const name of Object.values(ITEM_MODEL)) if (b?.[name]) m.res[name] = b[name];   // ของมีค่าที่คนแบกใช้โมเดลเดียวกับที่ตั้งในเมือง
     const gear = createWorkGear(view.scene, m, actorMat, { ...actorEnv, fx: createWorkFx(view.scene) });
     st.actors = createActors(view.scene, m, actorMat, { ...actorEnv, gear, treeAt: view.treeAt, setFelling: view.setFelling, markLimbed: view.markLimbed, fieldSpot });
   }).catch((err) => console.warn('actor models', err));
@@ -334,16 +335,17 @@ export function createWorld3dView(canvas) {
   /** กอข้าวของนาที่หว่านแล้ว + น้ำ แปลงกล้า ฟ่อนข้าวของนาดำ : สร้างครั้งเดียวต่อ site · ไม่มี sow และไม่ใช่นาดำที่เสร็จแล้ว (ยังว่าง/ไม่ใช่นา) = ลบ */
   function syncSow(snap, site) {
     let f = st.sows.get(site.id);
-    if (!site.sow && !site.paddy) { if (f) { f.dispose(); st.sows.delete(site.id); } return; }
-    if (!f) { f = createSowField(view.scene); st.sows.set(site.id, f); }
+    if (!site.sow && !site.paddy && !site.plot && !site.orchard) { if (f) { f.dispose(); st.sows.delete(site.id); } return; }
+    if (!f) { f = (site.orchard ? createOrchard : site.plot ? createPlot : createSowField)(view.scene); st.sows.set(site.id, f); }
     const p = sitePose(snap, site);
+    if (site.plot || site.orchard) return f.update(p, site, st.models, groundRel(snap, p));
     f.update(p, site.sow, site.crop, site.id, groundRel(snap, p), site.field, site.paddy);
   }
 
   /** ที่ยืนของชาวไร่ที่ทำงานในนา (rig3d env.fieldSpot) : นาบนช่อง tile ที่วาดอยู่ → workSpot(task) · ไม่มี = null */
   function fieldSpot(snap, tile, task) {
     if (task.startsWith(GARDEN_TASK)) return gardenSpot(snap, tile);
-    const site = snap.sites.find((s) => s.tile === tile && s.type === 'farm'), f = site && st.sows.get(site.id);
+    const site = snap.sites.find((s) => s.tile === tile && (s.type === 'farm' || s.orchard)), f = site && st.sows.get(site.id);
     return f ? f.workSpot(task) : null;
   }
 

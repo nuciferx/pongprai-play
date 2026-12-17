@@ -1,10 +1,10 @@
 // sites.js — อาคารและการก่อสร้าง (DESIGN 7) : วางและยกเลิก site · เครื่องสถานะของขั้น · stock/held/coming · คำขอให้ agents
 // Pure JS : 0 DOM · ตัวเลขมาจาก gameDb.js · ไม่สุ่ม · ไม่ import นอก src/sim
 // ฟังก์ชัน deliver/take/labor/addWorker ใช้ตรง ๆ ได้ (เทสเรียกแทนคน) · agents.js (ticket C2) เรียกชุดเดียวกัน
-import { BIOME_TILES, BUILD, FIRE, FISHING, FOOD_STOCK, FORAGE_RESERVE, GAME_META, GATHER, HAUL, HUB, LICK, LIFE_STAGES, NATURE, OPENING, PATH_B, PEN, POLICIES, PROTO, RECIPES, SEASONS, START, STOCKPILE } from './gameDb.js';
+import { BIOME_TILES, BUILD, FIRE, FISHING, FOOD_STOCK, FORAGE_RESERVE, GAME_META, GATHER, HAUL, HUB, LICK, LIFE_STAGES, NATURE, OPENING, PATH_B, PEN, POLICIES, PROTO, RECIPES, SEASONS, START, STOCKPILE, TOWN } from './gameDb.js';
 import { clearRouteCache, cliffFace, findRoute, hasSite, hexDist, neighbor, isRim, isWalkable, reachFromStart, siteSpan, tilesWithin, workTile } from './map.js';
 import { WAKE_MINUTE, bldgDef, bldgListOf, clockOf, isBuildingRetired, isDark, isPathB, lifeStageOf, makeSite, siteDef, tickOfMinute } from './state.js';
-import { PEN_FEED_KEEP, cropAction, penWants } from './fields.js';
+import { PEN_FEED_KEEP, cropAction, fieldSizeOf, orchardAction, penWants } from './fields.js';
 export { CROP, cropAction, dailyProduction, tendStep } from './fields.js';   // ผู้ใช้เดิม (step summary เทส) import จาก sites.js ได้ต่อ
 import { addStump, dropFromZones, dropTree, faceFor, mineCycle, mineVein, oreToFind, prospectWanted, treesNear, woodNear, zoneRoom } from './wildlife.js';
 
@@ -449,6 +449,7 @@ function primaryWork(w, s) {
   const def = siteDef(s);
   if (def.cycleMin) return canOperate(s) && (s.prod.cycle > 0 || gathersWanted(w, s)) ? 'operate' : null;
   if (s.type === 'farm') return cropAction(s, w) ? 'tend' : null;
+  if (s.tree) return orchardAction(w, s) ? 'tend' : null;
   if (s.type === 'pen') return penWants(s) ? 'tend' : null;
   return null;
 }
@@ -858,7 +859,7 @@ function needsStaff(w, s) {
   if (def.prospects) return prospectWanted(w, s);
   if (def.yields) return preyNear(w, s) > 0 && def.yields.some((res) => roomFor(s, res) > 0 && yieldWanted(w, res)) && (!def.yields.includes(FOOD) || !foodPlenty(w) || firstOfType(w, s));
   if (isFireSite(s)) return w.people.some((p) => lifeStageOf(w, p) === 'elder' || p.hp < LIFE_STAGES[lifeStageOf(w, p)].hp * PATIENT_BELOW);
-  return s.type === 'pen' ? s.herd > 0 : true;
+  return s.type === 'pen' ? s.herd > 0 : s.ruin ? !!s.tree : true;
 }
 
 /** ลำดับเติมคนประจำ : อาชีพที่ผลิตของที่งานก่อสร้างรออยู่ (ช่างฟอกหนังเมื่อเตาหลอมรอหนังฟอก) และนักหาแร่ (ด่าน 2 ขึ้นไปและยังมีแร่ที่ต้องหา) ขึ้นมาก่อนอาชีพช่างและเตา (หลังอาชีพอาหาร) */
@@ -915,13 +916,18 @@ export const prospectDone = (w, s) => !!siteDef(s).prospects && isDone(s) && !s.
 /** อาคารนี้ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนั้น */
 export const lacksHands = (w, s) => { const def = siteDef(s); return isDone(s) && !s.cancelled && !!def.role && !roleHeld(w, def.role) && needsStaff(w, s); };
 
+/** ไร่ของบ้านที่แปลง s สังกัด ใช้ชาวไร่เกินคนแรกอีกกี่คน */
+function moreFarmers(w, s) {
+  const home = isPathB(w) && s.home != null ? w.sites.find((h) => h.id === s.home) : null;
+  return home ? fieldSizeOf(home).hands - 1 + (home.orchard ? TOWN.orchard.sizes[home.orchard].hands : 0) : 0;
+}
 /** คนประจำที่ต้องมีเช้านี้ : [[role, first, extra]] เรียงตาม STAFF_ORDER · first = คนแรกของแต่ละอาคาร (และใบสั่งประดิษฐ์ที่รออยู่ คนละ 1) · extra = slots ที่เหลือ
  *  agents.js เติม first ของทุกอาชีพก่อน แล้วค่อยเติม extra (หมู่บ้านคนน้อยได้คนประจำครบทุกอาคารก่อนอาคารใดอาคารหนึ่งได้เต็ม slots) */
 export function staffNeeds(w) {
   const first = {}, extra = {}, farmHomes = new Set();
   for (const s of w.sites) {
-    if (!isDone(s) || s.cancelled) continue;
-    if (s.type === 'farm') { if (needsStaff(w, s) && !farmHomes.has(s.home)) { farmHomes.add(s.home); first.farmer = (first.farmer || 0) + 1; } continue; }   // ชาวนา 1 คนต่อบ้านเพาะปลูก ดูทุกแปลงของบ้าน (ไม่ลงแขก · เจ้าของเกม 2026-12-13)
+    if (!isDone(s) || s.cancelled || (s.tree && s.home != null)) continue;   // สวนส้ม : ชาวไร่ของบ้านเพาะปลูกดูแล
+    if (s.type === 'farm') { if (needsStaff(w, s) && !farmHomes.has(s.home)) { farmHomes.add(s.home); first.farmer = (first.farmer || 0) + 1; extra.farmer = (extra.farmer || 0) + moreFarmers(w, s); } continue; }   // ชาวนา 1 คนต่อบ้านเพาะปลูก (ไร่ขนาดใหญ่ของ Path B เพิ่มตาม PATH_B.fieldSizes.hands) ดูทุกแปลงของบ้าน (ไม่ลงแขก · เจ้าของเกม 2026-12-13)
     const def = siteDef(s), recipe = s.prod.order && RECIPES[s.prod.order.recipe];
     if (needsStaff(w, s)) { first[def.role] = (first[def.role] || 0) + 1; extra[def.role] = (extra[def.role] || 0) + Math.min(def.slots, preyNear(w, s)) - 1; }
     if (recipe) first[recipe.role] = (first[recipe.role] || 0) + 1;

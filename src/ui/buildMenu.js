@@ -14,7 +14,7 @@ import { BUILD_TABS, BUILD_UI, CAMP_PICK_UI, PLACE_BLOCK, REASON_TEXT, REASON_UN
 /** หมวดของอาคารแต่ละชนิดในลิ้นชัก (คัมภีร์หัวข้อ 13 รอบ 3) · ที่เดียวของโปรเจกต์ · ไม่อยู่ในตาราง = หมวดส่วนกลาง
  *  รายการการ์ดอ่านจาก bldgListOf ของ sim (ตามโหมดของโลก) : ชนิดที่ยังไม่มีใน sim ไม่แสดง แม้อยู่ในตารางนี้ */
 const TAB_OF = Object.freeze({
-  tent: 'shelter', gable_house: 'shelter', family_house: 'shelter',
+  town_home: 'shelter', town_shop: 'craft', tent: 'shelter', gable_house: 'shelter', family_house: 'shelter',
   farmstead: 'food', pen: 'food', hunter: 'food', fisher: 'food', salt_lick: 'food',
   woodcutter: 'raw', nursery: 'raw', clay_pit: 'raw', quarry: 'raw', prospector: 'raw', mine: 'raw', salt_works: 'raw',
   kiln: 'craft', smokehouse: 'craft', tannery: 'craft', charcoal_kiln: 'craft', smelter: 'craft', forge: 'craft',

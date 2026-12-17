@@ -6,7 +6,7 @@ import { GAME_META, HOMES, HUB, LIFE, POLICIES, START, UNITS } from '../sim/game
 import { bldgDef, isPathB, resDef, resourceIdsOf } from '../sim/state.js';
 import { phoneQuery } from './modal.js';
 import { icon } from '../../assets/icons/icons.js';
-import { SEASON_TEXT, UI, SPEED_CYCLE, SPEED_TEXT, RES_BAR, GOAL_UI, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, MIGRANT_UI, PATH_B_UI, PIONEER_UI, POP_UI, PROTO_UI, purposeText, resWhatText } from './strings.js';
+import { SEASON_TEXT, UI, SPEED_CYCLE, SPEED_TEXT, RES_BAR, GOAL_UI, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, MIGRANT_UI, PATH_B_UI, PIONEER_UI, POP_UI, PROTO_UI, TOWN_UI, purposeText, resWhatText } from './strings.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const timeText = (minute) => `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
@@ -14,8 +14,8 @@ const dateText = (c) => c.protoDays ? PROTO_UI.head(Math.min(c.day, c.protoDays)
 /** อาหารเหลือน้อยกว่านี้ (วัน) ขึ้นสีเตือน */
 const FOOD_WARN_DAYS = 2;
 /** ของที่ใช้สร้างแทบทุกอาคาร : จำนวนอยู่บนแถบตลอด (ชนิดอื่นดูในเมนูแท็บทรัพยากร) */
-const BAR_RES = Object.freeze({ legacy: ['wood', 'clay', 'stone'], pathB: ['wood', 'stone', 'clothes'], proto: ['wood', 'stone', 'clothes', 'tools'] });
-const barResOf = (sum) => (sum.proto ? BAR_RES.proto : isPathB(sum) ? BAR_RES.pathB : BAR_RES.legacy);
+const BAR_RES = Object.freeze({ legacy: ['wood', 'clay', 'stone'], pathB: ['wood', 'stone', 'clothes'], proto: ['wood', 'stone', 'clothes', 'tools'], town: ['wood', 'stone', 'scrap', 'tools'] });
+const barResOf = (sum) => (sum.town ? BAR_RES.town : sum.proto ? BAR_RES.proto : isPathB(sum) ? BAR_RES.pathB : BAR_RES.legacy);
 const TAB = Object.freeze({ res: 'res', goals: 'goals', people: 'people' });
 /** อาคารแรกของเกม : กองไฟ แล้วกระโจม */
 const FIRST_FIRE = START.hub, FIRST_BED = 'tent';   // กองไฟของหมู่บ้าน = แคมป์กลาง (K8)
@@ -211,8 +211,9 @@ function progressBar(stage) {
 /** แท็บเป้าหมาย : ชื่อด่าน + แถบความคืบหน้า + เป้าทุกข้อ (เป้าอาคารแตะแล้วเปิดลิ้นชักสร้าง) */
 function goalsTab(onBuild, onFocus) {
   return {
-    sig: (snap, sum) => (sum.proto ? protoSig(sum.proto) : '') + JSON.stringify([sum.stage, sum.unlocked, sum.shelterFirst, hasFireSite(snap)], round2),
+    sig: (snap, sum) => (sum.town ? townSig(sum) : sum.proto ? protoSig(sum.proto) : '') + JSON.stringify([sum.stage, sum.unlocked, sum.shelterFirst, hasFireSite(snap)], round2),
     nodes(snap, sum) {
+      if (sum.town) return townRows(sum, onFocus);
       if (sum.proto) return [...protoLead(sum.proto), ...protoHouses(sum.proto, onFocus)];
       const stage = sum.stage, next = nextGoal(sum), total = stage.goals.length;
       const head = el('div', 'menu-head', GOAL_UI.stageTitle(stage.id, stage.name) + (total ? GOAL_UI.progress(doneCount(stage), total) : ''));
@@ -236,11 +237,41 @@ const protoHouses = (p, onFocus) => [el('div', 'menu-sub', PROTO_UI.houses), ...
   return row;
 })];
 
+// ====================== ต้นแบบเมือง : ทีมอยู่ไหน ซากรอบเมือง ของที่ติดตั้งแล้ว ======================
+/** ข่าวติดตั้งเสร็จค้างบนแถบกี่ tick */
+const TOWN_NEWS_TICKS = 60;
+const townTeam = (t) => TOWN_UI.team(t.team, TOWN_UI.ruin(t.ruins.find((r) => r.id === t.team.site)?.kind));
+/** ของที่เพิ่งติดตั้งเสร็จ (จากพงศาวดาร) · ไม่มี = undefined */
+const townNews = (snap, sum) => sum.history.findLast((e) => e.type === 'town_install' && snap.tick - e.tick < TOWN_NEWS_TICKS);
+const townSig = (sum) => JSON.stringify([sum.town.team && townTeam(sum.town), sum.town.ruins.map((r) => r.state), sum.town.items, sum.town.water, sum.pop.total]);
+/** แท็บเป้าหมายของเมือง : ซากทุกแห่งพร้อมสถานะ (แตะ = พากล้องไป) · ของในเมือง · น้ำ (บอกเฉย ๆ ไม่ชี้ว่าต้องไปไหนต่อ) */
+function townRows(sum, onFocus) {
+  const t = sum.town, ruins = t.ruins.map((r) => {
+    const row = button('goal', undefined, () => onFocus(r.tile));
+    row.append(el('span', '', TOWN_UI.ruin(r.kind)), el('span', r.state === 'done' ? 'gold' : 'muted', TOWN_UI.states[r.state]));
+    return row;
+  });
+  const items = t.items.length ? t.items.map((x) => { const row = pairRow(resDef(x.item).name, bldgDef(sum, x.building).name, 'gold'); row.firstChild.prepend(icon(x.item)); return row; }) : [el('div', 'muted', TOWN_UI.nothing)];
+  return [el('div', 'menu-head', t.team ? townTeam(t) : TOWN_UI.calm), el('div', 'menu-sub', TOWN_UI.head), ...ruins, el('div', 'menu-sub', TOWN_UI.inTown), ...items, pairRow(TOWN_UI.water, TOWN_UI.waterN(sum.pop.total, t.water), sum.pop.total > t.water ? 'bad' : '')];
+}
+/** แถบใต้นาฬิกาของเมือง : ข่าวติดตั้งเสร็จ หรือทีมอยู่ไหน */
+function townLead(snap, sum) {
+  const news = townNews(snap, sum), t = sum.town;
+  if (news) return [el('div', 'menu-head', `${resDef(news.item).name} : ${TOWN_UI.items[news.item].now}`)];
+  return [el('div', t.team ? 'menu-head' : '', t.team ? townTeam(t) : TOWN_UI.calm)];
+}
+
 /** แถบเป้าถัดไป (ใต้นาฬิกา) : หัว = ด่าน + ความคืบหน้า (แตะ = เมนูแท็บเป้าหมาย) · หนึ่งบรรทัดของงานที่ควรทำต่อ (เป้าอาคารแตะ = เปิดลิ้นชักสร้าง) */
 function nextPanel(onBuild, openGoals) {
   const panel = el('div', 'panel next-goal goal-bar'), last = { sig: '' };
   panel.addEventListener('click', (e) => { if (!e.target.closest('button')) openGoals(); });
   function update(snap, sum) {
+    if (sum.town) {
+      const rows = townLead(snap, sum), sig = rows.map((r) => r.textContent).join('|');
+      if (sig !== last.sig) panel.replaceChildren(...rows);
+      last.sig = sig;
+      return;
+    }
     if (sum.proto) {
       const sig = protoSig(sum.proto);
       if (sig !== last.sig) panel.replaceChildren(...protoLead(sum.proto), ...(sum.proto.ruins ? [el('small', 'muted', PROTO_UI.ruinsLeft(sum.proto.ruins))] : []));
@@ -303,7 +334,7 @@ function giftRows(g, ico, onGift) {
 
 /** สวิตช์หยุด/ขยายหมู่บ้าน (บ้านที่ชาวบ้านสร้างเอง) : แสดงเมื่อบ้านเป็นงานของชาวบ้าน */
 function expandRow(sum, onExpand) {
-  if (!sum.selfBuilt || sum.proto) return [];
+  if (!sum.selfBuilt || sum.proto || sum.town) return [];
   const b = button(`btn${sum.expandStop ? ' bad' : ''}`, sum.expandStop ? POP_UI.expandOff : POP_UI.expandOn, () => onExpand(sum.expandStop));
   b.title = POP_UI.expandTip;
   const row = pairRow(POP_UI.expand, '');
@@ -312,7 +343,7 @@ function expandRow(sum, onExpand) {
 }
 
 /** ความน่าอยู่มีผลเฉพาะโหมดเดิม · โลกหลังล่ม : คนเร่ร่อนมาเป็นเหตุการณ์ให้ตอบ */
-const joinRows = (sum) => (sum.proto ? [] : isPathB(sum) ? [el('small', 'muted', PATH_B_UI.migrantNote)] : appealRows(sum.appeal));
+const joinRows = (sum) => (sum.proto || sum.town ? [] : isPathB(sum) ? [el('small', 'muted', PATH_B_UI.migrantNote)] : appealRows(sum.appeal));
 const giftIcon = (sum) => (isPathB(sum) ? 'salt' : 'pottery');
 
 function peopleTab(onGift, onExpand) {
@@ -427,7 +458,9 @@ function alertsPanel(onFocus) {
 const hasKiln = (snap) => snap.sites.some((s) => s.type === 'kiln' && s.stage === 'done');
 /** คำเตือนที่ต้นแบบ 5 วันไม่ใช้ : ทำนายพายุอยู่บนแถบแล้ว และไม่ถึงหน้าแล้ง */
 const PROTO_MUTE = Object.freeze(['water_short', 'no_bed', 'clothes_short', 'soil_poor', 'ore_missed', 'policy_idle']);
-const visibleWarnings = (snap, sum) => sum.warnings.filter((w) => sum.proto ? !PROTO_MUTE.includes(w.kind) : w.kind !== 'water_short' || isPathB(sum) || hasKiln(snap));
+/** เมือง : เหลือเฉพาะอาหารน้อย ไม่มีที่นอน ไฟดับ งานค้าง */
+const TOWN_MUTE = Object.freeze(['water_short', 'clothes_short', 'soil_poor', 'ore_missed', 'policy_idle', 'short_hands']);
+const visibleWarnings = (snap, sum) => sum.warnings.filter((w) => sum.town ? !TOWN_MUTE.includes(w.kind) : sum.proto ? !PROTO_MUTE.includes(w.kind) : w.kind !== 'water_short' || isPathB(sum) || hasKiln(snap));
 
 // ====================== คนเร่ร่อนขอเข้าหมู่บ้าน (โลกหลังล่ม) ======================
 /** การ์ดใต้เป้าถัดไป : อาชีพ ฝีมือ อาหารตอนนี้ → ถ้ารับ เตียงว่าง เวลาที่เหลือ · ปุ่มรับ/ปฏิเสธ · ไม่มีใครรอ = ซ่อน */

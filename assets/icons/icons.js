@@ -57,14 +57,17 @@ export const ICONS = Object.freeze({
 });
 
 /** คีย์ที่มีไอคอนพิกเซล (assets/icons/px/r_<คีย์>.png · สร้างด้วย tools/art/icons.mjs) = ทรัพยากรทุกชนิด · คีย์ 'food' ของนโยบายใช้รูปเดียวกัน */
-const PIXEL = Object.freeze(['wood', 'clay', 'stone', 'food', 'herb', 'pottery', 'hide', 'salt', 'copper_ore', 'tin_ore', 'bronze', 'charcoal', 'leather', 'clothes', 'spear_wood', 'spear_brz']);
+const PIXEL = Object.freeze(['wood', 'clay', 'stone', 'food', 'herb', 'pottery', 'hide', 'salt', 'copper_ore', 'tin_ore', 'bronze', 'charcoal', 'leather', 'clothes', 'spear_wood', 'spear_brz', 'citrus']);
 const PX_DIR = new URL('./px/', import.meta.url);
+/** ของจากซาก (ต้นแบบเมือง) : ใช้ไฟล์ใน assets/icons/items/ */
+const ITEM_FILE = Object.freeze({ scrap: 'scrap', seed: 'mystery_seed', pump: 'water_pump', dryer: 'dryer' });
+const ITEM_DIR = new URL('./items/', import.meta.url);
 /** ที่อยู่ไอคอนพิกเซลของอาคาร (b_<id>.png) */
 export const buildingIconUrl = (id) => new URL(`b_${id}.png`, PX_DIR).href;
 
 function pixelIcon(key, size) {
   const img = document.createElement('img');
-  img.src = new URL(`r_${key}.png`, PX_DIR).href;
+  img.src = (ITEM_FILE[key] ? new URL(`${ITEM_FILE[key]}.png`, ITEM_DIR) : new URL(`r_${key}.png`, PX_DIR)).href;
   img.className = `ico px i-${key}`;
   img.alt = '';
   if (size) { img.width = size; img.height = size; }
@@ -73,7 +76,7 @@ function pixelIcon(key, size) {
 
 /** icon(key, size?) → ไอคอนพิกเซล <img class="ico px"> ถ้าคีย์อยู่ใน PIXEL · นอกนั้น <svg class="ico i-<key>"> ลายเส้น (สีตาม CSS color) · key ที่ไม่มี = svg ว่าง */
 export function icon(key, size) {
-  if (PIXEL.includes(key)) return pixelIcon(key, size);
+  if (PIXEL.includes(key) || ITEM_FILE[key]) return pixelIcon(key, size);
   const s = document.createElementNS(SVG_NS, 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
   s.setAttribute('class', `ico i-${key}`);

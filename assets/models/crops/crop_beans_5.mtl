@@ -1,0 +1,14 @@
+newmtl cut
+Kd 1.0000 0.8627 0.5373
+
+newmtl cane
+Kd 0.6745 0.4118 0.2118
+
+newmtl straw
+Kd 0.9255 0.7765 0.3529
+
+newmtl dry
+Kd 0.7020 0.4784 0.2314
+
+newmtl olive
+Kd 0.5725 0.5922 0.2118

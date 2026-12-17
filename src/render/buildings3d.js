@@ -2,13 +2,13 @@
 // ไม่รู้จัก scene / กล้อง / sim · รับ { type, stage, progress, damaged } คืน geometry (หน่วยโลก · ฐานอยู่ที่ y = 0 · กลางช่องอยู่ที่ x = z = 0)
 import {
   BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry,
-  Float32BufferAttribute, Group, InstancedMesh, Line, LineBasicMaterial, MeshStandardMaterial, Object3D, Mesh, Quaternion, SphereGeometry, Vector3,
+  AmbientLight, DirectionalLight, PerspectiveCamera, Scene, WebGLRenderer, Float32BufferAttribute, Group, InstancedMesh, Line, LineBasicMaterial, MeshStandardMaterial, Object3D, Mesh, Quaternion, SphereGeometry, Vector3,
 } from '../../vendor/three.module.js';
 import { BUILD, BUILDINGS, PROSPECT, PROTO } from '../sim/gameDb.js';
 import { tileHash } from '../sim/map.js';
 import { siteDef } from '../sim/state.js';
-import { createSowField, fieldGeometry, tickFields } from './textures3d.js';
-export { createSowField, tickFields };   // นาวาดใน textures3d.js (world3d import จากที่นี่ที่เดียว)
+import { createPlot, createSowField, fieldGeometry, plotGround, tickFields } from './textures3d.js';
+export { createPlot, createSowField, tickFields };   // นาวาดใน textures3d.js (world3d import จากที่นี่ที่เดียว)
 import { CHOP_T, FISH_T, HAND, HUNT_T, MODEL_SCALE, PLANT_T, boundsOf, buildRig, buildStaticModel, fishFrame, lerp, nibble, span } from './rig3d.js';
 
 /** ชนิดอาคารใน sim → ชื่อโมเดลใน buildings.json (ที่เดียว) · ชนิดที่ไม่มีที่นี่ใช้ตัวแทนด้วยโค้ด · farm ไม่ใช้โมเดล (วาดเป็นผืนโคลน + กอข้าว)
@@ -23,8 +23,15 @@ export const MODEL_OF = Object.freeze({
   quarry: 'bldg_48_stone_quarry', mine: 'bldg_49_mine', clay_pit: 'bldg_51_clay_pit', charcoal_kiln: 'bldg_52_charcoal_kiln',
   cistern: 'bldg_58_cistern',
   [PROTO.ruin]: 'bldg_59_ruin_house_a', [PROTO.home]: 'bldg_61_ruin_home_a', [PROTO.bare]: 'bldg_63_ruin_bare',
+  town_home: 'bldg_61_ruin_home_a', town_water: 'bldg_64_town_water', town_kitchen: 'bldg_65_town_kitchen', town_shop: 'bldg_66_town_shop',
+  town_ruin_home: 'bldg_59_ruin_house_a', town_ruin_garage: 'bldg_67_ruin_garage', town_ruin_diner: 'bldg_68_ruin_diner', town_ruin_grove: 'bldg_72_ruin_grove',
 });
+/** ของมีค่าจากซาก (ต้นแบบเมือง) → โมเดลใน buildings.json : คนแบก ตั้งข้างอาคารที่ติดตั้ง และหมุนดูในหน้าของที่เจอ */
+export const ITEM_MODEL = Object.freeze({ pump: 'bldg_69_item_pump', dryer: 'bldg_70_item_dryer', seed: 'bldg_71_item_seed', citrus: 'bldg_73_item_citrus' });
+/** ของที่ติดตั้งแล้วตั้งที่มุมหน้าอาคาร : at = จุดกลาง [x, z] หน่วยโลก · scale = ย่อจากขนาดโมเดลอาคาร */
+const ITEM_SPOT = Object.freeze({ at: [0.78, 0.74], scale: 0.95 });
 export const MODELS_URL = new URL('../../assets/models/buildings.json', import.meta.url);
+export const CROPS_URL = new URL('../../assets/models/crops.json', import.meta.url);
 export const PROPS_URL = new URL('../../assets/models/props.json', import.meta.url);
 export const RES_URL = new URL('../../assets/models/items.json', import.meta.url);
 
@@ -171,7 +178,7 @@ const SHAFT_MODEL = 'bldg_50_mine_shaft';
 const HOUSE_B_SALT = 11;
 const HOUSE_B = Object.freeze({
   gable_house: 'bldg_55_river_cottage_b', family_house: 'bldg_57_river_house_b',
-  [PROTO.ruin]: 'bldg_60_ruin_house_b', [PROTO.home]: 'bldg_62_ruin_home_b',
+  [PROTO.ruin]: 'bldg_60_ruin_house_b', [PROTO.home]: 'bldg_62_ruin_home_b', town_home: 'bldg_62_ruin_home_b', town_ruin_home: 'bldg_60_ruin_house_b',
 });
 /** แคมป์กลาง 4 ระดับ (HUB · site.level) : โมเดลที่ปั้นไว้ bldg_22–25 (HOUSING ข้อ 9) */
 const CAMP_LEVEL_MODEL = Object.freeze([null, 'bldg_22_camp_lv1', 'bldg_23_camp_lv2', 'bldg_24_camp_lv3', 'bldg_25_camp_lv4']);
@@ -211,7 +218,7 @@ const SITE_FLAME = Object.freeze({
   watchtower: { part: GLOW, when: NIGHT, grow: 3, open: true }, storehouse: { part: GLOW, when: NIGHT, grow: 2.2, open: true },
   townhall: { part: GLOW, when: NIGHT, grow: 1.8, open: true }, outpost: { part: GLOW, when: NIGHT, grow: 3, open: true },
   tent: { part: GLOW, when: NIGHT, grow: 2.2, open: true }, gable_house: { part: GLOW, when: NIGHT, grow: 2.5, open: true }, family_house: { part: GLOW, when: NIGHT, grow: 2.5, open: true },
-  [PROTO.home]: { part: GLOW, when: NIGHT, grow: 2.5, open: true },
+  [PROTO.home]: { part: GLOW, when: NIGHT, grow: 2.5, open: true }, town_home: { part: GLOW, when: NIGHT, grow: 2.5, open: true }, town_kitchen: { part: GLOW, when: NIGHT, grow: 2, open: true },
   prospector: { part: LAMP_GLOW, when: NIGHT, grow: 1.6 }, mine: { part: LAMP_GLOW, when: NIGHT, grow: 1.6 },
   smokehouse: { part: GLOW, when: WORK, grow: 2.5, open: true }, forge: { part: GLOW, when: WORK, grow: 1 },
   kiln: { part: GLOW, when: WORK, grow: 1.2, front: true }, smelter: { part: GLOW, when: WORK, grow: 1.1, front: true }, salt_works: { part: GLOW, when: WORK, grow: 1.3, front: true },
@@ -240,6 +247,8 @@ export function siteGeometry(site, models, rel = null, probe = null) {
     return merge([ruin, ...stakes()]);
   }
   if (site.stage === STAGE.planned) return merge(stakes());
+  if (site.plot) return plotGround(site, rel);
+  if (site.type === 'orchard') return orchardGround(site, rel);
   if (site.type === 'farm') { const g = fieldGeometry(site, site.field, rel); return site.damaged ? dull(g) : g; }
   if (site.stage === STAGE.clearing) return merge(bareSoil());
   const model = models && models[modelNameOf(site)];
@@ -247,11 +256,116 @@ export function siteGeometry(site, models, rel = null, probe = null) {
   const building = site.stage === STAGE.framing || site.stage === STAGE.finishing;
   const g = modelGeometry(model, { yScale: building ? heightScale(site.stage, site.progress) : 1, timber: site.stage === STAGE.framing, damaged: site.damaged, skip: glowSkip(site.type) });
   const plot = site.garden && models[GARDEN_LOOK.model];
-  return plot ? merge([g, gardenGeometry(site.garden, plot, gardenSide(probe))]) : g;
+  const extra = [...(plot ? [gardenGeometry(site.garden, plot, gardenSide(probe))] : []), ...installedGeometry(site, models)];
+  return extra.length ? merge([g, ...extra]) : g;
 }
 
+// ====================== สวนส้ม (snap.sites[].orchard · sim fields.js orchardView) ======================
+/** สวนจริงปลูกเป็นแถวตรงยาวต่อกันทุกช่อง (ภาพอ้างอิงของเจ้าของเกม : สวนส้มฝาง) : แถวตามแกน x ห่างกัน row ต้นห่างกัน step (ลงตัวกับช่องหกเหลี่ยม ช่องละ 2 แถว × 4 ต้น) · strip = ดินใต้แถว [ครึ่งกว้าง, สี] · look = หญ้าแห้งในร่องและทางดินรอบแปลง
+ *  wobble tilt size = เยื้อง เอียง สูงไม่เท่ากัน · young = ระยะต้นเล็กตามส่วนที่โต · stand = ที่ยืนห่างโคน [ต้นเล็ก, ต้นใหญ่, บนบันได] · ladder = [ห่างโคน, ความสูงที่ยืน] */
+const ORCHARD_LOOK = Object.freeze({
+  row: 0.75, step: Math.sqrt(3) / 4, strip: [0.17, '#5F6B34'], look: Object.freeze({ wild: '#B59F58', verge: Object.freeze([0.2, '#B48A58']) }),
+  wobble: 0.02, tilt: 0.08, size: [0.6, 0.7], salt: 133, old: 1.9, young: [0.34, 0.7],
+  stand: [0.24, 0.36, 0.5], ladder: [0.36, 0.16], grow: [0.85, 1.1],
+});
+/** พื้นสวน : หญ้าแห้งต่อกันเป็นผืน แถบดินใต้แนวต้นต่อเนื่องข้ามช่อง */
+function orchardGround(site, rel) {
+  const L = ORCHARD_LOOK, joins = site.orchard?.joins || 0, g = plotGround({ ...site, plot: { joins } }, rel, L.look), pos = [], col = [], c = new Color(L.strip[1]), edge = L.step * 2;
+  const x0 = joins & 8 ? -edge : -edge * 0.84, x1 = joins & 1 ? edge : edge * 0.84, put = (x, z, k) => { pos.push(x, (rel ? rel(x, z) : 0) + 0.026, z); col.push(c.r * k, c.g * k, c.b * k); };
+  for (const z of [-L.row / 2, L.row / 2]) for (let i = 0; i < 6; i++) {
+    const a = x0 + ((x1 - x0) * i) / 6, b = x0 + ((x1 - x0) * (i + 1)) / 6, k = 0.92 + 0.16 * tileHash(site.tile, i, 71), w = (n) => L.strip[0] * (0.85 + 0.3 * tileHash(site.tile, n, 72)), wa = i ? w(i) : L.strip[0], wb = i < 5 ? w(i + 1) : L.strip[0];
+    put(a, z - wa, k); put(a, z + wa, k); put(b, z + wb, k); put(a, z - wa, k); put(b, z + wb, k); put(b, z - wb, k);
+  }
+  const s = new BufferGeometry();
+  s.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  s.setAttribute('color', new Float32BufferAttribute(col, 3));
+  s.computeVertexNormals();
+  return merge([g, s]);
+}
+const TREE_STAGE = Object.freeze({ wild: 'old', rest: 3, bloom: 4, green: 5, ripe: 6, picked: 3 }), TREE_PICKED = 3, TREE_TRIMMED = 7;
+/** โมเดลของต้นที่ k ในสวน (n ต้นแรกทำเสร็จแล้ว) : [ชื่อท้าย orange_, ...] */
+function treeParts(o, k, n) {
+  const did = k < n;
+  if (o.phase === 'dig') return did ? ['hole'] : [];
+  if (o.phase === 'plant') return [did ? 0 : 'hole'];
+  if (o.phase === 'young') { const at = ORCHARD_LOOK.young.findIndex((to) => o.age < to); return [at < 0 ? 2 : at, ...(o.covered || (o.task === 'cover' && did) ? ['cover'] : [])]; }
+  if (o.phase === 'ripe') return [did ? TREE_PICKED : 6];
+  if (o.phase === 'picked') return [did ? TREE_TRIMMED : TREE_PICKED];
+  return [o.phase === 'rest' && o.trimmed ? TREE_TRIMMED : TREE_STAGE[o.phase]];
+}
+const orchardShared = { mat: null, geo: {} };
+function treeGeo(models, name) {
+  const model = models[`orange_${name}`], k = 1 / MODEL_SCALE;
+  return model ? (orchardShared.geo[name] ??= modelGeometry(model, {}).scale(k, k, k)) : null;
+}
+/** ต้นส้มของ site หนึ่ง : update(pose, site, models, rel) วางใหม่เมื่อระยะหรือจำนวนต้นที่ทำเสร็จเปลี่ยน · workSpot(task) = ข้างต้นที่กำลังทำ (เก็บผล = บนบันได) */
+export function createOrchard(scene) {
+  const st = { key: '', parts: [], trees: [], o: null, pose: null }, L = ORCHARD_LOOK, up = new Object3D();
+  const clear = () => { for (const m of st.parts) { scene.remove(m); m.dispose(); } st.parts = []; st.key = ''; };
+  const doing = (o) => Math.min(o.n - 1, Math.floor(o.done * o.n));
+  function layout(site) {
+    const h = (k, s) => tileHash(site.tile, k, L.salt + s), one = site.orchard.n === 1;
+    st.trees = Array.from({ length: site.orchard.n }, (_, k) => {
+      const back = k > 3, i = back ? 7 - k : k, x = one ? 0 : (i - 1.5) * L.step, z = one ? 0 : (back ? 0.5 : -0.5) * L.row;   // เดินไปแถวหนึ่ง กลับอีกแถว
+      return { x: x + (one ? 0 : (h(k, 1) - 0.5) * 2 * L.wobble), z: z + (one ? 0 : (h(k, 2) - 0.5) * 2 * L.wobble), rot: h(k, 3) * Math.PI * 2, lean: [(h(k, 4) - 0.5) * L.tilt, (h(k, 5) - 0.5) * L.tilt], s: (L.size[0] + (L.size[1] - L.size[0]) * h(k, 6)) * (site.orchard.old ? L.old : 1), out: one ? 0.6 : (h(k, 7) - 0.5) * 0.5 };
+    });
+  }
+  /** จุดข้างต้น q ห่างโคน d หันหน้าเข้าหาต้น */
+  const beside = (q, d) => ({ x: q.x + Math.sin(q.out) * d, z: q.z + Math.cos(q.out) * d });
+  function put(list, name, q, scale, y) {
+    const at = list.get(name) || [];
+    up.position.set(st.pose.x + q.x, y, st.pose.z + q.z);
+    up.rotation.set(q.lean?.[0] || 0, q.rot, q.lean?.[1] || 0);
+    up.scale.setScalar(scale);
+    up.updateMatrix();
+    at.push(up.matrix.clone());
+    list.set(name, at);
+  }
+  function draw(o, models, rel) {
+    clear();
+    const list = new Map(), n = Math.floor(o.done * o.n + 1e-6), ground = (q) => st.pose.y + (rel ? rel(q.x, q.z) : 0) + 0.015, sprout = o.phase === 'young' ? L.grow[0] + (L.grow[1] - L.grow[0]) * ((o.age * 3) % 1) : 1;
+    st.trees.forEach((q, k) => { for (const name of treeParts(o, k, n)) put(list, name, name === 'cover' || name === 'hole' ? { ...q, lean: null } : q, name === 'hole' ? 1 : name === 'cover' ? 0.85 : q.s * sprout, ground(q)); });
+    if (o.task === 'pick' && o.done > 0) { const q = st.trees[doing(o)], g = beside(q, L.ladder[0]); put(list, 'gear', { ...g, rot: q.out }, 1, ground(g)); }
+    orchardShared.mat ??= new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
+    for (const [name, at] of list) {
+      const geo = treeGeo(models, name);
+      if (!geo) continue;
+      const m = new InstancedMesh(geo, orchardShared.mat, at.length);
+      at.forEach((q, i) => m.setMatrixAt(i, q));
+      m.castShadow = m.receiveShadow = true;
+      m.frustumCulled = false;
+      scene.add(m);
+      st.parts.push(m);
+    }
+  }
+  return {
+    update(pose, site, models, rel) {
+      const o = st.o = site.orchard, key = `${pose.x}|${pose.y}|${pose.z}|${o.n}|${o.phase}|${o.task}|${Math.floor(o.done * o.n + 1e-6)}|${o.done > 0}|${o.covered}|${o.trimmed}|${o.phase === 'young' ? Math.round(o.age * 30) : 0}`;
+      if (!models || key === st.key) return;
+      st.pose = pose;
+      layout(site);
+      draw(o, models, rel);
+      st.key = key;
+    },
+    workSpot(task) {
+      const o = st.o, q = o && st.pose && st.trees[doing(o)];
+      if (!q || !task.startsWith('tree_')) return null;
+      const high = task === 'tree_pick', small = ['dig', 'plant'].includes(o.phase) || (o.phase === 'young' && o.age < L.young[1]), p = beside(q, high ? L.stand[2] : small ? L.stand[0] : L.stand[1]);
+      return { x: st.pose.x + p.x, z: st.pose.z + p.z, face: q.out + Math.PI, lift: high ? L.ladder[1] : 0 };
+    },
+    dispose: clear,
+  };
+}
+
+const plotKey = (p) => (p ? `${p.joins}${p.worn || p.tilled ? 'b' : 'w'}` : '');
 /** กุญแจสร้างใหม่ : id / ขั้น / progress ปัดเป็นขั้นหยาบ / เสียหาย / โมเดลโหลดเสร็จ / ขั้นของแปลงผัก / ระดับ / ชนิดพืช */
-export const siteKey = (site, loaded) => `${site.id}|${site.type}|${site.upgradeFrom || ''}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}|${site.field || ''}`;
+export const siteKey = (site, loaded) => `${site.id}|${site.type}|${site.upgradeFrom || ''}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}|${site.field || ''}|${site.installed || ''}|${plotKey(site.plot || site.orchard)}`;
+
+/** ของที่ติดตั้งแล้วข้างอาคาร · ไม่มี = [] */
+function installedGeometry(site, models) {
+  const model = models[ITEM_MODEL[site.installed]], { at, scale } = ITEM_SPOT;
+  return model ? [modelGeometry(model, {}).scale(scale, scale, scale).translate(at[0], 0, at[1])] : [];
+}
 
 // ====================== สวนผักข้างบ้านจั่ว (snap.sites[].garden · sim fields.js) ======================
 /** โมเดลแปลงผัก (ดิน ขอบ ร่อง 3 แถว กอผัก crop_<แถว>_<ลำดับ> ค้างไม้เลื้อย) วางชิดผนังข้างบ้าน หมุนให้ด้านยาวขนานผนังข้าง (แกน z) ค้างอยู่ด้านหลัง
@@ -328,6 +442,7 @@ export const PILE_MODEL = Object.freeze({
   salt: pileOf('salt'), copper_ore: pileOf('copper'), tin_ore: pileOf('tin'), bronze: pileOf('bronze'),
   clothes: pileOf('clothes'),
   charcoal: pileOf('charcoal'), leather: pileOf('leather'), meat: pileOf('meat'), fish: pileOf('fish'), smoked: pileOf('smoked'), sapling: pileOf('sapling'), rice: pileOf('rice'),
+  scrap: pileOf('tin'),
   tools: flat('prop_06_weapon_rack'), spear_wood: flat('prop_06_weapon_rack'), spear_brz: flat('prop_06_weapon_rack'),
 });
 /**
@@ -741,4 +856,38 @@ export function createWorkGear(scene, models, mat, env) {
     },
     draw: (now) => fx.draw(now),
   };
+}
+
+// ====================== ของที่เจอ หมุนดูได้ (หน้าเต็มจอ · ต้นแบบเมือง) ======================
+const VIEWER = Object.freeze({ fov: 32, dist: 4.3, lookY: 0.78, height: 1.35, spin: 0.5, drag: 0.01, pixelRatio: 2 });
+/** viewItem(canvas, item) → dispose() : โมเดลของชิ้นเดียวหมุนช้า ๆ ลากนิ้วหรือเมาส์หมุนเองได้ · โหลดโมเดลเอง */
+export function viewItem(canvas, item) {
+  const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true }), scene = new Scene(), camera = new PerspectiveCamera(VIEWER.fov, 1, 0.1, 20), sun = new DirectionalLight('#FFF1D6', 2.6);
+  const st = { mesh: null, drag: null, raf: 0, last: performance.now(), dead: false };
+  sun.position.set(2.5, 4, 3);
+  scene.add(new AmbientLight('#DDE6F0', 1.5), sun);
+  camera.position.set(0, VIEWER.lookY + VIEWER.height, VIEWER.dist);
+  camera.lookAt(0, VIEWER.lookY, 0);
+  fetch(MODELS_URL).then((r) => r.json()).then((models) => {
+    if (st.dead) return;
+    st.mesh = new Mesh(modelGeometry(models[ITEM_MODEL[item]], {}).scale(1 / MODEL_SCALE, 1 / MODEL_SCALE, 1 / MODEL_SCALE), new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true }));
+    scene.add(st.mesh);
+  }).catch((err) => console.warn('item model', err));
+  canvas.addEventListener('pointerdown', (e) => { st.drag = e.clientX; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', (e) => { if (st.drag === null || !st.mesh) return; st.mesh.rotation.y += (e.clientX - st.drag) * VIEWER.drag; st.drag = e.clientX; });
+  for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, () => { st.drag = null; });
+  function draw(now) {
+    const w = canvas.clientWidth, h = canvas.clientHeight, dt = Math.min(0.1, (now - st.last) / 1000);
+    st.last = now;
+    st.raf = requestAnimationFrame(draw);
+    if (!w || !h) return;
+    renderer.setPixelRatio(Math.min(VIEWER.pixelRatio, window.devicePixelRatio || 1));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (st.mesh && st.drag === null) st.mesh.rotation.y += dt * VIEWER.spin;
+    renderer.render(scene, camera);
+  }
+  st.raf = requestAnimationFrame(draw);
+  return () => { st.dead = true; cancelAnimationFrame(st.raf); st.mesh?.geometry.dispose(); st.mesh?.material.dispose(); renderer.dispose(); renderer.forceContextLoss(); };
 }

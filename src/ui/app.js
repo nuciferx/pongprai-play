@@ -1,14 +1,15 @@
 // app.js — เชื่อม sim + render + ui : fixed timestep ตาม GAME_META · ปุ่มความเร็ว · หยุดเมื่อแท็บถูกซ่อน
 // state ของแอปอยู่ใน S ก้อนเดียว · UI อ่านโลกผ่าน buildRenderSnapshot เท่านั้น และเปลี่ยนโลกผ่าน stepTick / command (I5)
 import { BUILD, DAILY_PHASES, GAME_META, PATH_B, PEN } from '../sim/gameDb.js';
-import { createWorld, deserialize, isPathB, isProto, realSecPerDayOf, serialize } from '../sim/state.js';
+import { createWorld, deserialize, isPathB, isProto, isTown, realSecPerDayOf, serialize } from '../sim/state.js';
 import { command, stepTick } from '../sim/step.js';
 import { buildRenderSnapshot, buildWorldSummary, tileCard } from '../sim/summary.js';
 import { createIsoView } from '../render/isoMap.js';
 import { createWorld3dView } from '../render/world3d.js';
+import { viewItem } from '../render/buildings3d.js';
 import { createHud } from './hud.js';
 import { createBuildMenu, createCampPicker } from './buildMenu.js';
-import { createModal, createSiteSheet, showChronicle, showExtinct, showHeir, showProtoEnd, showProtoIntro, showRename, showResource, showStagePass, showStart } from './modal.js';
+import { createModal, createSiteSheet, showChronicle, showExtinct, showHeir, showProtoEnd, showProtoIntro, showRename, showResource, showStagePass, showStart, showTownDeep, showTownEnd, showTownFound, showTownIntro } from './modal.js';
 import { setHostileTribe, setPlaceOverlay } from '../render/entities.js';
 import { REASON_TEXT, REASON_UNKNOWN, TITLE, UI } from './strings.js';
 
@@ -18,13 +19,14 @@ const BUTTON_PRIMARY = 0;
 const VIEW_PARAM = { key: 'view', threeD: '3d' };
 /** ช่องเซฟ = โลกที่เลือกเล่นได้ (คีย์เดียวกับ START_UI.worlds) : mapV + ruleset ของ sim · key = คีย์ใน localStorage (ที่เดียว) แยกกันทุกโลก เล่นโลกหนึ่งไม่ทับเซฟอีกโลก */
 const SLOTS = Object.freeze({
+  town: { mapV: PATH_B.mapV, ruleset: PATH_B.id, town: true, key: 'pongprai.save.town' },   // ต้นแบบเมืองกับซาก (TOWN)
   five: { mapV: PATH_B.mapV, ruleset: PATH_B.id, proto: true, key: 'pongprai.save.five' },   // ต้นแบบ 5 วัน (PROTO)
   classic: { mapV: 1, key: 'pongprai.save' },
   big: { mapV: 2, key: 'pongprai.save.v2' },
   pathb: { mapV: PATH_B.mapV, ruleset: PATH_B.id, key: 'pongprai.save.pathb' },
 });
 /** ?world=2 = หุบเขาใหญ่ (mapV ของ sim) · ?mode=b = โลกหลังล่ม (ใช้หุบเขาใหญ่เสมอ มี ?world=2 ด้วยหรือไม่ก็ได้) · ?pick=1|0 = เลือกจุดตั้งแคมป์เอง/เริ่มที่จุดตั้งต้นเลย (ค่าอื่นของ pick = ช่องของ ?build ไม่เกี่ยวกัน) */
-const WORLD_PARAM = { key: 'world', mode: 'mode', pathB: 'b', five: '5', pick: 'pick', replay: 'replay', on: '1', off: '0' };
+const WORLD_PARAM = { key: 'world', mode: 'mode', pathB: 'b', five: '5', town: 'town', pick: 'pick', replay: 'replay', on: '1', off: '0' };
 /** พารามิเตอร์ที่จัดฉากในหมู่บ้าน : ต้องมีแคมป์แล้ว จึงไม่ค้างที่หน้าเลือกจุด */
 const SCENE_PARAMS = Object.freeze(['place', 'tick', 'placetick', 'stage', 'build', 'card', 'preview', 'chronicle']);
 const PREVIEW_DONE = 'done';   // ?done=1 : ที่วางจาก ?place เสร็จทันที (หน้าตรวจภาพ)
@@ -39,26 +41,26 @@ const LOOP = { maxFrameSec: 0.25, maxStepsPerFrame: 12 };
 /** ฤดูที่ลดความเร็วให้เองตอนเริ่ม (โลกหลังล่ม) : หน้าแล้งและหน้าหนาว */
 const SLOW_SEASONS = Object.freeze(['summer', 'winter']);
 
-const S = { aim: null, w: null, view: null, hud: null, modal: null, menu: null, picker: null, sheet: null, button: BUTTON_PRIMARY, speed: 1, resume: 1, acc: 0, last: 0, snap: null, sum: null, snapTick: -1, shownPasses: 0, extinctShown: false, persist: false, follow: false, savedDawn: -1, savedAt: 0, savedTick: -1, seen: { guest: null, foe: false, season: null } };
+const S = { aim: null, w: null, view: null, hud: null, modal: null, menu: null, picker: null, sheet: null, button: BUTTON_PRIMARY, speed: 1, resume: 1, acc: 0, last: 0, snap: null, sum: null, snapTick: -1, shownPasses: 0, extinctShown: false, townEnd: false, installs: 0, persist: false, follow: false, savedDawn: -1, savedAt: 0, savedTick: -1, seen: { guest: null, foe: false, season: null } };
 
 const params = new URLSearchParams(location.search);
 /** สุ่มด้วยเวลาเครื่อง (การสุ่มนอก sim ที่ยอมได้ ใช้ก่อนสร้างโลกเท่านั้น) */
 const randomSeed = () => 1 + (Date.now() % SEED_MAX);
-const isView3d = () => params.get(VIEW_PARAM.key) === VIEW_PARAM.threeD || isProto(S.w);   // ซากบ้านมีเฉพาะภาพ 3D
+const isView3d = () => params.get(VIEW_PARAM.key) === VIEW_PARAM.threeD || isProto(S.w) || isTown(S.w);   // ซากบ้านมีเฉพาะภาพ 3D
 const pickParam = () => [WORLD_PARAM.on, WORLD_PARAM.off].find((v) => v === params.get(WORLD_PARAM.pick));
 /** URL มีพารามิเตอร์ใด ๆ นอกจาก ?view= ?world= ?mode= ?pick=0|1 = โหมดตรวจภาพ : ข้ามหน้าเริ่มและไม่แตะเซฟ · ?view=3d อย่างเดียวคือเกมจริง (หน้าเว็บที่แจกใส่ให้เอง) */
 const PLAY_PARAMS = Object.freeze([WORLD_PARAM.replay, VIEW_PARAM.key, WORLD_PARAM.key, WORLD_PARAM.mode]);
 const isPreview = () => [...params.keys()].some((k) => !PLAY_PARAMS.includes(k) && !(k === WORLD_PARAM.pick && pickParam()));
 /** ช่องเซฟที่ URL ชี้ */
-const urlSlot = () => (params.get(WORLD_PARAM.mode) === WORLD_PARAM.five ? 'five' : params.get(WORLD_PARAM.mode) === WORLD_PARAM.pathB ? 'pathb' : Number(params.get(WORLD_PARAM.key)) === SLOTS.big.mapV ? 'big' : 'classic');
+const urlSlot = () => (params.get(WORLD_PARAM.mode) === WORLD_PARAM.town ? 'town' : params.get(WORLD_PARAM.mode) === WORLD_PARAM.five ? 'five' : params.get(WORLD_PARAM.mode) === WORLD_PARAM.pathB ? 'pathb' : Number(params.get(WORLD_PARAM.key)) === SLOTS.big.mapV ? 'big' : 'classic');
 /** ช่องเซฟของโลก w */
-const slotOf = (w) => (isProto(w) ? 'five' : isPathB(w) ? 'pathb' : w.mapV === SLOTS.big.mapV ? 'big' : 'classic');
+const slotOf = (w) => (isTown(w) ? 'town' : isProto(w) ? 'five' : isPathB(w) ? 'pathb' : w.mapV === SLOTS.big.mapV ? 'big' : 'classic');
 /** เริ่มด้วยหน้าเลือกจุดตั้งแคมป์ไหม (เฉพาะหุบเขาใหญ่) : ?pick= ชี้ขาด · ไม่ระบุ = เลือกเอง เว้นแต่ URL จัดฉากในหมู่บ้าน */
 const wantsPick = (mapV) => mapV === SLOTS.big.mapV && (pickParam() ? pickParam() === WORLD_PARAM.on : !SCENE_PARAMS.some((k) => params.has(k)));
 /** pioneerName = ชื่อตัวฉัน (โลกหลังล่มเท่านั้น โหมดเดิมไม่ใช้) */
-const makeWorld = (seed, slot, pioneerName) => { const { mapV, ruleset, proto } = SLOTS[slot]; return createWorld(seed, { mapV, ruleset, proto, pickStart: !proto && wantsPick(mapV), pioneerName }); };
+const makeWorld = (seed, slot, pioneerName) => { const { mapV, ruleset, proto, town } = SLOTS[slot]; return createWorld(seed, { mapV, ruleset, proto, town, pickStart: !proto && !town && wantsPick(mapV), pioneerName }); };
 /** ซูมเริ่มต้นของต้นแบบ 5 วัน : เห็นซากทั้ง 5 หลังเต็มจอ */
-const PROTO_ZOOM = 2.1;
+const PROTO_ZOOM = 2.1, TOWN_ZOOM = 1.5;
 /** จอเตี้ย (มือถือแนวนอน) ซูมเข้าตอนเลือกช่อง ให้ช่องใหญ่พอแตะด้วยนิ้ว */
 const SHORT_SCREEN = Object.freeze({ height: 520, zoom: 2.4 });
 const isPicking = () => !!(S.w && S.w.pickingCamp);
@@ -208,7 +210,7 @@ function run(cmd) {
 }
 
 /** ชนิดรายการ history ที่เปิดหน้าแจ้ง (ที่พักก่อน + ผ่านด่าน) */
-const NOTICE_TYPES = Object.freeze(['stage', 'shelter']);
+const NOTICE_TYPES = Object.freeze(['stage', 'shelter', 'town_found', 'town_deep']);
 const stagePasses = () => S.sum.history.filter((h) => NOTICE_TYPES.includes(h.type));
 
 /** เปิดหน้าคั่นแล้วหยุดเกมไว้ · ปิดหน้าแล้วกลับความเร็วเดิม (ถ้าผู้เล่นยังไม่เปลี่ยนเอง) แล้วดูหน้าถัดไปที่ค้าง */
@@ -229,6 +231,24 @@ function endProto() {
   showProtoEnd(S.modal, S.sum.proto, { onAgain: () => again(S.w.seed), onFresh: () => again(randomSeed()) });
 }
 
+/** เมือง : ติดตั้งของเสร็จ = ลดเป็น ×1 แล้วพากล้องไปดู · ครบทุกชิ้น = หน้าสรุปครั้งเดียว หลังให้เห็นผลก่อน TOWN_END_TICKS · คืนจริงเมื่อเปิดหน้า */
+const TOWN_END_TICKS = 40;
+function townNotices() {
+  const t = S.sum.town, installs = S.sum.history.filter((h) => h.type === 'town_install');
+  if (installs.length > S.installs) {
+    S.installs = installs.length;
+    const site = S.snap.sites.find((s) => s.id === installs.at(-1).site);
+    if (S.speed > 1) setSpeed(1);
+    if (site && !S.menu.isPlacing()) S.view.flyToTile?.(site.tile, PROTO_ZOOM);
+  }
+  if (!t.done || S.townEnd || S.w.tick - installs.at(-1).tick < TOWN_END_TICKS) return false;
+  S.townEnd = true;
+  const first = t.log.find((x) => x.type === 'install'), next = t.log.find((x) => x.type === 'depart' && x.tick >= first.tick);
+  const info = { day: Math.floor(S.w.tick / GAME_META.ticksPerDay) + 1, people: S.sum.pop.total, gap: next ? Math.max(1, Math.round(((next.tick - first.tick) * GAME_META.minutesPerTick) / 60)) : null, items: installs.map((h) => h.item) };
+  openPage((done) => showTownEnd(S.modal, info, done));
+  return true;
+}
+
 /** หน้าที่ค้างอยู่ : ผ่านด่านที่ยังไม่เคยแสดงทีละหน้า · แล้วสูญพันธุ์ (คนหมด) หรือเลือกผู้สืบทอดเมื่อตัวฉันจากไป · เรียกเมื่อ tick เปลี่ยนและหลังปิดหน้า */
 function showNotices() {
   if (S.modal.isOpen()) return;
@@ -236,7 +256,10 @@ function showNotices() {
   const passes = stagePasses();
   if (S.shownPasses < passes.length) {
     const entry = passes[S.shownPasses++];
-    openPage((done) => showStagePass(S.modal, entry, S.sum, done));
+    if (entry.type === 'town_deep') return openPage((done) => showTownDeep(S.modal, entry, done));
+    openPage((done) => (entry.type === 'town_found' ? showTownFound(S.modal, entry, viewItem, (deep) => { command(S.w, { type: 'trip_choice', deep }); S.snapTick = -1; }, done) : showStagePass(S.modal, entry, S.sum, done)));
+  } else if (S.sum.town && townNotices()) {
+    return;
   } else if (S.sum.extinct && !S.extinctShown) {
     S.extinctShown = true;
     S.speed = 0;
@@ -330,12 +353,19 @@ function previewRuins(queue) {
   if (site) command(S.w, { type: 'ruin', site: site.id, act });
 }
 
+/** ?explore=home,garage (ต้นแบบเมือง) : ส่งทีมทีละแห่งตามลำดับ */
+function previewTrips(queue) {
+  const site = queue.length && !S.w.town?.team && S.w.sites.find((s) => s.ruin === queue[0]);
+  if (site && command(S.w, { type: 'explore', site: site.id }).ok) queue.shift();
+}
+
 /** ของหน้าตรวจภาพเท่านั้น : ?stage=N (ตั้งด่านก่อนวาง) · ?shelterdone=1 (ข้ามด่านที่พักก่อน) · ?placetick=N · ?place=ชนิด@x,y;... · ?done=1 (ที่วางจาก ?place เสร็จทันที) · ?tick=N (เดินถึง tick นั้น) */
 function previewWorld() {
   if (params.has('stage')) S.w.stage = Number(params.get('stage'));
   if (params.has('shelterdone')) S.w.shelterDone = true;
   const ruins = (params.get('ruins') || '').split(';').filter(Boolean);
-  const advanceTo = (tick) => { while (S.w.tick < tick && !S.w.pickingCamp && !S.w.proto?.ended) { previewRuins(ruins); stepTick(S.w); } };
+  const trips = (params.get('explore') || '').split(',').filter(Boolean);
+  const advanceTo = (tick) => { while (S.w.tick < tick && !S.w.pickingCamp && !S.w.proto?.ended) { previewRuins(ruins); previewTrips(trips); stepTick(S.w); } };
   advanceTo(Number(params.get('placetick')) || 0);
   for (const part of (params.get('place') || '').split(';').filter(Boolean)) {
     const [building, xy] = part.split('@'), [x, y] = xy.split(',').map(Number);
@@ -390,7 +420,7 @@ function frame(now) {
   const before = S.snapTick, snap = snapshot(), moving = S.speed > 0 && !document.hidden;
   if (S.view.setZoneSite) S.view.setZoneSite(S.sheet.shownSite());   // เส้นเขตทำงานแสดงเฉพาะอาคารที่เปิดการ์ดอยู่
   S.view.render(snap, Math.min(1, S.acc / tickSecOf(S.w)), moving ? dt * S.speed : 0);
-  if (S.aim !== null) { S.view.flyToTile?.(S.aim, PROTO_ZOOM); S.aim = null; }
+  if (S.aim !== null) { S.view.flyToTile?.(S.aim, isTown(S.w) ? TOWN_ZOOM : PROTO_ZOOM); S.aim = null; }
   S.hud.update(snap, S.sum, S.speed, S.follow);
   setHostileTribe(S.sum.threats.some((t) => t.type === 'tribe'));
   if (before !== S.snapTick) { refreshPanels(); autoSlow(); showNotices(); autosave(); }
@@ -426,6 +456,15 @@ function onCampSettled(tile) {
   if (canSave()) writeSave();
 }
 
+/** หน้าแจ้งที่เคยเห็นแล้วก่อนเซฟ (หรือก่อนฉากตรวจภาพ) ไม่เปิดซ้ำ · ?preview=found เปิดหน้าของชิ้นล่าสุด */
+function skipSeen() {
+  snapshot();
+  S.shownPasses = Math.max(0, stagePasses().length - (params.get('preview') === 'found' || S.sum.town?.team?.ask ? 1 : 0));
+  S.installs = S.sum.history.filter((h) => h.type === 'town_install').length;
+  S.townEnd = !!S.sum.town?.done && params.get('preview') !== 'townend';
+  S.snapTick = -1;   // เฟรมแรกตรวจหน้าที่ค้าง
+}
+
 /** เริ่มเล่นกับโลก w : preview = โหมดตรวจภาพ (ใช้พารามิเตอร์ URL จัดฉาก · ไม่เซฟ) · saved = โลกนี้มาจากเซฟ (ไม่ต้องเซฟซ้ำในเช้าเดิม) */
 function begin(w, preview, saved = false) {
   S.w = w;
@@ -437,8 +476,9 @@ function begin(w, preview, saved = false) {
   S.resume = S.speed || 1;
   S.view = (isView3d() ? createWorld3dView : createIsoView)(document.getElementById(MOUNT.map));
   S.view.onFollowChange?.((id) => { S.follow = id !== null && id !== undefined; S.sheet?.update(); });
-  if (isProto(w)) S.aim = w.map.start.idx;   // เฟรมแรกพากล้องเข้าใกล้หมู่บ้านร้าง
+  if (isProto(w) || isTown(w)) S.aim = w.map.start.idx;   // เฟรมแรกพากล้องเข้าใกล้หมู่บ้านร้าง
   if (preview) { previewWorld(); previewNotice(); }
+  if (saved || params.has('explore')) skipSeen();
   const hudActions = { ...pioneerActions, onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onHouse: showHouse, onPolicy: (id) => run({ type: 'policy', id }), onExpand: (on) => run({ type: 'expand', on }), onChronicle: () => showChronicle(S.modal, S.sum, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onMigrants: (accept) => run({ type: 'migrants', accept }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0, S.sum) };
   S.hud = createHud(document.getElementById(MOUNT.hud), document.getElementById(MOUNT.hudRight), document.getElementById(MOUNT.policy), hudActions);
   /** ชั้นไฮไลต์ตอนเลือกช่อง : มุมมอง 3D มีตัวรับของตัวเอง · 2D ใช้ของ entities.js */
@@ -480,6 +520,7 @@ function newGame(text, slot, pioneerName) {
   if (seed === null) return false;
   S.modal.close();
   begin(makeWorld(seed, slot, pioneerName), false);
+  if (SLOTS[slot].town) openPage((done) => showTownIntro(S.modal, done));
   if (SLOTS[slot].proto) openPage((done) => showProtoIntro(S.modal, done));
   return true;
 }

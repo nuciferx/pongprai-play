@@ -1,0 +1,14 @@
+newmtl bark
+Kd 0.4431 0.2588 0.1647
+
+newmtl cut
+Kd 0.9333 0.7412 0.4549
+
+newmtl oak
+Kd 0.6824 0.4235 0.2157
+
+newmtl green
+Kd 0.3451 0.6314 0.2392
+
+newmtl leaf
+Kd 0.2118 0.5137 0.2275

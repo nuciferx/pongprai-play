@@ -1,0 +1,32 @@
+newmtl stem
+Kd 0.3294 0.5098 0.2549
+
+newmtl olive
+Kd 0.5725 0.5922 0.2118
+
+newmtl gold
+Kd 0.8980 0.6824 0.2157
+
+newmtl straw
+Kd 0.9255 0.7765 0.3529
+
+newmtl ivy
+Kd 0.2157 0.3961 0.1804
+
+newmtl grass
+Kd 0.3961 0.6039 0.1961
+
+newmtl pear
+Kd 0.5922 0.7294 0.2196
+
+newmtl lime
+Kd 0.5804 0.7647 0.2235
+
+newmtl shoot
+Kd 0.7373 0.8431 0.3059
+
+newmtl root
+Kd 0.7098 0.2118 0.3804
+
+newmtl blush
+Kd 0.9529 0.3961 0.4549

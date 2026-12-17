@@ -1,0 +1,8 @@
+newmtl ironDark
+Kd 0.4314 0.4588 0.4863
+
+newmtl iron
+Kd 0.6392 0.6706 0.7020
+
+newmtl enamel
+Kd 0.2588 0.5490 0.5686

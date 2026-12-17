@@ -6,7 +6,7 @@
 // กวาง ต้นไม้ และของที่นอนบนพื้นยังเป็นธรรมชาติ ไม่นับใน ledger : ledger.gathered นับตอนคนหยิบขึ้นบ่า
 import { FISHING, FORESTRY, GAME_META, HUNT, LICK, NATURE, OLD_GROWTH, PROSPECT, SEASONS, START, UNITS, WILDLIFE, BUILDINGS, WORK_ZONE } from './gameDb.js';
 import { canStep, cliffFace, findRoute, hasSite, hexDist, isRim, isWalkable, neighbor, reachFromStart, tilesWithin } from './map.js';
-import { clockAt, clockOf, rand, randInt } from './state.js';
+import { clockAt, clockOf, rand, randInt, siteDef } from './state.js';
 import { consumeAt, isDone, ledgerAdd, natureOf, rawWanted, release, reserveRoom, roomFor } from './sites.js';
 import { fieldAt } from './fields.js';
 import { carryLimit } from './agents.js';
@@ -556,7 +556,7 @@ export function setWorkZone(w, cmd) {
   if (!Array.isArray(cmd.tiles)) return { ok: false, reason: 'bad_command' };
   const site = doneZoneSite(w, cmd.site);
   if (!site) return { ok: false, reason: 'bad_site' };
-  const cap = BUILDINGS[site.type].fields?.max ?? Infinity, near = (idx) => hexDist(w.map.tiles[idx], w.map.tiles[site.tile]);
+  const cap = siteDef(site).fields?.max ?? Infinity, near = (idx) => hexDist(w.map.tiles[idx], w.map.tiles[site.tile]);
   const keep = [...new Set(cmd.tiles.filter((idx) => zoneAccepts(w, site, idx)))].sort((a, b) => near(a) - near(b) || a - b).slice(0, cap);
   const zone = keep.sort((a, b) => a - b), old = site.zone || [];
   if (zone.length !== old.length || zone.some((v, i) => v !== old[i])) { site.zone = zone; w.rev.nature += 1; }

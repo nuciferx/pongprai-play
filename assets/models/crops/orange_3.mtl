@@ -1,0 +1,14 @@
+newmtl bark
+Kd 0.4431 0.2588 0.1647
+
+newmtl leaf
+Kd 0.2118 0.5137 0.2275
+
+newmtl dark
+Kd 0.0980 0.3059 0.2196
+
+newmtl pine
+Kd 0.1373 0.3843 0.2275
+
+newmtl green
+Kd 0.3451 0.6314 0.2392

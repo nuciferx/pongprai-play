@@ -1,0 +1,17 @@
+newmtl hollow
+Kd 0.2549 0.1529 0.1647
+
+newmtl soil
+Kd 0.6549 0.4118 0.2627
+
+newmtl dry
+Kd 0.7020 0.4784 0.2314
+
+newmtl olive
+Kd 0.5725 0.5922 0.2118
+
+newmtl gold
+Kd 0.8980 0.6824 0.2157
+
+newmtl straw
+Kd 0.9255 0.7765 0.3529

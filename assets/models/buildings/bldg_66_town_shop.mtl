@@ -1,0 +1,47 @@
+newmtl dirtDark
+Kd 0.6118 0.4784 0.3216
+
+newmtl timberDark
+Kd 0.4314 0.2706 0.1490
+
+newmtl oak
+Kd 0.5412 0.3843 0.2196
+
+newmtl timber
+Kd 0.5451 0.3529 0.1961
+
+newmtl plank
+Kd 0.6588 0.4549 0.2471
+
+newmtl ashlarDark
+Kd 0.5255 0.5255 0.5412
+
+newmtl bark
+Kd 0.4196 0.2902 0.1804
+
+newmtl steel
+Kd 0.4706 0.4863 0.5020
+
+newmtl oxide
+Kd 0.5333 0.2549 0.1686
+
+newmtl zinc
+Kd 0.5765 0.6235 0.6235
+
+newmtl rust
+Kd 0.7059 0.3608 0.2157
+
+newmtl plankLight
+Kd 0.7647 0.5725 0.3451
+
+newmtl iron
+Kd 0.2275 0.2275 0.2510
+
+newmtl tinRock
+Kd 0.2431 0.2510 0.2745
+
+newmtl crate
+Kd 0.6510 0.4314 0.2353
+
+newmtl coal
+Kd 0.1686 0.1647 0.1725

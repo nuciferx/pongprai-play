@@ -6,13 +6,13 @@ import {
   BUILD, DAILY_PHASES, DAY_RULES, EXPOSURE, GAME_META, GATHER, HAUL, LIFE, LIFE_STAGES, MOVE, POLICIES, ROLE_GROUP, STAFFING, START, UNITS,
 } from './gameDb.js';
 import { addStep, canStep, hasSite, findRoute, hexDist, isWalkable, neighbor, reachFromStart, stepCost, workTile } from './map.js';
-import { ageOf, clockOf, isDark, isPathB, lifeStageOf, randInt, resDef, siteDef } from './state.js';
+import { ageOf, clockOf, isDark, isPathB, lifeStageOf, onTrip, randInt, resDef, siteDef } from './state.js';
 import {
   addWorker, available, blockedBy, deliver, foodUrgent, findSink, findSource, forageNeeds, forageRange, gatherUnits, haulRequests, haulStock, storeRoom, supplyReader, takeFromNature, isBuilding, isDone, isFireSite, labor, release, removeWorker, reserve, reserveRoom, roomFor,
   take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, urgentRoles, PREY_ROLES, preyNear,
 } from './sites.js';
 import { droughtWorkMult, fleeIntent, foesOf, giftOutstanding, giveGift, inTribeLand, menacing, pickGift, refugeTiles, returnGift, syncGift, toolMult, winterStay } from './hazards.js';
-import { campTileOf, considerCamp, leaveCamp, LOOSE_ROLES, onOrder, pioneerFallen, reserveOrder, standFor, syncOrder, tendCamps, tileGoods } from './life.js';
+import { campTileOf, considerCamp, leaveCamp, LOOSE_ROLES, onOrder, pioneerFallen, reserveOrder, runTrip, standFor, syncOrder, tendCamps, tileGoods, tripSite } from './life.js';
 import { NATURE_KINDS, isNatureRole, looseWood, natureLegTile, natureToHaul, pickNatureJob, runNatureJob, takeLooseWood } from './wildlife.js';
 import { GARDEN_KIND, mayGarden, pickGarden, runGarden, tendStep } from './fields.js';
 
@@ -187,10 +187,12 @@ function settle(w, p, intent) {
 function stepPerson(w, p, ctx) {
   ensureFields(p);
   const behavior = dutyBehavior(w, p, behaviorAt(mod(ctx.minute - jitterOf(p.id), MINUTES_PER_DAY)));
+  const away = onTrip(w, p);   // ทีมสำรวจ (ต้นแบบเมือง) : งานเดียวจนกลับถึงเมือง ไม่ขึ้นกับช่วงเวลา
+  if (away && !p.job) p.job = { kind: TRIP_KIND, site: w.town.team.site };
   syncJob(w, p, behavior);
-  if (p.camp && behavior !== 'SLEEP') leaveCamp(w, p);
-  else if (behavior === 'SLEEP' && !p.camp) considerCamp(w, p, ctx.minute, bedTileOf(w, p) ?? gatherSpot(ctx, p));
-  if (w.pioneer?.order && p.id === w.pioneer.id && behavior === 'WORK' && !p.carry) followOrder(w, p, ctx);
+  if (p.camp && (away || behavior !== 'SLEEP')) leaveCamp(w, p);
+  else if (!away && behavior === 'SLEEP' && !p.camp) considerCamp(w, p, ctx.minute, bedTileOf(w, p) ?? gatherSpot(ctx, p));
+  if (w.pioneer?.order && p.id === w.pioneer.id && behavior === 'WORK' && !p.carry && !away) followOrder(w, p, ctx);
   if (p.at === p.to) {
     const intent = intentOf(w, p, behavior, ctx, true);
     if (p.at === intent.tile) return intent.job ? runJob(w, p) : settle(w, p, intent);
@@ -303,7 +305,7 @@ function fillHealers(elders, adults, taken, quota, adultRoom) {
 
 /** แบ่งอาชีพทุกเช้า (งานประจำเช้าใน step.js) : คนประจำอาคารผลิตตาม slots ก่อน (คนเดิมอยู่ต่อ · ว่างเติมด้วย skill สูงสุด) แล้วผู้ใหญ่ที่เหลือ → builder / forager / carrier / null (ว่างงาน = ทำได้ทั้งก่อสร้างและขน) · เด็กและผู้สูงอายุ null */
 export function assignRoles(w) {
-  const adults = w.people.filter((p) => isAdult(w, p)), elders = w.people.filter((p) => lifeStageOf(w, p) === 'elder'), taken = new Map();
+  const adults = w.people.filter((p) => isAdult(w, p) && !onTrip(w, p)), elders = w.people.filter((p) => lifeStageOf(w, p) === 'elder'), taken = new Map();
   const mine = reserveOrder(w, adults, taken);
   fillStaff(w, adults, elders, taken);   // อาหารใกล้หมด : ช่างและยามไปหาอาหารก่อน
   const q = quotas(w, adults.filter((p) => !taken.has(p.id)).length);
@@ -561,7 +563,7 @@ function legTile(w, p) {
   if (p.job.kind === 'scout') return p.job.tile;
   if (p.job.kind === 'guard') return guardTile(w, p, p.job);
   if (p.job.kind === 'gift' && p.job.leg === 1) return w.tribe.camp;
-  const j = p.job, site = siteOf(w, j.kind === 'haul' ? (j.leg === 0 ? j.from : j.to) : j.kind === 'gift' ? j.from : j.site), stand = site ? workTile(w, site) : null;
+  const j = p.job, site = j.kind === TRIP_KIND ? tripSite(w, p) : siteOf(w, j.kind === 'haul' ? (j.leg === 0 ? j.from : j.to) : j.kind === 'gift' ? j.from : j.site), stand = site ? workTile(w, site) : null;
   return stand === null ? p.at : stand;
 }
 
@@ -646,6 +648,7 @@ function runJob(w, p) {
   if (NATURE_KINDS.includes(j.kind)) return runNature(w, p, j);
   if (j.kind === 'build') return runBuild(w, p, j);
   if (STAFF_KINDS.includes(j.kind)) return runStaff(w, p, j);
+  if (j.kind === TRIP_KIND) return runTrip(w, p, laborPerTick(w, p), behaviorOf(w, p) === 'SLEEP');
   if (j.kind === 'guard') return runGuard(p);
   if (j.kind === 'scout') return runScout(p, j);
   if (j.kind === GARDEN_KIND) return runGarden(w, p, j);
@@ -701,6 +704,7 @@ export function removePerson(w, personId, cause = null) {
 function syncJob(w, p, behavior) {
   const j = p.job;
   if (!j) return;
+  if (j.kind === TRIP_KIND) { if (!onTrip(w, p)) endJob(p); return; }
   if (j.kind === GARDEN_KIND) { if (!mayGarden(w, p, behavior, siteOf(w, j.site))) releaseJob(w, p); return; }
   if (j.kind === 'build') {
     const site = siteOf(w, j.site);
@@ -731,7 +735,8 @@ function syncJob(w, p, behavior) {
 const GUARD_LEASH = 3, SCOUT_PAUSE = 12, SCOUT_TRIES = 8;
 const ROLE_WARRIOR = 'warrior', ROLE_SCOUT = 'scout', SHIFT_NIGHT = 'night', SHIFT_DAY = 'day', FOG_EDGE = 2;
 /** งานที่ยืนประจำจุด (ไม่ใช่งานขน) : ยามที่ป้อม · นักสำรวจที่เดินไปจุดหน้าหมอก */
-const POST_KINDS = Object.freeze(['guard', 'scout', 'garden']);
+const TRIP_KIND = 'explore';
+const POST_KINDS = Object.freeze(['guard', 'scout', 'garden', TRIP_KIND]);
 const tileOf = (w, idx) => w.map.tiles[idx];
 
 // ---------- ยามและกะ ----------

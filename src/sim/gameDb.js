@@ -448,7 +448,7 @@ export const PATH_B = Object.freeze({
     camp_up3: { cost: { wood: 8, stone: 6 } },
     camp_up4: { cost: { wood: 10, stone: 10 } },
     storehouse: { cost: { wood: 5, stone: 2 } },
-    farmstead: { stage: 1, cost: { wood: 6, stone: 2 } },
+    farmstead: { stage: 1, cost: { wood: 6, stone: 2 }, fields: { max: 7, start: 4 } },
     farm: { name: 'แปลงพืช', stage: 1 },
     pen: { stage: 1, cost: { wood: 5 } },
     quarry: { stage: 1, cost: { wood: 4 } },
@@ -472,10 +472,14 @@ export const PATH_B = Object.freeze({
   migrants: { waitDays: 2, minDay: 3, chance: 0.45, skill: 0.6, age: 24, roles: ['woodcutter', 'hunter', 'fisher', 'farmer', 'tanner', 'builder', 'forager'] },
   soil: { lossPerHarvest: 0.6, min: 0, restPerSeason: 1, warnBelow: 0.5, rotateBelow: 0.55 },
   crops: {
-    tubers: { id: 'tubers', name: 'หัวมัน', tile: 'plain', yield: 36, soilDelta: 1, minSoilMult: 0, wetTolerant: false },
-    taro: { id: 'taro', name: 'เผือก', tile: 'lowland', yield: 34, soilDelta: 1, minSoilMult: 0, wetTolerant: true },
-    beans: { id: 'beans', name: 'ถั่ว', tile: 'any', yield: 16, soilDelta: -1, minSoilMult: 0.75, wetTolerant: false },
+    tubers: { id: 'tubers', name: 'หัวมัน', tile: 'plain', yield: 36, soilDelta: 1, minSoilMult: 0, wetTolerant: false, reap: 'dig' },
+    taro: { id: 'taro', name: 'เผือก', tile: 'lowland', yield: 34, soilDelta: 1, minSoilMult: 0, wetTolerant: true, reap: 'lift' },
+    beans: { id: 'beans', name: 'ถั่ว', tile: 'any', yield: 16, soilDelta: -1, minSoilMult: 0.75, wetTolerant: false, reap: 'pick' },
   },
+  /** งานเปิดดินและลงพืช (ชั่วโมงแรงงาน) : รวมเท่าเวลาหว่านเดิม (FARM.sowHours) · reap ของพืช = วิธีเก็บ : dig ขุดหัว · lift ถอนหัว · pick เด็ดฝัก */
+  /** ขนาดไร่ของบ้านเพาะปลูก : tiles = กี่ช่องติดกันเป็นผืนเดียว · hands = ชาวไร่ที่ต้องใช้ · feeds = พอเลี้ยงราวกี่คน (วัดจากเล่น 16 วันตอนดินยังดี · ไว้บอกผู้เล่น) (เขตที่ผู้เล่นวาดเองนับตามช่อง) */
+  fieldSizes: { small: { id: 'small', tiles: 2, hands: 1, feeds: 6 }, medium: { id: 'medium', tiles: 4, hands: 1, feeds: 11 }, large: { id: 'large', tiles: 7, hands: 2, feeds: 19 } },
+  fieldWork: { hours: { plough: 5, sow: 3 } },
   cropPlans: ['staple', 'rotate'],
   pioneer: { defaultName: 'ฉัน', maxNameLen: 20, orderTimeoutDays: 0 },
   hideKeep: 6,
@@ -509,6 +513,62 @@ export const PROTO = Object.freeze({
   },
 });
 
+/** ต้นแบบเมือง ("town") : โลก Path B ที่มี w.town · เมืองเล็กที่อยู่ได้แล้ว กับซาก 4 แห่งรอบเมือง ซากละของหนึ่งชิ้นที่เปลี่ยนเมือง
+ *  sites : อาคารของโหมดนี้ (โหมดอื่นวางไม่ได้) · start = อาคารที่มีตั้งแต่เริ่ม · buildings = ชนิดที่วางได้ · ruins : item = ของที่เจอ to = อาคารที่ติดตั้ง scrap = เศษเหล็กที่แบกกลับ
+ *  trip : searchHours installHours = ชั่วโมงแรงงานรวมของทั้งทีม · team = จำนวนคน · food = เสบียงต่อคน (big dry = เมื่อมีตู้อบแห้ง)
+ *  ผลของของ : seed = แปลงโตเร็วและได้มากขึ้น · pump = น้ำพอคนมากขึ้นและมีคนมาอยู่เพิ่ม · dryer = อาหารหมดช้าลง เสบียงเบา ไปได้มากคน */
+export const TOWN = Object.freeze({
+  id: 'town', daysPerSeason: 10,
+  start: { couples: 3, adults: 6, children: 1, stock: { food: 24, wood: 12, stone: 6, herb: 2, clothes: 2 } },
+  prebuilt: ['town_home', 'town_water', 'town_kitchen', 'farmstead'],
+  buildings: ['town_home', 'town_shop', 'farmstead', 'farm', 'orchard'],
+  lot: { dist: [1, 3], gap: 2 },
+  ruinDist: [8, 11], ruinSight: 2,
+  ruins: {
+    home: { id: 'home', type: 'town_ruin_home', name: 'บ้านร้าง', item: 'seed', to: 'farmstead', scrap: 3 },
+    garage: { id: 'garage', type: 'town_ruin_garage', name: 'โรงซ่อมเก่า', item: 'pump', to: 'town_water', scrap: 4 },
+    diner: { id: 'diner', type: 'town_ruin_diner', name: 'ร้านอาหารร้าง', item: 'dryer', to: 'town_kitchen', scrap: 3 },
+    grove: { id: 'grove', type: 'town_ruin_grove', name: 'สวนส้มร้าง', item: 'citrus', to: 'farmstead', scrap: 0, dist: [4, 6], fruit: 16, digHours: 6 },
+  },
+  trip: { searchHours: 20, installHours: 4, team: 2, food: 2, teamBig: 3, foodDry: 1 },
+  /** เจอของชิ้นแรกแล้วเลือก : กลับเลย หรือค้นต่อ hours ชั่วโมงแรงงาน · luck = โอกาสเจอของเพิ่ม (loot ตามซาก · กองไว้ที่ซากให้คนขนมาเก็บ) · hurt = โอกาสเจ็บ 1 คน เสีย hp · ไม่เลือกภายใน waitHours = กลับ */
+  deeper: { hours: 10, waitHours: 3, luck: 0.7, hurt: 0.35, hp: 35, loot: { home: ['clothes', 3], garage: ['tools', 2], diner: ['food', 12] } },
+  /** สวนส้ม : ปลูกครั้งเดียวเก็บทุกปี · ruins.grove.fruit = ผลที่เก็บกลับได้ถ้าเลือกกินก่อน (ครั้งเดียว) digHours = ชั่วโมงแรงงานไปขุดกล้ารอบสอง
+   *  sizes : tiles = ช่อง (ช่องละ perTile ต้น) hands = ชาวไร่ที่เพิ่มจากไร่ผัก · radius = หาที่ปลูกห่างบ้านได้กี่ช่อง (ลองวงใกล้ก่อน)
+   *  hours = ชั่วโมงแรงงานต่อต้น (water = ต่อต้นต่อวัน) · growDays = วันที่ต้นกล้าโตจนให้ผลได้ (รดน้ำครบ) · dry = โตกี่ส่วนเมื่อไม่มีคนรดน้ำ
+   *  season = ระยะของต้นที่โตแล้วตามฤดู · frost : คลุมต้นเล็กตั้งแต่วันที่ coverDay ของฤดูฝน · covered = ส่วนที่ยังโตได้ในหน้าหนาว · loss = วันโตที่เสียต่อวันถ้าไม่ได้คลุม
+   *  fruit = ผลต่อต้นต่อปี (ดูแลครบ) · poor = ส่วนที่ได้เมื่อไม่ดูแลเลย · unpruned = ตัวคูณปีที่ไม่ได้ตัดแต่งกิ่ง · old = ต้นเก่าในสวนร้าง : fruit ต่อปี · prune pick = ชั่วโมงฟื้นต้นและเก็บผล · ripeDays = ฟื้นแล้วผลสุกในกี่วัน */
+  orchard: {
+    perTile: 8, radius: [3, 5, 8], sizes: { small: { id: 'small', tiles: 2, hands: 0 }, medium: { id: 'medium', tiles: 4, hands: 0 }, large: { id: 'large', tiles: 7, hands: 1 } },
+    hours: { dig: 0.5, plant: 0.4, cover: 0.2, water: 0.075, pick: 0.4, prune: 0.3 }, growDays: 26, dry: 0.5,
+    season: { spring: 'bloom', summer: 'green', rain: 'green', winter: 'ripe' }, frost: { coverDay: 8, covered: 0.5, loss: 0.8 },
+    fruit: 4, poor: 0.6, unpruned: 0.75, old: { fruit: 14, prune: 6, pick: 2, ripeDays: 4 },
+  },
+  sown: { fields: 2, growth: 2 },
+  seed: { growth: 2, yield: 1.5, boost: 2 },
+  water: { base: 8, pump: 16 }, pump: { newcomers: 3 },
+  dryer: { meals: 0.75 },
+  resources: {
+    scrap: { id: 'scrap', name: 'เศษเหล็ก', tier: 1, category: 'raw', weight: 1 },
+    seed: { id: 'seed', name: 'เมล็ดปริศนา', tier: 1, category: 'crafted', weight: 1 },
+    pump: { id: 'pump', name: 'เครื่องสูบน้ำ', tier: 1, category: 'crafted', weight: 2 },
+    dryer: { id: 'dryer', name: 'ตู้อบแห้ง', tier: 1, category: 'crafted', weight: 2 },
+    citrus: { id: 'citrus', name: 'กล้าส้ม', tier: 1, category: 'crafted', weight: 1 },
+  },
+  sites: {
+    town_home: { id: 'town_home', name: 'บ้าน', stage: 1, cost: { wood: 6, stone: 2 }, workTime: 8, biomes: ['plain', 'riverbank'], town: true, beds: 5, floodProof: true },
+    town_shop: { id: 'town_shop', name: 'โรงช่าง', stage: 1, cost: { wood: 6, stone: 4 }, workTime: 10, biomes: ['plain', 'riverbank'], town: true, floodProof: true,
+      role: 'smith', slots: 1, inputs: { scrap: 1, wood: 1 }, outputs: { tools: 1 }, cycleMin: 120, keep: { tools: 9 } },
+    town_water: { id: 'town_water', name: 'จุดน้ำ', stage: 1, cost: {}, workTime: 8, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
+    town_kitchen: { id: 'town_kitchen', name: 'ครัวรวม', stage: 1, cost: {}, workTime: 8, biomes: ['plain', 'riverbank'], town: true, auto: true, storageCap: 60, floodProof: true },
+    town_ruin_home: { id: 'town_ruin_home', name: 'บ้านร้าง', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
+    town_ruin_garage: { id: 'town_ruin_garage', name: 'โรงซ่อมเก่า', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
+    town_ruin_diner: { id: 'town_ruin_diner', name: 'ร้านอาหารร้าง', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
+    town_ruin_grove: { id: 'town_ruin_grove', name: 'สวนส้มร้าง', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true, role: 'farmer', slots: 1 },
+    orchard: { id: 'orchard', name: 'สวนส้ม', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true, role: 'farmer', slots: 1 },
+  },
+});
+
 /** อาคารที่มีเฉพาะใน Path B อ่านผ่านโปรโตไทป์ของ BUILDINGS ได้ (ไม่ใช่คีย์ของตาราง : Object.keys / hasOwn / JSON ของ BUILDINGS เท่าเดิมทุกตัว)
  *  เพราะโค้ดเส้นทาง ป่า และภาพ (map.js wildlife.js world3d.js) อ่าน BUILDINGS[site.type] ตรง ๆ กับทุก site ในโลก */
-Object.setPrototypeOf(BUILDINGS, Object.create(Object.prototype, Object.fromEntries(Object.entries({ ...PATH_B.buildings, ...PROTO.sites }).map(([id, value]) => [id, { value }]))));
+Object.setPrototypeOf(BUILDINGS, Object.create(Object.prototype, Object.fromEntries(Object.entries({ ...PATH_B.buildings, ...PROTO.sites, ...TOWN.sites }).map(([id, value]) => [id, { value }]))));

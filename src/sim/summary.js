@@ -1,11 +1,11 @@
 // summary.js — ทางอ่านโลกทางเดียวของ render / ui / บอท : buildRenderSnapshot · buildWorldSummary
 // Pure JS · import ได้เฉพาะใน src/sim · ไม่เปลี่ยนโลก · รูปของผลลัพธ์ตาม docs/settlers/DESIGN.md หัวข้อ 10
 import { BIOME_TILES, BUILDINGS, FARM, FARM_SOW, HOMES, GAME_META, HUB, LIFE_STAGES, PATH_B, POLICIES, PROTO, ROLE_GROUP, SEASONS, START, WORK_ZONE } from './gameDb.js';
-import { ageOf, bldgDef, bldgListOf, clockOf, daysPerSeasonOf, isDark, isPathB, isProto, lifeStageOf, resourceIdsOf, siteDef, stagesOf, tribeBefriendCostOf } from './state.js';
+import { ageOf, bldgDef, bldgListOf, clockOf, daysPerSeasonOf, isDark, isPathB, isProto, isTown, lifeStageOf, mealMultOf, onTrip, resourceIdsOf, siteDef, stagesOf, tribeBefriendCostOf } from './state.js';
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList } from './wildlife.js';
-import { foesOf, hoursToStorm, stormLosses, stormOn, waterShort, weatherToday } from './hazards.js';
-import { cropDef, cropPlanOf, farmTask, fieldKind, gardenAction, gardenKeepers, gardenView, hasGarden, paddyView, soilAt, soilView, zoneMask } from './fields.js';
-import { appealOf, heirRows, migrantForecast, orderTile, pioneerOf, tileGoods, tileOrder } from './life.js';
+import { coatsOn, foesOf, hoursToStorm, stormLosses, stormOn, waterShort, weatherToday } from './hazards.js';
+import { cropDef, cropPlanOf, farmTask, fieldKind, fieldSizeOf, gardenAction, gardenKeepers, gardenView, hasGarden, orchardAction, orchardView, paddyView, plotView, soilAt, soilView, zoneMask } from './fields.js';
+import { appealOf, heirRows, migrantForecast, orderTile, pioneerOf, tileGoods, tileOrder, townRuinCard, townView } from './life.js';
 import { campStartMask, reachFromStart, tilesWithin } from './map.js';
 import { blockedBy, campInfo, canPlace, isFireSite, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, roomFor, storageCapOf, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress, siteBeds } from './sites.js';
 
@@ -18,9 +18,10 @@ const hasCrossing = (w) => w.sites.some((s) => s.type === 'bridge' && isDone(s))
 /** ท่าที่ render วาด : walk | stand | sit | sleep | work:<task> */
 const POSE_OF_STATE = { walk: 'walk', sit: 'sit', sleep: 'sleep', inside: 'sleep' };
 /** ชาวไร่ที่ทำงานอยู่ที่นา (task tend) ส่งงานจริงของนาเป็น work:farm_<งาน> (fields.js farmTask) · siteOf(id) → site */
-const FARM_TASK = 'farm_';
+const FARM_TASK = 'farm_', TREE_TASK = 'tree_';
 function workOf(w, p, siteOf) {
   const site = p.task === 'tend' && p.job && siteOf ? siteOf(p.job.site) : null;
+  if (site?.tree) return TREE_TASK + (orchardAction(w, site) || 'water');
   return site && site.type === 'farm' ? FARM_TASK + farmTask(w, site) : p.task;
 }
 const poseOf = (w, p, siteOf) => (p.state === 'work' ? `work:${workOf(w, p, siteOf)}` : POSE_OF_STATE[p.state] || 'stand');
@@ -39,25 +40,32 @@ function sowOf(s) {
   return { spots, grow: Math.min(1, s.prod.growth / FARM.growDays) };
 }
 
+const treeOf = (orchard) => (orchard ? { orchard } : {});
+/** แปลงของ Path B (fields.js plotView) · อาคารอื่นและโหมดเดิม = ไม่มีคีย์นี้ */
+function plotOf(w, s) {
+  const plot = isDone(s) ? plotView(w, s) : null;
+  return plot ? { plot } : s.tree || s.ruin ? treeOf(orchardView(w, s)) : {};
+}
+
 /** ตัวฉัน (Path B) ที่ภาพต้องรู้ : id · บ้าน · ช่องเป้าของคำสั่ง (null = ไม่มี) · โลกที่ไม่มีตัวฉัน = ไม่มีคีย์นี้ */
 const pioneerSnap = (w) => ({ id: w.pioneer.id, homeId: pioneerOf(w)?.home ?? null, orderTile: orderTile(w) });
 const hasPioneer = (w) => isPathB(w) && !!w.pioneer;
 
 /** ข้อมูลที่ render ใช้วาดหนึ่งเฟรม · array ขนาดใหญ่ส่งตัวเดิม (อ่านอย่างเดียว) */
 export function buildRenderSnapshot(w) {
-  const bedTiles = new Set(w.sites.filter((s) => isDone(s) && !s.cancelled && siteDef(s).beds).map((s) => s.tile)), siteOf = siteFinder(w);
+  const bedTiles = new Set(w.sites.filter((s) => isDone(s) && !s.cancelled && siteDef(s).beds).map((s) => s.tile)), siteOf = siteFinder(w), coats = coatsOn(w);
   return {
     seed: w.seed, tick: w.tick, map: w.map, clock: publicClock(w),
-    weather: weatherToday(w), ...(isProto(w) ? { proto: true } : {}),
+    weather: weatherToday(w), ...(isPathB(w) ? { pathB: true } : {}), ...(isProto(w) || isTown(w) ? { proto: true } : {}),   // proto = หน้าต่างบ้านสว่างตามไฟ
     people: w.people.map((p) => ({
-      id: p.id, kind: lifeStageOf(w, p), role: p.role, look: p.look, at: p.at, to: p.to, t: p.moveT,
+      id: p.id, kind: lifeStageOf(w, p), role: p.role, look: p.look, sex: p.sex, ...(onTrip(w, p) ? { trip: true } : {}), ...(coats.has(p.id) ? { coat: true } : {}), at: p.at, to: p.to, t: p.moveT,
       pose: poseOf(w, p, siteOf), carry: p.carry ? { ...p.carry } : null, inside: isInside(p, bedTiles), sick: !!p.sick, torch: !!p.torch, aim: p.job && p.job.aim != null ? p.job.aim : null,
     })),
     animals: w.animals.filter((a) => w.vis[a.at] === 1 || w.vis[a.to] === 1).map((a) => ({ id: a.id, type: a.type, look: a.look, at: a.at, to: a.to, t: a.moveT, pose: a.state, carry: !!a.carry })),
     sites: w.sites.filter((s) => !s.cancelled).map((s) => ({
       id: s.id, type: s.type, ...(s.ruleset ? { ruleset: s.ruleset } : {}), tile: s.tile, face: s.face ?? null, level: s.type === START.hub ? s.level || 1 : 0, stage: s.stage, progress: progressOf(s),
       occupied: w.people.some((p) => p.home === s.id),
-      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked, ...(s.find ? { upgradeFrom: s.upgradeFrom || null } : {}), garden: gardenView(s),
+      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), ...(s.installed ? { installed: s.installed } : {}), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, ...plotOf(w, s), herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked, ...(s.find ? { upgradeFrom: s.upgradeFrom || null } : {}), garden: gardenView(s),
     })),
     wildlife: wildlifeSnapshot(w),
     camps: (w.camps || []).filter((c) => w.vis[c.tile] === 1).map((c) => ({ id: c.id, tile: c.tile, n: c.members.length })),   // แคมป์กลางคืน (เฉพาะช่องที่เห็น)
@@ -93,7 +101,7 @@ function popOf(w) {
 }
 
 /** อาหารที่หมู่บ้านกินต่อวัน (หน่วย food = ผู้ใหญ่ 1 คน 1 วัน) */
-const foodPerDay = (w) => w.people.reduce((sum, p) => sum + LIFE_STAGES[lifeStageOf(w, p)].mealsPerDay, 0);
+const foodPerDay = (w) => w.people.reduce((sum, p) => sum + LIFE_STAGES[lifeStageOf(w, p)].mealsPerDay, 0) * mealMultOf(w);
 
 function bedsOf(w) {
   const total = w.sites.filter(isDone).reduce((sum, s) => sum + (siteDef(s).beds || 0), 0);
@@ -135,7 +143,7 @@ export function stageGoalRows(w) {
 
 /** อาคารที่วางได้ตามด่านปัจจุบัน (ไม่นับถ้ำเริ่มต้นที่ผู้เล่นสร้างเองไม่ได้ · ก่อนที่พักหลังแรกเสร็จ เหลือเฉพาะที่พักด่านแรก) */
 /** บ้านเป็นงานของชาวบ้าน (HOMES.playerPlaces ปิด) : ผู้เล่นวางอาคารที่มีเตียงไม่ได้ */
-const selfBuiltType = (id) => !HOMES.playerPlaces && !!BUILDINGS[id]?.beds;
+const selfBuiltType = (id) => !HOMES.playerPlaces && !!BUILDINGS[id]?.beds && !BUILDINGS[id].town;
 const unlockedOf = (w) => bldgListOf(w).filter((b) => b.stage <= w.stage && !b.auto && !lockedByShelter(w, b.id) && !selfBuiltType(b.id)).map((b) => b.id);
 
 /** ศัตรูที่อยู่ในโลกตอนนี้ [{ type, n }] (คนป่านับเมื่อเป็นศัตรู) เรียงตามชื่อชนิด */
@@ -266,7 +274,7 @@ export function buildWorldSummary(w) {
   const clock = publicClock(w), stock = stockOf(w), pop = popOf(w), need = foodPerDay(w);
   const stages = stagesOf(w), stageDef = stages.find((s) => s.id === w.stage) || stages[stages.length - 1];
   return {
-    ruleset: w.ruleset || 'legacy', ...(isProto(w) ? { proto: protoView(w) } : {}), clock, policy: w.policy, pop, stock,
+    ruleset: w.ruleset || 'legacy', ...(isProto(w) ? { proto: protoView(w) } : {}), ...(isTown(w) ? { town: townView(w) } : {}), clock, policy: w.policy, pop, stock,
     stockCap: storages(w).reduce((sum, s) => sum + storageCapOf(s), 0), camp: campView(w),
     foodDays: need > 0 ? stock.food / need : 0, beds: bedsOf(w), fire: fireOf(w),
     stage: { id: stageDef.id, name: stageDef.name, goals: goalRows(w, { year: clock.year, pop: pop.total, stock }) },
@@ -331,7 +339,7 @@ export function siteCard(w, id) {
     id: s.id, type: s.type, name: hub ? HUB.levels[(s.level || 1) - 1].name : def.name, tile: s.tile, stage: s.stage, progress: stageProgress(s),
     cost: { ...def.cost }, need: stageNeed(s), stock: { ...s.stock }, coming: { ...s.coming },
     workers: s.workers.length, blocked: blockedBy(s), cancelled: s.cancelled, done: isDone(s),
-    lit: isDone(s) && s.lit, fuel: isFireSite(s) && fireHasFuel(s), crop: isDone(s) ? s.crop : null, paddy: isDone(s) ? paddyView(w, s) : null, herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
+    lit: isDone(s) && s.lit, fuel: isFireSite(s) && fireHasFuel(s), crop: isDone(s) ? s.crop : null, paddy: isDone(s) ? paddyView(w, s) : null, ...plotOf(w, s), herd: isDone(s) ? s.herd : 0, cycle: cycleOf(s),
     zone: WORK_ZONE[s.type] ? [...(s.zone || [])] : [],   // เขตทำงาน (idx ช่อง) ของอาคารที่เลือกเขตได้ · ว่าง = ทั่วรัศมี
     waits: constructionWaits(w).filter((x) => x.site === s.id).map(({ res, n, why, building }) => ({ res, n, why, building })),   // ของที่งานก่อสร้างรอและเหตุ
     noHands: lacksHands(w, s),   // ต้องมีคนประจำแต่ไม่มีใครถืออาชีพนี้ (ผู้ใหญ่ไม่พอ)
@@ -340,14 +348,14 @@ export function siteCard(w, id) {
     house: houseCard(w, s),   // บ้าน (มีเตียง) : ครอบครัว คนอยู่ เตียง ชาวบ้านสร้างเอง ยกระดับ/ย้าย · ไม่ใช่บ้าน = null
     garden: gardenCard(w, s),   // สวนผักหลังบ้าน (บ้านจั่ว) · ไม่มีแปลง = null
     ...(isPathB(w) ? pathBCard(w, s) : {}),
-    ...(s.find ? { ruin: ruinCard(w, s) } : {}),   // ซากบ้าน (ต้นแบบ 5 วัน)
+    ...(s.find ? { ruin: ruinCard(w, s) } : {}), ...(s.ruin ? { townRuin: townRuinCard(w, s) } : {}), ...(s.installed ? { installed: s.installed } : {}),   // ซากบ้าน (ต้นแบบ 5 วัน)
   };
 }
 
 /** ส่วนของการ์ดที่มีเฉพาะ Path B : cropKind = พืชของแปลง · cropPlan = แผนปลูกของบ้านเพาะปลูก · canHelp = ตัวฉันไปช่วยที่นี่ได้ (กำลังสร้าง หรือมีงานประจำ คลัง แปลง) · helping = กำลังช่วยอยู่ */
 function pathBCard(w, s) {
   const def = siteDef(s), home = s.type === 'farmstead', works = !isDone(s) || home || !!def.role || !!def.storageCap, o = w.pioneer?.order;
-  return { cropKind: cropDef(w, s)?.id ?? null, cropPlan: home ? cropPlanOf(s) : null, canHelp: !s.cancelled && works && !!pioneerOf(w), helping: o?.kind === 'site' && o.site === s.id };
+  return { cropKind: cropDef(w, s)?.id ?? null, cropPlan: home ? cropPlanOf(s) : null, fieldSize: home && isDone(s) ? { now: fieldSizeOf(s).id, tiles: s.zone?.length || 0 } : null, orchardSize: s.orchard || null, canHelp: !s.cancelled && works && !!pioneerOf(w), helping: o?.kind === 'site' && o.site === s.id };
 }
 
 /** การ์ดช่องว่างที่ตัวฉันไปเก็บของได้ (Path B) : { tile, type, goods { wood, stone, food }, mode, reason (เหตุที่สั่งไม่ได้), ordered } · ไม่มีของให้เก็บ/โหมดเดิม = null */

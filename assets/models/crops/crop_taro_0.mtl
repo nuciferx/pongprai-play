@@ -1,0 +1,11 @@
+newmtl water
+Kd 0.3137 0.3765 0.3647
+
+newmtl mud
+Kd 0.4627 0.3765 0.3216
+
+newmtl skin
+Kd 0.8667 0.5922 0.3490
+
+newmtl shoot
+Kd 0.7373 0.8431 0.3059
