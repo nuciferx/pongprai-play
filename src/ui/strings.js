@@ -1,5 +1,5 @@
 // strings.js — ข้อความทั้งหมดที่ผู้เล่นเห็น (ภาษาไทย) · ที่เดียวของโปรเจกต์
-import { PROTO, TOWN } from '../sim/gameDb.js';
+import { PROTO, SUBURB, TOWN } from '../sim/gameDb.js';
 
 export const TITLE = 'พงไพร';
 
@@ -163,6 +163,8 @@ export const REASON_TEXT = {
   no_land: 'รอบบ้านไม่มีที่ดินว่างพอจะขยายไร่',
   no_choice: 'ทีมไม่ได้รอคำตอบอยู่แล้ว',
   team_out: 'มีทีมออกไปอยู่ รอให้กลับมาก่อน',
+  hands_full: 'มือเต็มทุกคนแล้ว ถือเพิ่มไม่ไหว',
+  no_road: 'ถนนหมดแค่นี้ ไม่มีทางไปต่อแล้ว',
   ruin_done: 'ซากนี้ค้นหมดแล้ว',
   few_hands: 'ผู้ใหญ่ที่แข็งแรงมีไม่พอ',
   no_ration: 'เสบียงในคลังไม่พอ',
@@ -485,6 +487,11 @@ export const CHRONICLE_UI = {
     orchard_bloom: () => 'ส้มออกดอกขาวทั้งต้น',
     orchard_pick: () => 'เก็บส้มสุกเข้าเมือง',
     town_install: (e, x) => `ติดตั้ง${x.res(e.item)}ที่${x.building(e.building)} · ${TOWN_UI.items[e.item].now}`,
+    sub_depart: (e) => (e.kind ? `ทีม ${e.size} คนออกไปค้น${SUB_UI.kind(e.kind)}ที่ชานเมืองเก่า` : `ทีม ${e.size} คนเดินตามถนนเก่าเข้าไปในหมอก`),
+    sub_open: (e) => `ตามถนนเก่าไปเจอ${SUB_UI.kinds(e.kinds)}`,
+    sub_found: (e, x) => `ค้น${SUB_UI.kind(e.kind)} ได้${x.res(e.res)} ${e.n}`,
+    sub_deep: (e, x) => `ค้นลึกใน${SUB_UI.kind(e.kind)} ${e.n ? `ได้${x.res(e.res)}เพิ่ม ${e.n}` : 'ไม่ได้อะไรเพิ่ม'}${e.hurt == null ? '' : ` ${x.person(e.hurt)}บาดเจ็บ`}`,
+    sub_home: (e, x) => SUB_UI.home(e.loads.map((l) => `${x.res(l.res)} ${l.n}`).join(' ')),
     ruin_plan: (e) => PROTO_UI.log[e.act](PROTO_UI.find(e.find)),
     ruin_repaired: (e) => PROTO_UI.log.repaired(PROTO_UI.find(e.find)),
     ruin_stripped: (e) => PROTO_UI.log.stripped(PROTO_UI.find(e.find)),
@@ -500,7 +507,7 @@ export const CHRONICLE_UI = {
   },
   /** เหตุการณ์ร้าย = สีเตือน · เหตุการณ์ดี = สีเขียว · ที่เหลือสีปกติ */
   bad: ['death', 'pioneer_fallen', 'flood', 'wildlife', 'tribe_hostile', 'raid', 'theft', 'escaped', 'livestock_lost', 'orchard_frost'],
-  good: ['grove_fruit', 'orchard_plant', 'orchard_bloom', 'orchard_pick', 'town_found', 'town_install', 'ruin_repaired', 'ruin_stripped', 'stage', 'pioneer_start', 'pioneer_heir', 'shelter', 'birth', 'migrate', 'home_grow', 'camp_up', 'befriend', 'recovered', 'slain', 'ore_found', 'ore_sign'],
+  good: ['sub_open', 'sub_found', 'sub_home', 'grove_fruit', 'orchard_plant', 'orchard_bloom', 'orchard_pick', 'town_found', 'town_install', 'ruin_repaired', 'ruin_stripped', 'stage', 'pioneer_start', 'pioneer_heir', 'shelter', 'birth', 'migrate', 'home_grow', 'camp_up', 'befriend', 'recovered', 'slain', 'ore_found', 'ore_sign'],
   unknownEvent: 'เหตุการณ์ที่ไม่รู้จัก',
 };
 
@@ -520,7 +527,7 @@ export const START_UI = {
   worldLabel: 'โลกที่จะเล่น',
   /** โลกที่เลือกได้ตอนเริ่มใหม่ : คีย์ = ช่องเซฟ (SLOTS ใน app.js) · pioneer = มีช่องตั้งชื่อตัวฉัน */
   worlds: {
-    town: { name: 'เมืองกับซาก 4 แห่ง', hint: 'ตัวทดลองใหม่ ราว 10–15 นาที · ส่งทีมไปค้นซาก เอาของกลับมาทำให้เมืองดีขึ้น' },
+    town: { name: 'เมืองกับซาก 4 แห่ง', hint: 'ตัวทดลองใหม่ ราว 10–15 นาที · ส่งทีมไปค้นซาก แล้วตามถนนเก่าเข้าไปในหมอก' },
     five: { name: '5 วันก่อนพายุ', hint: 'ต้นแบบสั้น ราว 12 นาที · ซ่อมหรือรื้อซากบ้านให้ทันพายุหนาวคืนที่ 5' },
     classic: { name: 'หุบเขาเดิม', hint: '48×48 ช่อง · เริ่มที่จุดกลางหุบเขาทันที' },
     big: { name: 'หุบเขาใหญ่ 5×', hint: '108×108 ช่อง · เลือกจุดตั้งแคมป์เอง' },
@@ -603,6 +610,9 @@ export const PIONEER_UI = {
   openCard: 'แตะเพื่อเปิดการ์ดของตัวฉัน',
   follow: 'ตามฉัน',
   followOn: 'กำลังตาม',
+  povOn: 'มุมตัวเอง',
+  povOff: 'มุมสูง',
+  povTip: 'มองจากหลังตัวฉัน ลากเพื่อหันดูรอบ ๆ · กดอีกครั้งกลับมุมสูง (แป้น V)',
   followTip: 'กล้องเดินตามตัวฉัน · เลื่อนแผนที่เองเมื่อไรก็หยุดตาม',
   free: 'ปล่อยอิสระ',
   freeTip: 'ยกเลิกงานที่สั่ง แล้วทำงานตามที่หมู่บ้านต้องการ',
@@ -699,6 +709,7 @@ export const TOWN_UI = {
   intro: [
     'คุณกับคนอีก 6 คนมีเมืองเล็ก ๆ ที่พออยู่ได้ มีไฟ น้ำ ครัว และแปลงผัก',
     'รอบเมืองมีซาก 4 แห่ง ข้างในยังมีของเก่าที่ใช้ได้ แตะซากแล้วส่งทีมไปค้นได้',
+    'มีถนนเก่าสายหนึ่งหายเข้าไปในหมอก ตรงนั้นมีป้ายทางปักอยู่ ยังไม่มีใครรู้ว่าถนนไปถึงไหน',
     'ในเมืองสร้างบ้านและโรงช่างเพิ่มได้จากปุ่มสร้าง จะทำอะไรก่อนก็ได้',
   ],
   introGo: 'เริ่มเล่น',
@@ -762,6 +773,66 @@ export const TOWN_UI = {
   endTitle: 'ได้ของครบทุกซากแล้ว',
   endBody: (day, people) => `วันที่ ${day} · ในเมืองมี ${people} คน`,
   endGap: (hours) => `หลังติดตั้งชิ้นแรก คุณส่งทีมถัดไปภายใน ${hours} ชั่วโมงในเกม`,
-  endAsk: 'ตัวทดลองจบตรงนี้ ถ้ามีซากที่ไกลกว่านี้ อยากไปต่อไหม',
+  endAsk: 'ยังมีถนนเก่าที่หายเข้าไปในหมอก ลองส่งทีมตามไปดูสิ',
+  endAskDone: 'ถนนเก่าก็ไปจนสุดทางแล้ว เมืองนี้เป็นของคุณ',
   endGo: 'เล่นเมืองนี้ต่อ',
+};
+
+// ====================== ชานเมืองเก่า : ตามถนนเก่าเข้าหมอก แล้วเลือกทีละก้าว (SUBURB · docs/settlers/SUBURB.md) ======================
+/** ความคืบหน้าต่อท้ายข้อความ · ยังเป็นศูนย์หรือไม่มีค่า = ไม่แสดง */
+const donePct = (v) => (v > 0 ? ` ${Math.floor(v * 100)}%` : '');
+export const SUB_UI = {
+  kind: (id) => SUBURB.kinds[id]?.name ?? '',
+  /** รายชื่ออาคาร : ชนิดซ้ำรวมเป็นจำนวนหลัง */
+  kinds: (ids) => [...new Set(ids)].map((id) => { const n = ids.filter((x) => x === id).length; return SUB_UI.kind(id) + (n > 1 ? ` ${n} หลัง` : ''); }).join(' กับ'),
+  /** หลังที่ซ้ำชนิดกันเรียกตามลำดับที่เจอ */
+  nth: (name, n) => `${name}หลังที่ ${n}`,
+  leadTitle: (road) => (road ? 'ถนนเก่า' : 'ถนนยังไปต่อ'),
+  leadNote: (road) => (road ? 'ป้ายทางเก่ายังปักอยู่ ถนนหายเข้าไปในหมอก ไม่มีใครรู้ว่าไปถึงไหน' : 'ที่เคยไปถึงยังไม่สุดทาง ถนนยังทอดต่อเข้าไปในหมอก'),
+  go: 'ส่งทีมไปดู',
+  search: 'ส่งทีมไปค้น',
+  likely: 'น่าจะมี',
+  hours: 'เวลาค้น', hoursN: (h) => `ราว ${h} ชั่วโมง`,
+  got: (item, n) => `ได้${item} ${n} จากที่นี่`,
+  doneNote: 'ค้นแล้ว ไม่เหลืออะไรให้เก็บ',
+  states: { ruin: 'ยังไม่ได้ค้น', team: 'ทีมอยู่ที่นี่', done: 'ค้นแล้ว' },
+  /** ราวเหล็กตรงถนนทรุด : รื้อเอาเหล็ก ไม่ใช่ค้นบ้าน */
+  strip: { states: { ruin: 'ยังไม่ได้รื้อ', team: 'ทีมอยู่ที่นี่', done: 'รื้อแล้ว' }, go: 'ส่งทีมไปรื้อ', hours: 'เวลารื้อ', get: 'จะได้', done: 'รื้อไปหมดแล้ว เหลือแต่ตอเสา',
+    seen: 'ดินถล่มจนถนนขาด แต่ยังเดินข้ามได้ ริมทางเหลือราวเหล็กเก่าที่รื้อเอาไปใช้ได้', pick: 'รื้อราวเหล็ก', note: (item, n, h) => `ได้${item} ${n} แน่นอน · ราว ${h} ชั่วโมง · ใช้มือหนึ่งคน` },
+  head: 'ตามถนนเก่า (แตะเพื่อไปดู)',
+  leadRow: (road) => (road ? 'ถนนเก่าในหมอก' : 'ถนนช่วงต่อไป'),
+  leadState: 'ยังไม่มีใครไป',
+  walkRoad: 'ไปดูถนนเก่า',
+  walkOn: 'ไปดูถนนช่วงต่อไป',
+  /** ทีมทำอะไรอยู่ : t = summary.town.team (sub) · name = ชื่อหลังที่ทีมอยู่หรือกำลังไป */
+  team: (t, name) => ({
+    walk: () => `ทีมกำลังเดินไป${name || 'ตามถนนเก่า'}${donePct(t.progress)}`,
+    search: () => `ทีมกำลัง${t.kind === 'rail' ? 'รื้อ' : 'ค้น'}${name}${donePct(t.progress)}`,
+    deep: () => `ทีมกำลังค้นลึกใน${name}${donePct(t.progress)}`,
+    back: () => `ทีมกำลังกลับบ้าน${donePct(t.progress)}`,
+    ask: () => 'ทีมรอคุณตัดสินใจ',
+  })[t.doing]?.() ?? '',
+  choose: 'เลือกทางต่อ',
+  home: (items) => (items ? `ทีมกลับถึงบ้าน ได้ ${items}` : 'ทีมกลับถึงบ้าน มือเปล่า'),
+  // ---------- หน้าเลือกตอนทีมรอ ----------
+  askTitle: { sub_slump: 'ถนนทรุดขวางหน้า', sub_open: 'เจออาคารเก่าในหมอก', sub_found: 'ค้นเจอของแล้ว', sub_deep: 'ค้นลึกเสร็จแล้ว', none: 'ทีมรอคุณอยู่' },
+  seen: (names) => `สองข้างถนนมี${names}`,
+  foundIn: (name) => `จาก${name}`,
+  deepMore: (item, n) => `ได้${item}เพิ่ม ${n}`,
+  deepNone: 'ข้างในว่างเปล่า ไม่ได้อะไรเพิ่ม',
+  deepHurt: (name) => `พื้นผุพังลงมา ${name}บาดเจ็บ`,
+  deepSafe: 'ทุกคนปลอดภัย',
+  carrying: 'แบกอยู่',
+  nothing: 'ยังไม่ได้อะไร',
+  free: (n) => (n ? `มือว่าง ${n} คน` : 'มือเต็มทุกคน'),
+  full: 'ค้นหลังใหม่ไม่ได้แล้ว เอาของกลับบ้านก่อนดีกว่า',
+  toSite: (name) => `ค้น${name}`,
+  toSiteNote: (items) => `น่าจะมี ${items}`,
+  deep: (name) => `ค้นลึกใน${name}`,
+  deepNote: (luck, hurt) => `โอกาสได้เพิ่ม ${luck}% · โอกาสมีคนเจ็บ ${hurt}%`,
+  on: 'ไปต่อ',
+  onNote: 'ตามถนนเข้าไปในหมอก',
+  back: 'กลับบ้าน',
+  backNote: (has) => (has ? 'เอาของไปเข้าคลัง' : 'มือเปล่า แต่รู้ทางแล้ว'),
+  wait: (h) => `ถ้าไม่เลือกใน ${h} ชั่วโมง ทีมจะกลับบ้านเอง`,
 };

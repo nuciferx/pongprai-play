@@ -24,6 +24,7 @@ export const MODEL_OF = Object.freeze({
   cistern: 'bldg_58_cistern',
   [PROTO.ruin]: 'bldg_59_ruin_house_a', [PROTO.home]: 'bldg_61_ruin_home_a', [PROTO.bare]: 'bldg_63_ruin_bare',
   town_home: 'bldg_61_ruin_home_a', town_water: 'bldg_64_town_water', town_kitchen: 'bldg_65_town_kitchen', town_shop: 'bldg_66_town_shop',
+  sub_clinic: 'bldg_74_sub_clinic', sub_shop: 'bldg_75_sub_shop',
   town_ruin_home: 'bldg_59_ruin_house_a', town_ruin_garage: 'bldg_67_ruin_garage', town_ruin_diner: 'bldg_68_ruin_diner', town_ruin_grove: 'bldg_72_ruin_grove',
 });
 /** ของมีค่าจากซาก (ต้นแบบเมือง) → โมเดลใน buildings.json : คนแบก ตั้งข้างอาคารที่ติดตั้ง และหมุนดูในหน้าของที่เจอ */
@@ -83,7 +84,9 @@ function gable(w, d, h, hex, at) {
 }
 
 // ====================== ตัวแทนที่ยังไม่มีโมเดล ======================
+const shopBox = () => [box(.84,.58,.63,COLOR.rock,[0,0,0]),box(.91,.1,.84,COLOR.clay,[0,.58,0])];
 const placeholders = {
+  sub_clinic: shopBox, sub_shop: shopBox,
   camp_pile: () => [cyl(0.4, 0.025, COLOR.soil, [0, 0, 0], 7)],   // กองของติดตัว = ลานดินเหยียบ (ของวางเป็นกองตาม stock แยกต่างหาก)
   campfire: () => [cyl(0.32, 0.05, COLOR.rock, [0, 0, 0])],
   tent: () => [cone(0.7, 1.0, COLOR.straw, [0, 0, 0]), box(0.26, 0.46, 0.06, COLOR.dark, [0, 0, 0.5])],
@@ -161,7 +164,7 @@ function heightScale(stage, progress) {
 function placeholderGeometry(site) {
   const parts = placeholders[site.type] || placeholders.hut, g = merge(parts());
   if (site.stage === STAGE.framing || site.stage === STAGE.finishing) g.scale(1, heightScale(site.stage, site.progress), 1);
-  return site.damaged ? dull(g) : g;
+  return site.damaged || site.searched ? dull(g) : g;
 }
 
 /** ชนิดนี้เป็นกองไฟ (ใช้ createCampfire แทน mesh) เมื่อก่อสร้างเสร็จ */
@@ -254,7 +257,7 @@ export function siteGeometry(site, models, rel = null, probe = null) {
   const model = models && models[modelNameOf(site)];
   if (!model) return placeholderGeometry(site);
   const building = site.stage === STAGE.framing || site.stage === STAGE.finishing;
-  const g = modelGeometry(model, { yScale: building ? heightScale(site.stage, site.progress) : 1, timber: site.stage === STAGE.framing, damaged: site.damaged, skip: glowSkip(site.type) });
+  const g = modelGeometry(model, { yScale: building ? heightScale(site.stage, site.progress) : 1, timber: site.stage === STAGE.framing, damaged: site.damaged || site.searched, skip: glowSkip(site.type) });
   const plot = site.garden && models[GARDEN_LOOK.model];
   const extra = [...(plot ? [gardenGeometry(site.garden, plot, gardenSide(probe))] : []), ...installedGeometry(site, models)];
   return extra.length ? merge([g, ...extra]) : g;
@@ -359,7 +362,7 @@ export function createOrchard(scene) {
 
 const plotKey = (p) => (p ? `${p.joins}${p.worn || p.tilled ? 'b' : 'w'}` : '');
 /** กุญแจสร้างใหม่ : id / ขั้น / progress ปัดเป็นขั้นหยาบ / เสียหาย / โมเดลโหลดเสร็จ / ขั้นของแปลงผัก / ระดับ / ชนิดพืช */
-export const siteKey = (site, loaded) => `${site.id}|${site.type}|${site.upgradeFrom || ''}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}|${site.field || ''}|${site.installed || ''}|${plotKey(site.plot || site.orchard)}`;
+export const siteKey = (site, loaded) => `${site.id}|${site.type}|${site.upgradeFrom || ''}|${site.stage}|${Math.round(site.progress * 10)}|${site.damaged ? 1 : 0}|${loaded ? 1 : 0}|${site.sow ? 1 : 0}|${gardenKey(site.garden)}|${site.level || 0}|${site.field || ''}|${site.installed || ''}|${plotKey(site.plot || site.orchard)}|${site.front ?? ""}|${site.searched ? 1 : 0}`;
 
 /** ของที่ติดตั้งแล้วข้างอาคาร · ไม่มี = [] */
 function installedGeometry(site, models) {
@@ -893,4 +896,103 @@ export function viewItem(canvas, item) {
   }
   st.raf = requestAnimationFrame(draw);
   return () => { st.dead = true; cancelAnimationFrame(st.raf); st.mesh?.geometry.dispose(); st.mesh?.material.dispose(); renderer.dispose(); renderer.forceContextLoss(); };
+}
+
+// ซากยานพาหนะและเสาไฟชิดขอบถนน เว้นกลางช่องสำหรับทีมสำรวจ
+const STREET = Object.freeze({ car:'bldg_76_sub_car', bus:'bldg_79_sub_bus', lamp:'bldg_77_sub_lamp', sign:'bldg_78_sub_sign', grass:['#90AA43','#557437','#709336'] });
+export function streetSign(models) {
+  const geo = modelGeometry(models[STREET.sign], {}), color = geo.attributes.color;
+  for (let i = 0; i < color.count; i++) if (color.getX(i) > .9) color.setXYZ(i, 1.85, 1.26, .06);   // แผ่นป้ายสีขาวเป็นเหลืองสด ให้เด่นที่สุดริมหมอก
+  return geo;
+}
+export function streetFurniture(edges, models, center, height) {
+  const parts = [];
+  for (const { t,k,yaw } of edges) {
+    const [cx,cz] = center(t), rnd = salt => tileHash(t.x,t.y,salt), side = rnd(173)<.5 ? -1 : 1;
+    const spot = (x,z) => [x,height(t,x,z)+.014,z], at = (r,d) => spot(cx+r*Math.cos(yaw)+d*Math.sin(yaw), cz-r*Math.sin(yaw)+d*Math.cos(yaw));
+    const place = (name,r,d,angle) => parts.push(modelGeometry(models[name],{}).rotateY(angle).translate(...at(r,d)));
+    if (k%3===0) place(k===3 ? STREET.bus : STREET.car,side*.394,.09,yaw+(rnd(94)-.5)*.41);
+    if (k%2===0) place(STREET.lamp,-side*.68,-.32,yaw+(side<0 ? Math.PI : 0));
+    for (let i=0;i<8;i++) {
+      parts.push(cone(.064+rnd(i)*.094,.12+rnd(37+i)*.21,STREET.grass[i%3],at((i%2 ? 1 : -1)*(.52+rnd(9+i)*.22),1.39*(rnd(i+22)-.5)),5));
+    }
+  }
+  return merge(parts);
+}
+
+// ====================== ถนนทรุด : ถนนเก่าข้ามเนิน = ดินถล่มเป็นทางลาด · จุดที่มีราวเหล็กบนทางราบ = หลุมดินกลางถนน ======================
+/** lip = ขอบเนินห่างกลางช่องบน (สัดส่วนของระยะถึงช่องถัดไป) · half = ครึ่งความกว้างทาง · reach = ห่างแนวกลางไม่เกินนี้ถือว่าอยู่บนทางลาด · flare = เชิงดินผายออก [น้อยสุด, บวกสุ่ม] · cuts = หั่นตามยาวกี่ท่อน · flat = ครึ่งความยาวหลุมบนทางราบ · rail = [สูง, หนา, แผ่นสูง] · stub = ตอเสาหลังรื้อ */
+const SLUMP = Object.freeze({ lip: 0.28, half: 0.5, reach: 0.7, flare: [0.22, 0.34], cuts: 5, flat: 0.72, rail: [0.34, 0.05, 0.11], stub: 0.07, post: 0.065, posts: 5,
+  dirt: ['#7A5636', '#8A6440', '#6B4A2E'], edge: ['#5E6B34', '#6F5A34'], slab: ['#55585C', '#63666A'], rust: ['#A65A32', '#8C4A2C'], iron: '#6E5A4E' });
+/** จุดถนนทรุดที่เห็นแล้วทุกจุด : [{ a, b : ปลายบน ปลายล่าง [x, y, z], flat, rail : มีราวเหล็ก, seed }] · slump = ช่องที่มีราวเหล็ก · height(t, x, z) = ความสูงพื้น */
+export function roadSlumps(tiles, visible, center, height, slump) {
+  const out = [], mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k), at = (t, x, z) => [x, height(t, x, z), z];
+  tiles.forEach((p, i) => {
+    const q = tiles[i + 1];
+    if (!q || p.h === q.h || !visible(p.idx) || !visible(q.idx)) return;
+    const [hi, lo] = p.h > q.h ? [p, q] : [q, p];
+    out.push({ a: at(hi, ...mix(center(hi), center(lo), SLUMP.lip)), b: at(lo, ...center(lo)), flat: false, rail: lo.idx === slump && !out.some((s) => s.rail), seed: lo.idx });
+  });
+  const k = tiles.findIndex((t) => t.idx === slump), t = tiles[k];
+  if (!t || !visible(slump) || out.some((s) => s.rail)) return out;
+  const [x, z] = center(t), from = center(tiles[k - 1] || t), to = center(tiles[k + 1] || t), yaw = Math.atan2(to[0] - from[0], to[1] - from[1]), dx = Math.sin(yaw) * SLUMP.flat, dz = Math.cos(yaw) * SLUMP.flat;
+  return [...out, { a: at(t, x - dx, z - dz), b: at(t, x + dx, z + dz), flat: true, rail: true, seed: t.idx }];
+}
+/** ที่จุด (x, z) : y = ความสูงทางลาด (ทางราบหรือนอกจุดทรุด = null) · torn = ยางมะตอยแตกหาย */
+export function slumpAt(slumps, x, z) {
+  for (const { a, b, flat } of slumps) {
+    const dx = b[0] - a[0], dz = b[2] - a[2], k = ((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz), d = Math.hypot(a[0] + dx * k - x, a[2] + dz * k - z);
+    if (k > -0.02 && k < 1.02 && d < SLUMP.reach) return { y: flat ? null : a[1] + (b[1] - a[1]) * k, torn: true };
+  }
+  return { y: null, torn: false };
+}
+/** คานจากจุด p ถึง q กว้าง w สูง h */
+function beam(p, q, w, h, hex) {
+  const flat = Math.hypot(q[0] - p[0], q[2] - p[2]), g = new BoxGeometry(w, h, Math.hypot(flat, q[1] - p[1]) + w).rotateX(-Math.atan2(q[1] - p[1], flat));
+  return piece(g, hex, [0, 1, 2].map((i) => (p[i] + q[i]) / 2), Math.atan2(q[0] - p[0], q[2] - p[2]));
+}
+function quad(a, b, c, d, hex) {
+  const up = (c[0] - a[0]) * (b[2] - d[2]) - (c[2] - a[2]) * (b[0] - d[0]) > 0, g = new BufferGeometry();   // หงายขึ้นเสมอ
+  g.setAttribute('position', new Float32BufferAttribute((up ? [a, b, c, a, c, d] : [a, c, b, a, d, c]).flat(), 3));
+  return piece(g, hex);
+}
+/** ผิวดินของจุดทรุด : หน้าตัดแต่ละท่อน = เชิงซ้าย ไหล่ซ้าย ไหล่ขวา เชิงขวา */
+function slumpDirt({ flat }, rnd, at, ground) {
+  const S = SLUMP, rows = Array.from({ length: S.cuts + 1 }, (_, i) => {
+    const k = i / S.cuts, wide = flat ? Math.sin(Math.PI * (0.1 + 0.8 * k)) * (0.9 + rnd(i) * 0.25) : 1;
+    const foot = (s) => { const p = at(k, s * wide * (S.half + (flat ? 0.1 : S.flare[0] + rnd(i * 2 + (s > 0)) * S.flare[1]))); return [p[0], flat ? p[1] + 0.006 : Math.min(p[1], ground(p[0], p[2])) - 0.03, p[2]]; };
+    const top = (s) => { const p = at(k, s * wide * S.half * (flat ? 0.62 : 1)); return [p[0], p[1] + (flat ? 0.011 : 0.004), p[2]]; };
+    return [foot(-1), top(-1), top(1), foot(1)];
+  });
+  return rows.slice(1).flatMap((r, i) => [0, 1, 2].map((j) => quad(rows[i][j], rows[i][j + 1], r[j + 1], r[j], j === 1 ? S.dirt[(i + (flat ? 2 : 0)) % 3] : flat ? S.dirt[i % 2] : S.edge[(i + j) % 2])));
+}
+/** แผ่นยางมะตอยแตกเอียงค้างริมทาง */
+function slumpSlabs(rnd, at) {
+  return [[0.12, -0.42], [0.35, 0.46], [0.62, -0.5], [0.86, 0.4], [0.5, 0.56]].map(([k, s], i) => {
+    const g = new BoxGeometry(0.2 + rnd(i + 20) * 0.16, 0.05, 0.17 + rnd(i + 30) * 0.12).rotateZ((rnd(i + 40) - 0.5) * 0.7).rotateX((rnd(i + 50) - 0.5) * 0.7), p = at(k, s);
+    return piece(g, SLUMP.slab[i % 2], [p[0], p[1] + 0.05, p[2]], rnd(i + 60) * 3);
+  });
+}
+const slumpRnd = ({ seed }) => (k) => tileHash(seed, k, 83), railSide = (rnd) => (rnd(70) < 0.5 ? -1 : 1);
+/** ที่ยืนของคนรื้อราว : ริมราวด้านใน หันหน้าเข้าราว · nth = คนที่เท่าไรที่อยู่ตรงนั้น */
+export function railStand(slump, nth) {
+  const { a, b } = slump, yaw = Math.atan2(b[0] - a[0], b[2] - a[2]), side = railSide(slumpRnd(slump)), s = side * SLUMP.half * 0.66, k = nth % 2 ? 0.28 : 0.72;
+  return { x: a[0] + (b[0] - a[0]) * k + Math.cos(yaw) * s, z: a[2] + (b[2] - a[2]) * k - Math.sin(yaw) * s, face: yaw + (side * Math.PI) / 2 };
+}
+/** ราวเหล็กสนิมคดข้างเดียว · รื้อแล้ว = เหลือตอเสา */
+function slumpRail(rnd, at, stripped) {
+  const S = SLUMP, [tall, thick, plate] = S.rail, n = S.posts - 1, side = railSide(rnd), out = [];
+  const spots = Array.from({ length: S.posts }, (_, i) => { const bend = Math.sin((Math.PI * i) / n); return { foot: at(-0.12 + (1.24 * i) / n, side * (S.half + 0.14 + bend * 0.07)), drop: bend * (0.06 + rnd(71) * 0.08) }; });
+  spots.forEach(({ foot: [x, y, z], drop }, i) => {
+    out.push(box(S.post, stripped ? S.stub : tall - drop, S.post, S.iron, [x, y - 0.02, z]));
+    const next = spots[i + 1];
+    if (next && !stripped) out.push(beam([x, y + tall - drop - plate / 2, z], [next.foot[0], next.foot[1] + tall - next.drop - plate / 2, next.foot[2]], thick, plate, S.rust[i % 2]));
+  });
+  return out;
+}
+/** โครงจุดทรุดหนึ่งจุด · ground(x, z) = ความสูงพื้นจริง · stripped = รื้อราวไปแล้ว */
+export function slumpGeometry(slump, ground, stripped) {
+  const { a, b, flat, rail } = slump, yaw = Math.atan2(b[0] - a[0], b[2] - a[2]), rnd = slumpRnd(slump);
+  const at = (k, s) => { const x = a[0] + (b[0] - a[0]) * k + Math.cos(yaw) * s, z = a[2] + (b[2] - a[2]) * k - Math.sin(yaw) * s; return [x, k < 0 || k > 1 || flat ? ground(x, z) : a[1] + (b[1] - a[1]) * k, z]; };
+  return merge([...slumpDirt(slump, rnd, at, ground), ...slumpSlabs(rnd, at), ...(rail ? slumpRail(rnd, at, stripped) : [])]);
 }

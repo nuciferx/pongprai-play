@@ -3,13 +3,14 @@
 import { BUILD, DAILY_PHASES, GAME_META, PATH_B, PEN } from '../sim/gameDb.js';
 import { createWorld, deserialize, isPathB, isProto, isTown, realSecPerDayOf, serialize } from '../sim/state.js';
 import { command, stepTick } from '../sim/step.js';
+import { hexDist } from '../sim/map.js';
 import { buildRenderSnapshot, buildWorldSummary, tileCard } from '../sim/summary.js';
 import { createIsoView } from '../render/isoMap.js';
 import { createWorld3dView } from '../render/world3d.js';
 import { viewItem } from '../render/buildings3d.js';
 import { createHud } from './hud.js';
 import { createBuildMenu, createCampPicker } from './buildMenu.js';
-import { createModal, createSiteSheet, showChronicle, showExtinct, showHeir, showProtoEnd, showProtoIntro, showRename, showResource, showStagePass, showStart, showTownDeep, showTownEnd, showTownFound, showTownIntro } from './modal.js';
+import { createModal, createSiteSheet, showChronicle, showExtinct, showHeir, showProtoEnd, showProtoIntro, showRename, showResource, showStagePass, showStart, showSubAsk, showTownDeep, showTownEnd, showTownFound, showTownIntro } from './modal.js';
 import { setHostileTribe, setPlaceOverlay } from '../render/entities.js';
 import { REASON_TEXT, REASON_UNKNOWN, TITLE, UI } from './strings.js';
 
@@ -41,7 +42,7 @@ const LOOP = { maxFrameSec: 0.25, maxStepsPerFrame: 12 };
 /** ฤดูที่ลดความเร็วให้เองตอนเริ่ม (โลกหลังล่ม) : หน้าแล้งและหน้าหนาว */
 const SLOW_SEASONS = Object.freeze(['summer', 'winter']);
 
-const S = { aim: null, w: null, view: null, hud: null, modal: null, menu: null, picker: null, sheet: null, button: BUTTON_PRIMARY, speed: 1, resume: 1, acc: 0, last: 0, snap: null, sum: null, snapTick: -1, shownPasses: 0, extinctShown: false, townEnd: false, installs: 0, persist: false, follow: false, savedDawn: -1, savedAt: 0, savedTick: -1, seen: { guest: null, foe: false, season: null } };
+const S = { aim: null, w: null, view: null, hud: null, modal: null, menu: null, picker: null, sheet: null, button: BUTTON_PRIMARY, speed: 1, resume: 1, acc: 0, last: 0, snap: null, sum: null, snapTick: -1, shownPasses: 0, extinctShown: false, townEnd: false, installs: 0, asked: null, persist: false, follow: false, savedDawn: -1, savedAt: 0, savedTick: -1, seen: { guest: null, foe: false, season: null } };
 
 const params = new URLSearchParams(location.search);
 /** สุ่มด้วยเวลาเครื่อง (การสุ่มนอก sim ที่ยอมได้ ใช้ก่อนสร้างโลกเท่านั้น) */
@@ -239,14 +240,32 @@ function townNotices() {
     S.installs = installs.length;
     const site = S.snap.sites.find((s) => s.id === installs.at(-1).site);
     if (S.speed > 1) setSpeed(1);
-    if (site && !S.menu.isPlacing()) S.view.flyToTile?.(site.tile, PROTO_ZOOM);
+    if (site && !S.pov && !S.menu.isPlacing()) S.view.flyToTile?.(site.tile, PROTO_ZOOM);
   }
   if (!t.done || S.townEnd || S.w.tick - installs.at(-1).tick < TOWN_END_TICKS) return false;
   S.townEnd = true;
   const first = t.log.find((x) => x.type === 'install'), next = t.log.find((x) => x.type === 'depart' && x.tick >= first.tick);
-  const info = { day: Math.floor(S.w.tick / GAME_META.ticksPerDay) + 1, people: S.sum.pop.total, gap: next ? Math.max(1, Math.round(((next.tick - first.tick) * GAME_META.minutesPerTick) / 60)) : null, items: installs.map((h) => h.item) };
+  const info = { day: Math.floor(S.w.tick / GAME_META.ticksPerDay) + 1, people: S.sum.pop.total, gap: next ? Math.max(1, Math.round(((next.tick - first.tick) * GAME_META.minutesPerTick) / 60)) : null, items: installs.map((h) => h.item), road: !!t.suburb?.lead };
   openPage((done) => showTownEnd(S.modal, info, done));
   return true;
+}
+
+/** ทีมชานเมืองกำลังรอเลือกอยู่จริงไหม (เหตุการณ์เก่าที่เลยไปแล้วไม่นับ) */
+const subWaiting = () => S.sum.town?.team?.sub && S.sum.town.team.doing === 'ask';
+const SUB_ASK_TYPES = Object.freeze(['sub_slump', 'sub_open', 'sub_found', 'sub_deep']);
+const lastSubAsk = () => S.sum.history.findLast((h) => SUB_ASK_TYPES.includes(h.type)) ?? null;
+const askKey = (entry) => (entry ? `${entry.tick}:${entry.type}` : '');
+/** หน้าเลือกของทีมชานเมือง : เปิดเองครั้งเดียวต่อเหตุการณ์ · เปิดซ้ำได้จากแถบใต้นาฬิกาและการ์ด · ปิดโดยไม่เลือก = ยังไม่สั่งอะไร เดินต่อที่ ×1 ให้กลับมาเลือกทัน */
+function openSubAsk() {
+  snapshot();
+  if (!subWaiting() || S.modal.isOpen()) return;
+  const entry = lastSubAsk(), fresh = S.asked !== askKey(entry), seen = fresh && S.sum.town.suburb.lots.find((x) => (entry?.type === 'sub_slump' ? x.id === entry.site : entry?.type === 'sub_open' && x.part === entry.part));
+  if (seen && !S.pov && !S.menu.isPlacing()) goToTile(seen.tile);   // เพิ่งเปิดช่วงถนน : พากล้องไปดูอาคารที่เจอ
+  S.sheet.hide();
+  let chosen = false;
+  const choose = (to) => { const r = run({ type: 'trip_choice', to }); chosen = r.ok; return r.ok ? '' : REASON_TEXT[r.reason] || REASON_UNKNOWN; };
+  S.asked = askKey(entry);
+  openPage((done) => showSubAsk(S.modal, S.sum, entry, choose, () => { done(); if (!chosen && S.speed > 1) setSpeed(1); }));
 }
 
 /** หน้าที่ค้างอยู่ : ผ่านด่านที่ยังไม่เคยแสดงทีละหน้า · แล้วสูญพันธุ์ (คนหมด) หรือเลือกผู้สืบทอดเมื่อตัวฉันจากไป · เรียกเมื่อ tick เปลี่ยนและหลังปิดหน้า */
@@ -258,6 +277,8 @@ function showNotices() {
     const entry = passes[S.shownPasses++];
     if (entry.type === 'town_deep') return openPage((done) => showTownDeep(S.modal, entry, done));
     openPage((done) => (entry.type === 'town_found' ? showTownFound(S.modal, entry, viewItem, (deep) => { command(S.w, { type: 'trip_choice', deep }); S.snapTick = -1; }, done) : showStagePass(S.modal, entry, S.sum, done)));
+  } else if (subWaiting() && S.asked !== askKey(lastSubAsk())) {
+    openSubAsk();
   } else if (S.sum.town && townNotices()) {
     return;
   } else if (S.sum.extinct && !S.extinctShown) {
@@ -279,6 +300,19 @@ function setFollow(on) {
   S.follow = on;
 }
 
+/** จอตั้งมีหน้าต่างอยู่ครึ่งล่าง : เลื่อนภาพขึ้นเท่านี้ (ส่วนของจอ) */
+const POV_SHIFT = 0.23;
+/** มุมมองตัวละคร (ทดลอง · เฉพาะภาพ 3D) : กล้องตามหลังตัวฉัน · สั่งอะไรที่พากล้องไปที่อื่นหรือเลือกช่อง = กลับมุมสูงเอง */
+function setPov(on) {
+  if (!S.view.setPov || (on && !S.sum.pioneer?.alive)) return;
+  if (on) { S.menu.cancelPlacing(); S.sheet.hide(); setFollow(true); }
+  S.view.setPov(on);
+}
+function onPovChange(on) {
+  S.pov = on;
+  document.body.classList.toggle('pov', on);
+}
+
 /** ผู้เล่นเลือกผู้สืบทอดแล้ว : คืนเหตุผลที่ปฏิเสธ · สำเร็จ = ว่าง (summary ใหม่ทันที หน้านี้จึงไม่เปิดซ้ำ) แล้วกล้องไปหาคนใหม่ */
 function pickHeir(personId, name) {
   const r = run({ type: 'pioneer_heir', personId, name });
@@ -291,6 +325,7 @@ function pickHeir(personId, name) {
 const pioneerActions = {
   onMe: () => S.sheet.showPerson(S.sum.pioneer.id),
   onFollow: () => setFollow(!S.follow),
+  onPov: () => setPov(!S.pov),
   isFollowing: () => S.follow,
   onFree: () => run({ type: 'pioneer_order', clear: true }),
   onRename: () => openPage((done) => showRename(S.modal, S.sum.pioneer.name, (name) => run({ type: 'pioneer_name', name }), done)),
@@ -311,7 +346,8 @@ function onKey(e) {
   const speed = /^[1-4]$/.test(e.key) ? GAME_META.speeds[Number(e.key)] : undefined;
   if (e.key === ' ') { e.preventDefault(); if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur(); togglePause(); }
   else if (speed !== undefined) setSpeed(speed);
-  else if (e.key === 'b' || e.key === 'B') S.menu.toggle();
+  else if (e.key === 'b' || e.key === 'B') { setPov(false); S.menu.toggle(); }
+  else if (e.key === 'v' || e.key === 'V') setPov(!S.pov);
 }
 
 function refreshPanels() {
@@ -319,23 +355,33 @@ function refreshPanels() {
   S.sheet.update();
 }
 
-/** แตะแผนที่ : โหมดเลือกช่องใช้ก่อน · แตะโดนคน = การ์ดคน · ช่องที่มี site = การ์ดอาคาร · ช่องที่มีของให้ตัวฉันเก็บ (โลกหลังล่ม) = การ์ดช่อง · ที่ว่าง = ปิดการ์ด */
+/** ป้ายทางของถนนเก่า (ต้นแบบเมือง) : แตะช่องป้าย หรือช่องติดกันกับจุดถนนทรุดที่ยังไม่มีใครไปถึง (near · เผื่อนิ้ว) */
+function isLeadTile(idx, near = false) {
+  const lead = S.sum.town?.suburb?.lead, tiles = S.w.map.tiles;
+  return !!lead && idx >= 0 && (idx === lead.tile || (near && (idx === S.snap.suburb.slump || hexDist(tiles[idx], tiles[lead.tile]) === 1)));
+}
+
+/** แตะแผนที่ : โหมดเลือกช่องใช้ก่อน · ป้ายทาง = การ์ดป้าย · แตะโดนคน = การ์ดคน · ช่องที่มี site = การ์ดอาคาร · ช่องที่มีของให้ตัวฉันเก็บ (โลกหลังล่ม) = การ์ดช่อง · ที่ว่าง = ปิดการ์ด */
 function onTile(tile) {
   if (S.button !== BUTTON_PRIMARY) return;
   if (isPicking()) return S.picker.handleTile(tile);
   if (tile.idx >= 0 && S.menu.handleTile(tile)) return;
+  snapshot();
+  if (isLeadTile(tile.idx)) return S.sheet.showLead();
   if (tile.person !== null && tile.person !== undefined) return S.sheet.showPerson(tile.person);
   const site = snapshot().sites.find((s) => s.tile === tile.idx);
   if (site) S.sheet.show(site.id);
+  else if (isLeadTile(tile.idx, true)) S.sheet.showLead();
   else if (tileCard(S.w, tile.idx)) S.sheet.showTile(tile.idx);
   else S.sheet.hide();
 }
 
-/** แตะชื่อบ้านในเมนู : พากล้องไปแล้วเปิดการ์ดของบ้านนั้นเลย */
+/** แตะชื่อบ้านหรือป้ายทางในเมนู : พากล้องไปแล้วเปิดการ์ดเลย */
 function showHouse(idx) {
   S.view.focusTile(idx);
   const site = snapshot().sites.find((s) => s.tile === idx);
   if (site) S.sheet.show(site.id);
+  else if (isLeadTile(idx)) S.sheet.showLead();
 }
 
 /** ?build=<id>[&pick=x,y] : เปิดลิ้นชักสร้างพร้อมเลือกอาคาร (ใช้ถ่ายภาพ) */
@@ -421,7 +467,8 @@ function frame(now) {
   if (S.view.setZoneSite) S.view.setZoneSite(S.sheet.shownSite());   // เส้นเขตทำงานแสดงเฉพาะอาคารที่เปิดการ์ดอยู่
   S.view.render(snap, Math.min(1, S.acc / tickSecOf(S.w)), moving ? dt * S.speed : 0);
   if (S.aim !== null) { S.view.flyToTile?.(S.aim, isTown(S.w) ? TOWN_ZOOM : PROTO_ZOOM); S.aim = null; }
-  S.hud.update(snap, S.sum, S.speed, S.follow);
+  S.view.setPovShift?.(S.modal.isOpen() && window.innerWidth < window.innerHeight ? POV_SHIFT : 0);
+  S.hud.update(snap, S.sum, S.speed, S.follow, S.view.setPov ? !!S.pov : null);
   setHostileTribe(S.sum.threats.some((t) => t.type === 'tribe'));
   if (before !== S.snapTick) { refreshPanels(); autoSlow(); showNotices(); autosave(); }
   requestAnimationFrame(frame);
@@ -476,14 +523,15 @@ function begin(w, preview, saved = false) {
   S.resume = S.speed || 1;
   S.view = (isView3d() ? createWorld3dView : createIsoView)(document.getElementById(MOUNT.map));
   S.view.onFollowChange?.((id) => { S.follow = id !== null && id !== undefined; S.sheet?.update(); });
+  S.view.onPovChange?.(onPovChange);
   if (isProto(w) || isTown(w)) S.aim = w.map.start.idx;   // เฟรมแรกพากล้องเข้าใกล้หมู่บ้านร้าง
   if (preview) { previewWorld(); previewNotice(); }
   if (saved || params.has('explore')) skipSeen();
-  const hudActions = { ...pioneerActions, onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onHouse: showHouse, onPolicy: (id) => run({ type: 'policy', id }), onExpand: (on) => run({ type: 'expand', on }), onChronicle: () => showChronicle(S.modal, S.sum, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onMigrants: (accept) => run({ type: 'migrants', accept }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0, S.sum) };
+  const hudActions = { ...pioneerActions, onSpeed: setSpeed, onFocus: (idx) => S.view.focusTile(idx), onHouse: showHouse, onChoose: openSubAsk, onPolicy: (id) => run({ type: 'policy', id }), onExpand: (on) => run({ type: 'expand', on }), onChronicle: () => showChronicle(S.modal, S.sum, S.persist ? exportSave : null), onGift: () => run({ type: 'gift' }), onMigrants: (accept) => run({ type: 'migrants', accept }), onBuild: (id) => S.menu.focus(id), onResource: (id) => showResource(S.modal, id, S.sum.stock[id] || 0, S.sum) };
   S.hud = createHud(document.getElementById(MOUNT.hud), document.getElementById(MOUNT.hudRight), document.getElementById(MOUNT.policy), hudActions);
   /** ชั้นไฮไลต์ตอนเลือกช่อง : มุมมอง 3D มีตัวรับของตัวเอง · 2D ใช้ของ entities.js */
   const deps = {
-    getWorld: () => S.w, getSnapshot: snapshot, run, ...pioneerActions, setOverlay: S.view.setPlaceOverlay || setPlaceOverlay,
+    getWorld: () => S.w, getSnapshot: snapshot, getSummary: () => (snapshot(), S.sum), onChoose: openSubAsk, run, ...pioneerActions, setOverlay: (o) => { if (o) setPov(false); (S.view.setPlaceOverlay || setPlaceOverlay)(o); },
     editZone: (id) => { S.sheet.hide(); S.menu.editZone(id); },   // การ์ดอาคาร → โหมดแก้เขตทำงาน
     moveHome: (id) => S.menu.moveHome(id),                         // การ์ดบ้าน → โหมดเลือกช่องใหม่ของบ้าน
     goTo: (idx) => (S.view.flyToTile ? S.view.flyToTile(idx, window.innerHeight < SHORT_SCREEN.height ? SHORT_SCREEN.zoom : undefined) : S.view.focusTile(idx)),

@@ -1,7 +1,7 @@
 // camera3d.js — กล้อง Orthographic ของฉาก 3D : หมุนรอบจุดโฟกัส 360° · สลับมุมก้ม 40°/64° · ซูม · เลื่อน (ลาก/คีย์บอร์ด)
 // + แสงตามเวลา ต้นไม้บังสายตา และหมอกเช้า · จาก sim ใช้แค่ขนาดช่อง S3 · รับ element ที่จะฟังเหตุการณ์ · ส่งมุมกล้องให้ฉากผ่าน rig.camera
 import {
-  AmbientLight, CircleGeometry, Color, DataTexture, DirectionalLight, HemisphereLight, InstancedMesh, Matrix4, MeshBasicMaterial, OrthographicCamera, Quaternion, RGBAFormat, Vector3,
+  AmbientLight, BackSide, CircleGeometry, Color, DataTexture, DirectionalLight, Float32BufferAttribute, Fog, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, Quaternion, RGBAFormat, SphereGeometry, Vector3,
 } from '../../vendor/three.module.js';
 import { S3 } from '../sim/map.js';
 
@@ -19,6 +19,7 @@ const PAN_KEYS = Object.freeze([KEYS.up, KEYS.down, KEYS.left, KEYS.right]);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 function stopFollow(st) {
+  setPov(st, false);
   if (!st.follow && st.personId == null) return;
   st.follow = st.personId = null;
   st.followCb?.(null);
@@ -33,6 +34,7 @@ function startFollow(st) {
 
 /** เลื่อนโฟกัสบนพื้นตามทิศกล้อง : right/forward เป็นหน่วยโลก */
 function panBy(st, right, forward) {
+  if (st.pov) return;
   stopFollow(st);
   st.overview = false;
   st.flight = null;
@@ -66,7 +68,7 @@ function stepFocus(st, dt, aspect) {
   if (st.overview) return fitValley(st, aspect);
   const f = st.follow || st.flight;
   if (f) {
-    const k = 1 - Math.exp(-CAM.flightSpeed * dt);
+    const k = st.pov ? povStep(st, f, dt) : 1 - Math.exp(-CAM.flightSpeed * dt);
     st.fx += (f.x - st.fx) * k;
     st.fz += (f.z - st.fz) * k;
     if (st.flight) st.zoom *= (f.zoom / st.zoom) ** k;
@@ -80,6 +82,7 @@ function stepFocus(st, dt, aspect) {
 
 /** รัศมีโลกที่อาจอยู่ในจอ รวมส่วนที่ยื่นเข้ามาจากด้านบนเมื่อมองเฉียง */
 export function viewRadius(st, aspect) {
+  if (st.pov) return POV.shadow;
   const half = CAM.viewHalf / st.zoom, tilt = st.tilt * RAD, b = st.bounds;
   const rise = Math.max(Math.abs((b.maxY ?? 0) - st.fy), Math.abs((b.minY ?? 0) - st.fy));
   const width = Math.max(st.fx - b.minX, b.maxX - st.fx) + 2, depth = Math.max(st.fz - b.minZ, b.maxZ - st.fz) + 2;
@@ -105,6 +108,7 @@ export function resizeViewport(canvas, renderer, shadow, crisp) {
 /** เลื่อนตามการลากบนจอ dx,dy พิกเซล */
 function panPixels(el, st, dx, dy) {
   if (!dx && !dy) return;
+  if (st.pov) return lookAround(st, dx, dy);
   const upp = (2 * CAM.viewHalf) / st.zoom / el.clientHeight;
   panBy(st, -dx * upp, (dy * upp) / Math.sin(st.tilt * RAD));
 }
@@ -120,10 +124,12 @@ function bindMouse(el, st) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY;
     if (drag.pan) panPixels(el, st, dx, dy);
+    else if (st.pov) lookAround(st, dx, dy);
     else st.yaw -= dx * CAM.yawDragDeg;
   });
   el.addEventListener('wheel', (e) => {
     e.preventDefault();
+    if (st.pov) return povReach(st, e.deltaY < 0 ? CAM.wheelStep : 1 / CAM.wheelStep);
     st.flight = null;
     st.overview = false;
     st.zoom = clamp(st.zoom * (e.deltaY < 0 ? CAM.wheelStep : 1 / CAM.wheelStep), CAM.zoomMin, CAM.zoomMax);
@@ -157,6 +163,7 @@ function bindTouch(el, st) {
     if (pts.size === 1) return panPixels(el, st, dx, dy);
     if (pts.size !== 2 || !g.prev) return;
     const cur = twoFinger(pts);
+    if (st.pov) { povReach(st, cur.d / Math.max(1, g.prev.d)); g.prev = cur; return; }
     st.zoom = clamp(st.zoom * (cur.d / Math.max(1, g.prev.d)), CAM.zoomMin, CAM.zoomMax);
     st.yaw += (cur.ang - g.prev.ang) / RAD;
     panPixels(el, st, cur.x - g.prev.x, cur.y - g.prev.y);
@@ -167,7 +174,7 @@ function bindTouch(el, st) {
 function bindKeys(st, held) {
   window.addEventListener('keydown', (e) => {
     if (e.target?.matches?.('input, textarea, select')) return;
-    if (PAN_KEYS.includes(e.code)) stopFollow(st);
+    if (PAN_KEYS.includes(e.code) && !st.pov) stopFollow(st);
     if (e.code === KEYS.tilt && !e.repeat) st.tiltIdx = (st.tiltIdx + 1) % CAM.tilts.length;
     held.add(e.code);
   });
@@ -188,12 +195,101 @@ function stepKeys(st, held, dt) {
   if (Math.abs(goal - st.tilt) < 0.05) st.tilt = goal;
 }
 
+// ====================== มุมมองตัวละคร (ทดลอง) ======================
+/** กล้องตามหลังคนที่ตามอยู่ · back/up/aim = ระยะหลัง สูงเหนือเท้า และจุดที่มอง (หน่วยโลก) · body = กลางลำตัว ใช้เช็กว่าอาคารบังไหม · inside = ระยะตอนอยู่ในบ้าน · tight/dodge = กล้องถูกบังจนเหลือเท่านี้ให้ลองอ้อมมุมเหล่านี้ · hold = วินาทีที่ค้างมุมหลังผู้เล่นหันเอง
+ *  fog = เริ่มจาง/จางสุด · sky = สีฟ้าด้านบนเทียบสีแสงฟ้า · shadow = รัศมีเงา · เปิดแล้ว st.yaw คือทิศจากคนไปกล้องเหมือนเดิม */
+const POV = Object.freeze({
+  fov: 60, near: 0.05, far: 130, back: 1.9, backMin: 0.9, backMax: 5, aim: 0.62, body: 0.38, pitch: 14, pitchMin: 2, pitchMax: 55, tight: 1.1, dodge: Object.freeze([40, -40, 80, -80, 130, -130, 180]), inside: 4.2, insidePitch: 28,
+  turn: 2.4, hold: 3, still: 0.0015, chase: 14, clear: 0.28, wall: 0.2, ease: 6, dragDeg: 0.3, shadow: 18,
+  fog: Object.freeze([9, 46]), sky: Object.freeze([0.36, 0.6, 0.86]), haze: 0.3, under: 0.6, skyR: 90,
+});
+const secs = () => performance.now() / 1000;
+
+/** เข้า = จำมุมเดิมไว้ · ออก = คืนซูมและทิศเดิม */
+function setPov(st, on) {
+  if (!!on === st.pov) return;
+  if (on) {
+    st.before = { zoom: st.overview ? st.normalZoom : st.zoom, yaw: st.yaw };
+    Object.assign(st, { pov: true, overview: false, flight: null, zoom: st.normalZoom, snapTo: true, lookedAt: -1e9, pitch: POV.pitch, reach: st.back });
+  } else Object.assign(st, { pov: false, ...st.before });
+  st.povCb?.(st.pov);
+}
+
+function lookAround(st, dx, dy) {
+  st.yaw -= dx * POV.dragDeg;
+  st.pitch = clamp(st.pitch + dy * POV.dragDeg, POV.pitchMin, POV.pitchMax);
+  st.lookedAt = secs();
+}
+function povReach(st, k) { st.back = clamp(st.back / k, POV.backMin, POV.backMax); }
+
+/** หันกล้องไปอยู่หลังคนตามทิศที่เดินจริง แล้วคืนสัดส่วนที่จุดมองขยับเฟรมนี้ */
+function povStep(st, f, dt) {
+  if (st.snapTo) { st.snapTo = false; st.fy = st.heightAt(f.x, f.z); st.from = { ...f }; return 1; }
+  const dx = f.x - st.from.x, dz = f.z - st.from.z;
+  st.from = { x: f.x, z: f.z };
+  if (Math.hypot(dx, dz) > POV.still && secs() - st.lookedAt > POV.hold) {
+    const turn = (((Math.atan2(-dx, -dz) / RAD - st.yaw) % 360) + 540) % 360 - 180;
+    st.yaw += turn * (1 - Math.exp(-POV.turn * dt));
+    st.pitch += (POV.pitch - st.pitch) * (1 - Math.exp(-POV.turn * dt));
+  }
+  return 1 - Math.exp(-POV.chase * dt);
+}
+
+const povAim = new Vector3(), povEye = new Vector3(), povBody = new Vector3();
+/** วางกล้องหลังคน : มีอาคารขวาง = ขยับเข้าใกล้ทันที (ถอยกลับช้า ๆ) · ไม่มุดดิน */
+function applyPov(cam, st, aspect, dt) {
+  const t = (st.inside ? Math.max(st.pitch, POV.insidePitch) : st.pitch) * RAD, y = st.yaw * RAD, back = st.inside ? Math.max(st.back, POV.inside) : st.back;
+  povAim.set(st.fx, st.fy + POV.aim, st.fz);
+  povBody.set(st.fx, st.fy + POV.body, st.fz);
+  const eyeAt = (d) => povEye.set(Math.sin(y) * Math.cos(t), Math.sin(t), Math.cos(y) * Math.cos(t)).multiplyScalar(d).add(povAim);
+  const room = (turn) => { const a = y + turn * RAD, c = Math.cos(t); return Math.min(back, st.blocked(povBody, povEye.set(Math.sin(a) * c, Math.sin(t), Math.cos(a) * c).multiplyScalar(back).add(povAim)) - POV.wall); };
+  const open = st.inside || !st.blocked ? back : room(0), free = Math.max(POV.wall * 2, open);
+  if (open < POV.tight && secs() - st.lookedAt > POV.hold) st.yaw += (POV.dodge.find((a) => room(a) >= POV.tight) ?? 0) * (1 - Math.exp(-POV.ease * dt));   // ชิดกำแพง : อ้อมไปด้านที่โล่ง
+  st.reach = free < st.reach ? free : st.reach + (free - st.reach) * (1 - Math.exp(-POV.ease * dt));
+  cam.position.copy(eyeAt(st.reach));
+  cam.position.y = Math.max(cam.position.y, st.heightAt(cam.position.x, cam.position.z) + POV.clear);
+  cam.aspect = aspect;
+  cam.lookAt(povAim);
+  st.shift += (st.shiftTo - st.shift) * (1 - Math.exp(-POV.ease * dt));
+  cam.setViewOffset(aspect, 1, 0, st.shift, aspect, 1);   // คำนวณ aspect ใหม่จากสองค่าแรก
+  cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+}
+
+/** ท้องฟ้าไล่สีและหมอกไกล ใช้เฉพาะมุมมองตัวละคร · สีมาจากแสงของเฟรมนั้น (หลังอากาศปรับแล้ว) */
+export function createPovSky(scene, rig) {
+  const geo = new SphereGeometry(POV.skyR, 16, 12), ys = geo.attributes.position, fog = new Fog('#FFFFFF', ...POV.fog), low = new Color(), high = new Color(), c = new Color();
+  const colors = new Float32BufferAttribute(new Float32Array(ys.count * 3), 3);
+  geo.setAttribute('color', colors);
+  const dome = new Mesh(geo, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }));
+  dome.renderOrder = -10;
+  dome.frustumCulled = dome.visible = false;
+  scene.add(dome);
+  return (lights) => {
+    const on = rig.state.pov;
+    dome.visible = on;
+    scene.fog = on ? fog : null;
+    if (!on) return;
+    const lit = Math.min(1, lights.hemi.intensity);
+    low.copy(lights.hemi.color).lerp(lights.sun.color, POV.haze).multiplyScalar(lit);
+    high.copy(lights.hemi.color).multiplyScalar(lit);
+    high.setRGB(high.r * POV.sky[0], high.g * POV.sky[1], high.b * POV.sky[2]);
+    for (let i = 0; i < ys.count; i++) { if (ys.getY(i) < -1) { colors.setXYZ(i, low.r * POV.under, low.g * POV.under, low.b * POV.under); continue; } c.copy(low).lerp(high, clamp(ys.getY(i) / POV.skyR * 1.6, 0, 1)); colors.setXYZ(i, c.r, c.g, c.b); }
+    colors.needsUpdate = true;
+    fog.color.copy(low);
+    scene.background.copy(low);
+    dome.position.copy(rig.camera.position);
+  };
+}
+
 /** followPerson เลือกคนให้ฉากป้อน follow(x,z) ทุกเฟรม · หยุดด้วย null หรือเลื่อนกล้องเอง */
 export function createCameraRig(element, opts = {}) {
   const camera = new OrthographicCamera(-1, 1, 1, -1, CAM.near, CAM.far), held = new Set();
   const tiltIdx = Math.max(0, CAM.tilts.indexOf(opts.tilt ?? CAM.tilts[0]));
   const normalZoom = opts.zoom ?? CAM.zoomDefault;
+  const pov = new PerspectiveCamera(POV.fov, 1, POV.near, POV.far);
   const st = {
+    pov: false, back: POV.back, pitch: POV.pitch, lookedAt: -1e9, snapTo: false, inside: false, before: null, shift: 0, shiftTo: 0, reach: POV.back, blocked: null,
     fx: 0, fy: 0, fz: 0, yaw: opts.yaw ?? CAM.yawDefault, tilt: CAM.tilts[tiltIdx], tiltIdx, zoom: normalZoom, normalZoom,
     heightAt: opts.heightAt ?? (() => 0), flight: null, overview: false, padding: CAM.overviewPad,
     follow: null, personId: null, followCb: null,
@@ -204,19 +300,28 @@ export function createCameraRig(element, opts = {}) {
   bindTouch(element, st);
   bindKeys(st, held);
   return {
-    camera, state: st,
-    update(dt, aspect) { stepKeys(st, held, dt); stepFocus(st, dt, aspect); applyCamera(camera, st, aspect); },
+    get camera() { return st.pov ? pov : camera; },
+    state: st,
+    update(dt, aspect) { stepKeys(st, held, dt); stepFocus(st, dt, aspect); if (st.pov) applyPov(pov, st, aspect, dt); else applyCamera(camera, st, aspect); },
+    /** มุมมองตัวละคร : ต้องกำลังตามคนอยู่ · หยุดตามเมื่อไรก็กลับมุมสูงเอง */
+    setPov(on) { if (!on || st.personId != null) setPov(st, on); },
+    /** เลื่อนภาพขึ้น k ส่วนของจอ ให้เห็นตัวละครตอนมีหน้าต่างอยู่ครึ่งล่าง */
+    setPovShift(k) { st.shiftTo = k; },
+    /** blocked(from, to) → ระยะถึงอาคารแรกที่ขวาง (Infinity = โล่ง) */
+    setBlocked(fn) { st.blocked = fn; },
     setBounds(b) { st.bounds = b; },
     onFollowChange(cb) { st.followCb = cb; },
+    onPovChange(cb) { st.povCb = cb; },
     followPerson(id) {
       if (id == null) return stopFollow(st);
       startFollow(st);
       st.personId = id;
       st.follow = null;
     },
-    follow(x, z) {
+    follow(x, z, inside = false) {
       if (x == null) return stopFollow(st);
       startFollow(st);
+      st.inside = inside;
       st.follow = { x, z };
     },
     focus(x, z) {

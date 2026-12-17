@@ -7,7 +7,7 @@ import {
   PCFShadowMap, Quaternion, Scene, Vector3, WebGLRenderer,
 } from '../../vendor/three.module.js';
 import { neighbor, tileAtPoint } from '../sim/map.js';
-import { DAY_START, NIGHT_DEFAULT, NIGHT_KINDS, addSightFade, aimSun, applyDaylight, createCameraRig, makeLights, resizeViewport } from './camera3d.js';
+import { DAY_START, NIGHT_DEFAULT, NIGHT_KINDS, addSightFade, aimSun, applyDaylight, createCameraRig, createPovSky, makeLights, resizeViewport } from './camera3d.js';
 import { CELL, CELL_BASE, MODE, TEX, createTerrainMaterial } from './textures3d.js';
 export { NIGHT_DEFAULT, NIGHT_KINDS, daylightAt } from './camera3d.js';
 
@@ -868,7 +868,7 @@ export function createTerrain3d(canvas, opts = {}) {
     geos: { tree: treeGeometry(), broad: broadGeometry(), broadLow: broadLowGeometry(), rock: rockGeometry(), stump: stumpGeometry(), log: logGeometry(), pileLog: pileLogGeometry() },
     st: { crisp: !!opts.crisp, grid: !!opts.grid, map: null, snap: null, revVis: -1, revNature: -1, clock: 0, night: NIGHT_KINDS[opts.night] ? opts.night : NIGHT_DEFAULT, terrainChunks: [], pending: new Map(), props: new Set(), forest: [], placed: new Map(), slot: new Map(), hidden: [], falling: new Map(), limbed: new Set(), gridMesh: null, aspect: 1, look: null },
   };
-  const { st } = ctx;
+  const { st } = ctx, povSky = createPovSky(scene, rig);
   includeLowBounds(ctx.geos);
   applySize(ctx);
   ctx.treeMat = ctx.propMat.clone();
@@ -900,10 +900,78 @@ export function createTerrain3d(canvas, opts = {}) {
       flushChunks(ctx);
       updateLOD(ctx);
       beforeDraw?.();
+      povSky(lights);
       aimSun(lights, rig, st.aspect);
       aimSight(ctx);
       renderer.render(scene, rig.camera);
     },
     stats() { const r = renderer.info.render; return { calls: r.calls, triangles: r.triangles, width: renderer.domElement.width, height: renderer.domElement.height }; },
   };
+}
+
+// ถนนแบ่งที่กึ่งกลางระหว่างช่อง หมอกหรือสิ่งปลูกสร้างจึงตัดออกได้ทีละครึ่งช่วง
+const ASPHALT = Object.freeze({ torn: .6, paving: ['#696D70', '#6D7174', '#666A6D'], kerb: '#B6B4A8', dash: '#E2C889', crack: '#373C3D' });
+function roadFrame(tiles, i) {
+  const t = tiles[i], a = tiles[i-1] || t, b = tiles[i+1] || t;
+  const angle = (u,v) => Math.atan2(v.px-u.px, v.py-u.py);
+  const start = angle(a, a === t ? b : t), end = angle(b === t ? a : t, b);
+  return { start, end, yaw: angle(a,b) };
+}
+
+/** ตัดแนวโค้งที่กึ่งกลางช่อง แล้วสุ่มช่องโหว่ให้ถี่ขึ้นทางฝั่งหมู่บ้าน */
+function paveTile(out, snap, tile, frame, i, wide, deck) {
+  const [cx,cz] = centerOf(tile), rnd = (k) => hash(tile.idx,k,71);
+  const width = wide ? .58 : .29 + .14 * Math.min(1,i/4);
+  const point = (u,v,h) => {
+    const a = u < 0 ? frame.start : frame.end, f = Math.abs(u), r = S3*u/2;
+    const x = cx + r*Math.sin(a) + v*((1-f)*Math.cos(frame.yaw)+f*Math.cos(a));
+    const z = cz + r*Math.cos(a) - v*((1-f)*Math.sin(frame.yaw)+f*Math.sin(a));
+    return [x,(deck(x,z).y ?? groundOn(snap,tile,x,z).y)+h,z];
+  };
+  const torn = (u) => { const [x,,z] = point(u,0,0); return deck(x,z).torn; };
+  function strip(u,v,l,r,color,h=.014,shift=0) {
+    const a=point(u,l,h), b=point(v,l+shift,h), c=point(v,r+shift,h), d=point(u,r,h);
+    out.pos.push(...a,...b,...c,...a,...c,...d);
+    const rgb = new Color(color).toArray();
+    for (let j=0;j<6;j++) out.col.push(...rgb);
+  }
+  for (let k=0;k<10;k++) {
+    const u=k/5-1, v=(k+1)/5-1, wear=rnd(k);
+    if (wear < (torn((u+v)/2) ? ASPHALT.torn : wide ? .09 : .07 + Math.max(0,3-i)*.14)) continue;
+    const edge = wide ? width : width*(.74+.26*rnd(k+17));
+    const side = rnd(k+19)>.5 ? 1 : -1;
+    const color = ASPHALT.paving[Math.floor(rnd(k+27)*3)];
+    const chip = wear>.84 ? .14 : 0;
+    // ขอบบิ่นข้างเดียว กลางถนนจึงยังต่อกัน
+    strip(u,v,-edge+(side<0 ? chip : 0),0,color);
+    strip(u,v,0,edge-(side>0 ? chip : 0),color);
+    if (k%5<3 && (wide || wear>.39)) strip(u,v,-.035,.035,ASPHALT.dash,.023);
+    if (wear>.79) {
+      const r=side*(edge-chip-.02), shift=-side*edge*.43;
+      strip(u,u+.12,r-.017,r+.017,ASPHALT.crack,.022,shift);
+      strip(u+.06,u+.12,r+shift*2-.015,r+shift*2+.015,ASPHALT.crack,.022,-shift);
+    }
+    if (!wide) continue;
+    for (const s of [-1,1]) {
+      const kerb=s*width;
+      if (rnd(k+43*s)>.08) strip(u,v-.012,kerb-.045,kerb+.045,ASPHALT.kerb,.036);
+    }
+  }
+}
+
+/** deck(x, z) = { y : ความสูงทางลาดดินถล่ม | null, torn : อยู่ในจุดถนนทรุด } */
+export function suburbPaving(snap, visible, deck) {
+  const { road,street } = snap.suburb, tiles = [...road,...street].map(i=>snap.map.tiles[i]);
+  const out = { pos:[], col:[], edges:[] };
+  tiles.forEach((t,i)=>{
+    if (!visible(t.idx)) return;
+    const frame = roadFrame(tiles,i), k = i-road.length;
+    paveTile(out,snap,t,frame,i,k>=0,deck);
+    if (k>=0) out.edges.push({ t,k,yaw:frame.end });
+  });
+  const geo = new BufferGeometry();
+  geo.setAttribute('position',new Float32BufferAttribute(out.pos,3));
+  geo.setAttribute('color',new Float32BufferAttribute(out.col,3));
+  geo.computeVertexNormals();
+  return { geo, edges:out.edges };
 }

@@ -12,7 +12,8 @@ import {
   take, workRequests, STAFF_KINDS, craftStep, operateStep, staffNeeds, urgentRoles, PREY_ROLES, preyNear,
 } from './sites.js';
 import { droughtWorkMult, fleeIntent, foesOf, giftOutstanding, giveGift, inTribeLand, menacing, pickGift, refugeTiles, returnGift, syncGift, toolMult, winterStay } from './hazards.js';
-import { campTileOf, considerCamp, leaveCamp, LOOSE_ROLES, onOrder, pioneerFallen, reserveOrder, runTrip, standFor, syncOrder, tendCamps, tileGoods, tripSite } from './life.js';
+import { campTileOf, considerCamp, leaveCamp, LOOSE_ROLES, onOrder, pioneerFallen, reserveOrder, standFor, syncOrder, tendCamps, tileGoods } from './life.js';
+import { runTrip, tripSite } from './step.js';
 import { NATURE_KINDS, isNatureRole, looseWood, natureLegTile, natureToHaul, pickNatureJob, runNatureJob, takeLooseWood } from './wildlife.js';
 import { GARDEN_KIND, mayGarden, pickGarden, runGarden, tendStep } from './fields.js';
 

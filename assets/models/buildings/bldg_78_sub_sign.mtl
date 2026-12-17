@@ -1,0 +1,14 @@
+newmtl rust
+Kd 0.6000 0.2549 0.1647
+
+newmtl leafDark
+Kd 0.1843 0.4196 0.2000
+
+newmtl moss
+Kd 0.5294 0.6745 0.2510
+
+newmtl ink
+Kd 0.1333 0.1922 0.2157
+
+newmtl gold
+Kd 1.0000 0.8078 0.1961

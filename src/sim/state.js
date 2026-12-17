@@ -2,9 +2,9 @@
 // Pure JS : 0 DOM · ตัวเลขและชื่อทั้งหมดมาจาก gameDb.js (โครงข้อมูลอธิบายใน docs/settlers/DESIGN.md หัวข้อ 3 และ 6)
 import {
   GAME_META, DAILY_PHASES, DAY_RULES, LIFE_STAGES, LIFE, START, NATURE, RESOURCES, BUILDINGS, POLICIES, STAGES, SEASONS, UNITS, BIOME_TILES,
-  HUB, OLD_GROWTH, PATH_B, PROTO, TORCH, TOWN,
+  HUB, OLD_GROWTH, PATH_B, PROTO, SUBURB, TORCH, TOWN,
 } from './gameDb.js';
-import { FOG_FRINGE, MAP, buildMap, clearRouteCache, forestDepths, findRoute, hexDist, isRim, isWalkable, moveStart, pickOreVeins, planOf, reachFromStart, tileHash, tilesWithin } from './map.js';
+import { FOG_FRINGE, MAP, buildMap, clearRouteCache, forestDepths, findRoute, hexDist, isRim, isWalkable, moveStart, neighbor, pickOreVeins, planOf, reachFromStart, tileHash, tilesWithin } from './map.js';
 import { initWildlife } from './wildlife.js';
 
 // ====================== ruleset : โหมดเดิม (ไม่มี w.ruleset) กับ Path B ======================
@@ -298,8 +298,51 @@ function placeTown(w) {
     site.ruin = kind.id;
     for (const t of tilesWithin(w.map, w.map.tiles[site.tile], TOWN.ruinSight)) w.vis[t.idx] = 1;
   });
+  w.town.suburb = planSuburb(w);
   w.shelterDone = true;   // เมืองมีบ้านแล้ว : ไม่ล็อกอาคารรอที่พัก และไม่มีหน้า "ทุกคนมีที่นอน"
   w.homesDirty = true;
+}
+
+/** ถนนตรงหนึ่งสายจากช่อง t ไปทิศ e พร้อมช่องอาคารสองข้าง : คืน { street, lots } · มีช่องที่ใช้ไม่ได้ = null · ok(t) = ช่องที่สร้างเมืองเก่าได้ */
+function streetFrom(w, t, e, ok) {
+  const street = [], step = (from, dir) => neighbor(w.map, from, (dir + 6) % 6);
+  for (let i = 0, at = t; i < SUBURB.parts * SUBURB.partTiles; i++, at = at && step(at, e)) { if (!at || !ok(at)) return null; street.push(at); }
+  const lots = SUBURB.lots.map(([i, side]) => { const dir = side ? e + 5 : e + 1; return { t: step(street[i], dir), front: (dir + 3) % 6, part: Math.floor(i / SUBURB.partTiles) }; });
+  return lots.every((l) => l.t && ok(l.t)) ? { street, lots } : null;
+}
+
+/** ป่าที่กลืนเมืองเก่า : ต้นไม้ขึ้นรอบอาคารและท้ายซอย เว้นช่องถนนและช่องอาคาร (used) · ไม่ใช่ป่าแก่ */
+function growGrove(w, { street }, used, ok) {
+  const [far, share] = SUBURB.grove;
+  for (const t of new Set(street.flatMap((s) => tilesWithin(w.map, s, far)))) {
+    if (used.has(t.idx) || street.includes(t) || !ok(t) || w.trees[t.idx] || tileHash(t.x, t.y, w.seed + 7) >= share) continue;
+    w.trees[t.idx] = tileHash(t.x, t.y, w.seed + 8) < 0.5 || street.some((s) => hexDist(s, t) === 1) ? 1 : NATURE.treesPerForestTile;
+  }
+}
+
+/** ผังชานเมืองเก่า { open (เปิดแล้วกี่ช่วง), road, street, lots : [{ tile, kind, part, front }] } · อาคารยังไม่เกิดในโลกจนทีมไปถึง (step.js openPart) เพราะอาคารที่มีอยู่เปิดหมอกรอบตัว · ไม่สุ่ม (หมุนตาม seed) · ไม่มีที่ = null */
+/** ช่องถนนทรุด : ช่องล่างของขั้นเนินแรกที่ถนนเก่าข้าม · ไม่ข้ามเนิน = ช่องราบใกล้ปลายถนน */
+function slumpTile(w, road) {
+  const [from, back] = SUBURB.slump, h = (k) => w.map.tiles[road[k]].h, k = road.findIndex((_, i) => i >= from && h(i) !== h(i - 1));
+  return k < 0 ? road.findLast((i, j) => j <= road.length - back && w.vis[i] !== 1) ?? road.at(-back) : road[h(k) < h(k - 1) ? k : k - 1];
+}
+function planSuburb(w) {
+  const hub = w.map.start, reach = reachFromStart(w), trail = new Set((w.map.trails || []).flatMap((tr) => tr.tiles)), ground = ['plain', 'lowland', 'forest'], taken = w.sites.map((s) => w.map.tiles[s.tile]);
+  const ok = (t) => ground.includes(t.type) && reach[t.idx] && !trail.has(t.idx) && !isRim(w.map, t) && taken.every((x) => hexDist(x, t) >= SUBURB.gap), rank = (t) => tileHash(t.x, t.y, w.seed);
+  const starts = tilesWithin(w.map, hub, SUBURB.dist[1]).filter((t) => hexDist(t, hub) >= SUBURB.dist[0] && ok(t)).sort((a, b) => rank(a) - rank(b) || a.idx - b.idx);
+  for (const t of starts) for (let k = 0; k < 6; k++) {
+    const plan = streetFrom(w, t, (k + w.seed) % 6, ok);
+    if (!plan || hexDist(plan.street.at(-1), hub) < hexDist(t, hub) + SUBURB.partTiles) continue;   // ถนนต้องพาออกไกลขึ้น
+    const route = findRoute(w, hub.idx, t.idx, {}), used = new Set([...plan.street.slice(1).map((x) => x.idx), ...plan.lots.map((l) => l.t.idx)]);
+    if (!route || route.some((i) => used.has(i))) continue;
+    const { order } = SUBURB, turn = w.seed % (order.length - 1), kinds = [order[0], ...order.slice(1 + turn), ...order.slice(1, 1 + turn)];
+    const suburb = { open: 0, road: route.filter((i) => i !== t.idx && hexDist(w.map.tiles[i], hub) >= SUBURB.roadFrom), street: plan.street.map((x) => x.idx), lots: plan.lots.map((l, i) => ({ tile: l.t.idx, kind: kinds[i], part: l.part, front: l.front })) };
+    for (const i of [...suburb.road, ...suburb.street]) for (const arr of [w.trees, w.oldTrees, w.oldTier, w.rocks]) arr[i] = 0;
+    Object.assign(suburb, { slump: slumpTile(w, suburb.road), slumpSeen: false });
+    growGrove(w, plan, new Set([...suburb.road, ...used]), ok);
+    return suburb;
+  }
+  return null;
 }
 
 /** โลกใหม่ : mapV 1 = หุบเขาเดิม · 2 = หุบเขาใหญ่ (size ช่องต่อด้าน) · ruleset 'path_b' = โลกหลังล่ม (ใช้ mapV 2 เสมอ) · pickStart (เฉพาะ mapV 2) = รอผู้เล่นเลือกจุดตั้งแคมป์ : ยังไม่มีคน ของ หรือสัตว์ หมอกทั้งแผนที่ เวลาไม่เดินจนคำสั่ง settle_camp */
@@ -380,6 +423,7 @@ export function deserialize(data) {
   if (startTile !== null) moveStart(w.map, startTile);
   for (const [k, Type] of Object.entries(TYPED)) w[k] = Type.from(src[k] || new Array(src.trees.length).fill(0));   // บันทึกเก่าไม่มี oldTier/oldTrees = ทุกต้นชั้น 0
   if (isPathB(w)) restorePathB(w, src);
+  if (isTown(w) && w.town.suburb === undefined) w.town.suburb = planSuburb(w);   // เซฟก่อนมีชานเมือง
   migrateAges(w);
   migrateCamp(w);
   migrateL4(w);

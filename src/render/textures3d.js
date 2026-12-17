@@ -286,7 +286,8 @@ export function createTerrainMaterial(roughness, metalness) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTex = aTex; vWuv = aWuv; vFog = aFog;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${GLSL_DEFS}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 tAlb = terrainAlbedo() * vColor.rgb;\n${TERRAIN_HOOK}\ndiffuseColor.rgb = mix(tAlb, vFog.rgb, vFog.a);`);
+      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 tAlb = terrainAlbedo() * vColor.rgb;\n${TERRAIN_HOOK}\n#ifdef USE_FOG\ndiffuseColor.rgb = tAlb;\n#else\ndiffuseColor.rgb = mix(tAlb, vFog.rgb, vFog.a);\n#endif`)
+      .replace('#include <fog_fragment>', '#include <fog_fragment>\n#ifdef USE_FOG\ngl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, vFog.a);\n#endif');   // มุมมองตัวละคร : ช่องที่ยังไม่เห็น = หมอกสีเดียวกับขอบฟ้า
   };
   material.customProgramCacheKey = () => 'terrain3d-atlas';
   return { material, setTime: (sec) => { uniforms.uTexTime.value = sec; }, dispose: () => { atlas.dispose(); material.dispose(); } };

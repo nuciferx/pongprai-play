@@ -5,7 +5,8 @@ import { ageOf, bldgDef, bldgListOf, clockOf, daysPerSeasonOf, isDark, isPathB, 
 import { forestSnapshot, mineView, wildlifeSnapshot, zoneList } from './wildlife.js';
 import { coatsOn, foesOf, hoursToStorm, stormLosses, stormOn, waterShort, weatherToday } from './hazards.js';
 import { cropDef, cropPlanOf, farmTask, fieldKind, fieldSizeOf, gardenAction, gardenKeepers, gardenView, hasGarden, orchardAction, orchardView, paddyView, plotView, soilAt, soilView, zoneMask } from './fields.js';
-import { appealOf, heirRows, migrantForecast, orderTile, pioneerOf, tileGoods, tileOrder, townRuinCard, townView } from './life.js';
+import { appealOf, heirRows, migrantForecast, orderTile, pioneerOf, tileGoods, tileOrder } from './life.js';
+import { lotCard, suburbSnap, townRuinCard, townView } from './step.js';
 import { campStartMask, reachFromStart, tilesWithin } from './map.js';
 import { blockedBy, campInfo, canPlace, isFireSite, constructionWaits, CROP, fireHasFuel, isDone, lacksHands, roomFor, storageCapOf, prospectDone, unstaffedSites, lockedByShelter, occupiedTiles, shelterReady, stageNeed, stageProgress, siteBeds } from './sites.js';
 
@@ -62,10 +63,11 @@ export function buildRenderSnapshot(w) {
       pose: poseOf(w, p, siteOf), carry: p.carry ? { ...p.carry } : null, inside: isInside(p, bedTiles), sick: !!p.sick, torch: !!p.torch, aim: p.job && p.job.aim != null ? p.job.aim : null,
     })),
     animals: w.animals.filter((a) => w.vis[a.at] === 1 || w.vis[a.to] === 1).map((a) => ({ id: a.id, type: a.type, look: a.look, at: a.at, to: a.to, t: a.moveT, pose: a.state, carry: !!a.carry })),
+    ...suburbSnap(w),   // ชานเมืองเก่า (ต้นแบบเมือง) : ถนน ป้ายทาง
     sites: w.sites.filter((s) => !s.cancelled).map((s) => ({
       id: s.id, type: s.type, ...(s.ruleset ? { ruleset: s.ruleset } : {}), tile: s.tile, face: s.face ?? null, level: s.type === START.hub ? s.level || 1 : 0, stage: s.stage, progress: progressOf(s),
       occupied: w.people.some((p) => p.home === s.id),
-      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), ...(s.installed ? { installed: s.installed } : {}), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, ...plotOf(w, s), herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked, ...(s.find ? { upgradeFrom: s.upgradeFrom || null } : {}), garden: gardenView(s),
+      need: { ...s.need }, stock: { ...s.stock }, ...mineView(w, s), ...(s.installed ? { installed: s.installed } : {}), ...(s.lot ? { front: s.lot.front, searched: !!s.searched } : {}), lit: isDone(s) && s.lit, crop: isDone(s) ? s.crop : null, sow: sowOf(s), field: s.type === 'farm' ? fieldKind(w, s) : null, paddy: isDone(s) ? paddyView(w, s) : null, ...plotOf(w, s), herd: isDone(s) ? s.herd : 0, damaged: !isDone(s) && !!s.wrecked, ...(s.find ? { upgradeFrom: s.upgradeFrom || null } : {}), garden: gardenView(s),
     })),
     wildlife: wildlifeSnapshot(w),
     camps: (w.camps || []).filter((c) => w.vis[c.tile] === 1).map((c) => ({ id: c.id, tile: c.tile, n: c.members.length })),   // แคมป์กลางคืน (เฉพาะช่องที่เห็น)
@@ -348,7 +350,7 @@ export function siteCard(w, id) {
     house: houseCard(w, s),   // บ้าน (มีเตียง) : ครอบครัว คนอยู่ เตียง ชาวบ้านสร้างเอง ยกระดับ/ย้าย · ไม่ใช่บ้าน = null
     garden: gardenCard(w, s),   // สวนผักหลังบ้าน (บ้านจั่ว) · ไม่มีแปลง = null
     ...(isPathB(w) ? pathBCard(w, s) : {}),
-    ...(s.find ? { ruin: ruinCard(w, s) } : {}), ...(s.ruin ? { townRuin: townRuinCard(w, s) } : {}), ...(s.installed ? { installed: s.installed } : {}),   // ซากบ้าน (ต้นแบบ 5 วัน)
+    ...(s.find ? { ruin: ruinCard(w, s) } : {}), ...(s.ruin ? { townRuin: townRuinCard(w, s) } : {}), ...(s.lot ? { lot: lotCard(w, s) } : {}), ...(s.installed ? { installed: s.installed } : {}),   // ซากบ้าน (ต้นแบบ 5 วัน)
   };
 }
 

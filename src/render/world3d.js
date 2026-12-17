@@ -2,11 +2,11 @@
 // { render(snap, alpha, dtWorld), resize(), focusTile(idx), onTileClick(cb), setPlaceOverlay(o) } · พื้น/ต้นไม้/เวลาวันคืนจาก terrain3d · อาคารจาก buildings3d
 // อ่านโลกผ่าน snapshot เท่านั้น · อาคารหนึ่งหลัง = mesh เดียว สร้างใหม่เฉพาะเมื่อกุญแจ site เปลี่ยน
 import { AdditiveBlending, BufferGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Raycaster, RingGeometry, Vector2 } from '../../vendor/three.module.js';
-import { BUILDINGS, GAME_META } from '../sim/gameDb.js';
+import { BUILDINGS, GAME_META, SUBURB } from '../sim/gameDb.js';
 import { S3, TILE_TYPE, hexDist, neighbor, tileAtPoint, tileHash } from '../sim/map.js';
 import { CAM, createMist } from './camera3d.js';
-import { buildGridGeometry, createTerrain3d, groundAt, groundOn } from './terrain3d.js';
-import { CROPS_URL, FLAME_WHEN, ITEM_MODEL, MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createOrchard, createPlot, createSowField, createWorkGear, fireSpot, gardenStand, isFire, isVillageFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, tickFields, windowGeometry } from './buildings3d.js';
+import { buildGridGeometry, createTerrain3d, groundAt, groundOn, suburbPaving } from './terrain3d.js';
+import { railStand, roadSlumps, slumpAt, slumpGeometry, CROPS_URL, FLAME_WHEN, ITEM_MODEL, MODELS_URL, MODEL_OF, PROPS_URL, RES_URL, campGeometry, modelGeometry, createOrchard, createPlot, createSowField, createWorkGear, fireSpot, gardenStand, isFire, isVillageFire, oreGeometry, oreKey, pileGeometry, pileKey, siteFlames, siteGeometry, siteKey, streetFurniture, streetSign, tickFields, windowGeometry } from './buildings3d.js';
 import { MODEL_SCALE, POSE, createActors, lerp, loadActorModels, mulberry32 } from './rig3d.js';
 import { SEEN, pathGeometry, wornPlazas } from './textures3d.js';
 import { createCampfire, createFlames, createWeather3d } from './weather3d.js';
@@ -166,7 +166,9 @@ function sitePose(snap, site) {
   if (site.type === 'bridge') return bridgePose(snap, tile, site.stage);
   const fit = site.face != null && WALL_FIT[site.type], wall = fit ? wallPose(snap, tile, site.face, fit) : null;
   if (wall) return wall;
-  return { x, z, y: groundAt(snap, x, z).y, yaw: 0, stretch: 1 };
+  const n = site.front == null ? null : neighbor(snap.map, tile, site.front);
+  const yaw = n ? Math.atan2(n.px - tile.px, n.py - tile.py) : 0;
+  return { x, z, y: groundAt(snap, x, z).y, yaw, stretch: 1 };
 }
 
 /** ความสูงพื้นเทียบจุดวางของ site (ให้ผืนโคลนและกอข้าวแนบพื้น) */
@@ -191,7 +193,7 @@ export function createWorld3dView(canvas) {
   /** โมเดลอาคาร + กองของ + โมเดลกองทรัพยากร (คีย์ไม่ซ้ำกัน) รวมเป็นก้อนเดียว */
   const siteModels = Promise.all([MODELS_URL, PROPS_URL, RES_URL, CROPS_URL].map((u) => fetch(u).then((r) => r.json()))).then(([b, p, r, c]) => { st.models = { ...c, ...r, ...p, ...b }; return b; }).catch((err) => console.warn('models', err));
   /** คนและสัตว์ : สร้างตัววาดเมื่อโหลดโมเดลเสร็จ (ก่อนนั้นยังไม่วาดคน) */
-  const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => deckHeight(st.decks, x, z) ?? groundAt(snap, x, z).y, flame: flames.put, sleepSpot, inTent };
+  const actorEnv = { unit: S3, hash: tileHash, ground: (snap, x, z) => deckHeight(st.decks, x, z) ?? (street?.slumps.length ? slumpAt(street.slumps, x, z).y : null) ?? groundAt(snap, x, z).y, flame: flames.put, sleepSpot, inTent };
   const poses = new Map();
   // รับตำแหน่งหลัง rig3d เกลี่ยด้วย alpha แล้ว รวมจุดยืนทำงานและที่นอนรอบไฟ
   actorEnv.onPersonPose = (id, pos) => { if (id === st.snap.pioneer?.id || id === view.rig.state.personId) poses.set(id, pos); };
@@ -207,6 +209,12 @@ export function createWorld3dView(canvas) {
     if (m) { view.scene.remove(m); m.geometry.dispose(); st.meshes.delete(id); }
     st.decks.delete(id);
   }
+
+  /** มุมมองตัวละคร : ระยะจากตัวคนถึงอาคารแรกที่ขวางกล้อง · ยิงย้อนจากกล้องเพราะอาคารมีผิวด้านนอกด้านเดียว */
+  view.rig.setBlocked((from, to) => {
+    const dir = from.clone().sub(to), far = dir.length(), hits = new Raycaster(to, dir.normalize(), 0, far).intersectObjects([...st.meshes.values()].filter((m) => m.visible), false);
+    return hits.length ? far - hits.at(-1).distance : Infinity;
+  });
 
   function putMesh(snap, site) {
     const key = siteKey(site, !!st.models), old = st.meshes.get(site.id);
@@ -343,7 +351,9 @@ export function createWorld3dView(canvas) {
   }
 
   /** ที่ยืนของชาวไร่ที่ทำงานในนา (rig3d env.fieldSpot) : นาบนช่อง tile ที่วาดอยู่ → workSpot(task) · ไม่มี = null */
-  function fieldSpot(snap, tile, task) {
+  function fieldSpot(snap, tile, task, id) {
+    const rail = tile === snap.suburb?.slump && street?.slumps.find((s) => s.rail);   // รื้อราวเหล็ก = ยืนริมราว
+    if (rail) return railStand(rail, snap.people.filter((p) => p.at === tile).findIndex((p) => p.id === id));
     if (task.startsWith(GARDEN_TASK)) return gardenSpot(snap, tile);
     const site = snap.sites.find((s) => s.tile === tile && (s.type === 'farm' || s.orchard)), f = site && st.sows.get(site.id);
     return f ? f.workSpot(task) : null;
@@ -376,7 +386,7 @@ export function createWorld3dView(canvas) {
     syncSigns(snap);
     const live = new Map();
     for (const site of snap.sites) {
-      if (isFire(site)) dropMesh(site.id); else putMesh(snap, site);
+      if (isFire(site) || site.type === SUBURB.kinds.rail.type) dropMesh(site.id); else putMesh(snap, site);
       if (isVillageFire(site)) ensureFire(snap, site);
       syncSow(snap, site);
       syncPile(snap, site);
@@ -412,6 +422,8 @@ export function createWorld3dView(canvas) {
     raycaster.setFromCamera(new Vector2(((clientX - r.left) / r.width) * 2 - 1, -(((clientY - r.top) / r.height) * 2 - 1)), view.rig.camera);
     const targets = view.terrainChunks.filter((m) => m.visible && raycaster.ray.intersectsBox(m.geometry.boundingBox));
     for (const m of st.meshes.values()) if (m.visible) targets.push(m);
+    if (street?.sign) targets.push(street.sign);
+    if (street) targets.push(...street.slides);
     const hit = raycaster.intersectObjects(targets, false)[0];
     if (!hit) return null;
     const map = st.snap.map, own = hit.object.userData.tile;
@@ -597,9 +609,54 @@ export function createWorld3dView(canvas) {
     st.mist.update(dt, st.time, minute);
   }
 
+  const SIGN_TURN = 0.45;   // ป้ายทางเอียงตามถนนได้แค่นี้ (เรเดียน) : ต้องอ่านลูกศรออกจากมุมกล้องเสมอ
+  const RAIL = SUBURB.kinds.rail.type, isRailLeft = (s) => s.type === RAIL && !s.searched;   // ราวเหล็กวาดกับถนน ไม่ใช่โมเดลอาคาร
+  let street = null;
+  function syncStreet(snap) {
+    const sub = snap.suburb;
+    const key = sub && [snap.rev.vis, snap.rev.nature, snap.sites.length, sub.road, sub.street, sub.lead, snap.sites.some(isRailLeft), !!st.models].join('|');
+    if (street && street.key === key && street.map === snap.map) return;
+    for (const mesh of street?.meshes || []) { view.scene.remove(mesh); mesh.geometry.dispose(); }
+    street = null;
+    if (!sub) return;
+    const occupied = new Set(snap.sites.filter(s => s.type !== RAIL).map(s => s.tile));
+    const visible = i => snap.vis[i] === 1 && !occupied.has(i);
+    const lead = sub.lead != null && visible(sub.lead) ? sub.lead : null;
+    const height = (t,x,z) => groundOn(snap,t,x,z).y;
+    const slumps = roadSlumps([...sub.road, ...sub.street].map(i => snap.map.tiles[i]), visible, tileCenter, height, sub.slump);   // คนเดินบนทางลาดดินถล่ม
+    street = { key, map: snap.map, meshes: [], slumps, slides: [], spots: lead == null ? [] : [{ tile: lead }] };
+    const { geo, edges } = suburbPaving(snap, visible, (x,z) => slumpAt(slumps,x,z));
+    function put(g, shadow) {
+      const mesh = new Mesh(g, view.propMat);
+      mesh.receiveShadow = true;
+      mesh.castShadow = shadow;
+      view.scene.add(mesh);
+      street.meshes.push(mesh);
+      return mesh;
+    }
+    if (geo.attributes.position.count) put(geo, false);
+    const stripped = snap.sites.some(s => s.type === RAIL && s.searched);
+    for (const s of slumps) { const m = put(slumpGeometry(s, (x,z) => groundAt(snap,x,z).y, stripped), true); if (s.rail) { m.userData.tile = sub.slump; street.slides.push(m); } }
+    if (!st.models) return;
+    if (edges.length) put(streetFurniture(edges, st.models, tileCenter, height), true);
+    if (lead == null) return;
+    const t = snap.map.tiles[lead], [x,z] = tileCenter(t);
+    street.sign = put(streetSign(st.models), true);
+    street.sign.position.set(x, height(t,x,z), z);
+    // ลูกศรบนป้ายชี้ไปช่องถัดไปของถนน พลิกด้านแทนการหมุนเกินครึ่งรอบ
+    const route = [...sub.road, ...sub.street], next = snap.map.tiles[route[route.indexOf(lead) + 1]];
+    if (next) {
+      const side = next.px < t.px ? -1 : 1;
+      street.sign.scale.x = side;
+      street.sign.rotation.y = Math.max(-SIGN_TURN, Math.min(SIGN_TURN, Math.atan2((t.py - next.py) * side, Math.abs(next.px - t.px))));
+    }
+    street.sign.userData.tile = lead;
+  }
+
   const beacons = createBeacons(view.scene);
   function syncPlace(snap) {
-    beacons.update(snap, view.rig.state.zoom, st.time);
+    if (snap.suburb || street) syncStreet(snap);
+    beacons.update(snap, view.rig.state.zoom, st.time, street?.spots, view.rig.state.pov);
     syncPaths(snap);
     syncLamps(snap);
     syncZones(snap);
@@ -680,8 +737,8 @@ export function createWorld3dView(canvas) {
     const person = me?.id == null ? null : snap.people.find((p) => p.id === me.id);
     const at = position(person);
     if (id != null) {
-      const target = id === me?.id ? at : position(snap.people.find((p) => p.id === id));
-      if (target) view.rig.follow(...target); else view.rig.followPerson(null);
+      const who = id === me?.id ? person : snap.people.find((p) => p.id === id), target = position(who);
+      if (target) view.rig.follow(...target, !!who.inside); else view.rig.followPerson(null);
     }
     if (!me && !st.rings) return;
     const rings = (st.rings ??= createPioneerRings(view.scene));
@@ -693,13 +750,13 @@ export function createWorld3dView(canvas) {
       mesh.position.set(x, actorEnv.ground(snap, x, z) + PIONEER.lift, z);
       mesh.scale.setScalar(radius);
     };
-    placeRing(rings.person, at, person?.inside ? 0.86 : 0.34);
+    placeRing(rings.person, view.rig.state.pov ? null : at, person?.inside ? 0.86 : 0.34);
     placeRing(rings.home, center(home?.tile), 0.7);
     placeRing(rings.order, center(me?.orderTile), 0.95);
   }
 
   return {
-    followPerson: view.rig.followPerson, onFollowChange: view.rig.onFollowChange,
+    followPerson: view.rig.followPerson, onFollowChange: view.rig.onFollowChange, setPov: view.rig.setPov, onPovChange: view.rig.onPovChange, setPovShift: view.rig.setPovShift,
     setOverview: (on) => view.rig.setOverview(on), flyToTile,
     render, resize: () => view.resize(), focusTile, stats: () => ({ ...view.stats(), actors: st.actors ? st.actors.count() : 0 }),
     onTileClick(cb) { st.clickCb = cb; },
@@ -731,14 +788,18 @@ function createBeacons(scene) {
   const glow = new MeshBasicMaterial({ ...base, blending: AdditiveBlending, vertexColors: true });
   const rim = new MeshBasicMaterial({ ...base, opacity: 0.96 });
   const markers = new Map();
-  function update(snap, zoom, time) {
-    const spots = snap.pickingCamp ? snap.campSpots ?? [] : [];
+  function update(snap, zoom, time, lead, pov) {
+    glow.visible = !pov;   // มุมมองตัวละคร : ลำแสงบังหน้า เหลือแค่วงที่พื้น
+    const spots = snap.pickingCamp ? snap.campSpots ?? [] : lead ?? [];
     for (const [id, m] of markers) {
       if (spots.some((s) => s.tile === id)) continue;
       scene.remove(m);
       markers.delete(id);
     }
-    glow.opacity = 0.52 + 0.14 * Math.sin(time * pulse);
+    const sign = !!lead?.length, wave = Math.sin(time * pulse);
+    glow.depthTest = rim.depthTest = sign;
+    glow.opacity = sign ? .105 + .065 * wave : .52 + .14 * wave;
+    rim.opacity = sign ? .73 + .2 * wave : .96;
     for (const { tile } of spots) {
       let m = markers.get(tile);
       if (!m) {
@@ -749,7 +810,7 @@ function createBeacons(scene) {
       }
       const t = snap.map.tiles[tile], [x, z] = tileCenter(t);
       m.position.set(x, groundOn(snap, t, x, z).y + PLACE.lift, z);
-      m.scale.setScalar(Math.min(scaleMax, Math.max(1, 0.5 / zoom)));
+      m.scale.setScalar(Math.min(scaleMax, Math.max(1, 0.5 / zoom)) * (sign ? .92 + .07 * wave : 1));
     }
   }
   return { update };
@@ -921,4 +982,3 @@ export function createWorkFx(scene) {
     },
   };
 }
-

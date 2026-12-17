@@ -566,6 +566,27 @@ export const TOWN = Object.freeze({
     town_ruin_diner: { id: 'town_ruin_diner', name: 'ร้านอาหารร้าง', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
     town_ruin_grove: { id: 'town_ruin_grove', name: 'สวนส้มร้าง', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true, role: 'farmer', slots: 1 },
     orchard: { id: 'orchard', name: 'สวนส้ม', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true, role: 'farmer', slots: 1 },
+    sub_clinic: { id: 'sub_clinic', name: 'คลินิกร้าง', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
+    sub_rail: { id: 'sub_rail', name: 'ราวเหล็กเก่า', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
+    sub_shop: { id: 'sub_shop', name: 'ร้านขายของร้าง', stage: 1, cost: {}, workTime: 0, biomes: ['plain', 'riverbank'], town: true, auto: true, floodProof: true },
+  },
+});
+
+/** ชานเมืองเก่าของต้นแบบเมือง (docs/settlers/SUBURB.md) : ถนนเก่าในหมอกไปถึงถนนตรงที่มีอาคารร้างสองข้าง เปิดทีละช่วง
+ *  dist = ปากถนนห่างกองไฟกี่ช่อง · partTiles × parts = ความยาวถนน · lots = [ช่องถนนที่อาคารตั้งข้าง ๆ, ฝั่ง 0 | 1] · order = ชนิดอาคาร (สลับตาม seed · หลังแรกเป็นบ้านเสมอ) · roadFrom = วาดถนนตั้งแต่ห่างกองไฟกี่ช่อง · grove = [ต้นไม้ขึ้นห่างถนนตรงไม่เกินกี่ช่อง, สัดส่วนช่องที่มีต้นไม้]
+ *  searchHours deepHours = ชั่วโมงแรงงานรวมของทีมต่อหลัง · luck hurt hp = ค้นลึก : โอกาสได้ของเพิ่ม โอกาสเจ็บ เลือดที่เสีย · bonus = ของเพิ่มเป็นกี่ส่วนของกองแรก · loot = [ของ, จำนวน, น้ำหนักสุ่ม]
+ *  slump = จุดถนนทรุด : [ขั้นเนินที่นับต้องห่างต้นถนนอย่างน้อยกี่ช่อง, ไม่มีเนิน = ห่างปลายถนนกี่ช่อง] · rail = ราวเหล็กตรงจุดนั้น : strip = รื้อ (ได้แน่นอน ค้นลึกไม่ได้) · hours = ชั่วโมงแรงงานรวมแทน searchHours */
+export const SUBURB = Object.freeze({
+  dist: [14, 20], parts: 3, partTiles: 3, gap: 3, sight: 2, roadFrom: 4, grove: [3, 0.55],
+  lots: [[0, 0], [2, 1], [3, 0], [5, 1], [6, 0], [8, 1], [8, 0]], order: ['home', 'shop', 'home', 'clinic', 'garage', 'home', 'diner'],
+  searchHours: 8, deepHours: 6, waitHours: 3, luck: 0.6, hurt: 0.3, hp: 30, bonus: 0.75, slump: [4, 3],
+  kinds: {
+    rail: { id: 'rail', type: 'sub_rail', name: 'ราวเหล็กเก่า', strip: true, hours: 4, loot: [['scrap', 4, 1]] },
+    home: { id: 'home', type: 'town_ruin_home', name: 'บ้านร้าง', loot: [['clothes', 3, 3], ['food', 8, 3], ['tools', 1, 2], ['herb', 2, 1]] },
+    diner: { id: 'diner', type: 'town_ruin_diner', name: 'ร้านอาหารร้าง', loot: [['food', 14, 3], ['scrap', 3, 1]] },
+    garage: { id: 'garage', type: 'town_ruin_garage', name: 'อู่ซ่อมรถร้าง', loot: [['scrap', 6, 3], ['tools', 2, 2]] },
+    clinic: { id: 'clinic', type: 'sub_clinic', name: 'คลินิกร้าง', loot: [['herb', 6, 3], ['clothes', 3, 1]] },
+    shop: { id: 'shop', type: 'sub_shop', name: 'ร้านขายของร้าง', loot: [['food', 10, 2], ['clothes', 4, 2], ['tools', 2, 1]] },
   },
 });
 

@@ -1,11 +1,11 @@
 // modal.js — หน้าต่างลอย (โครงเปิด/ปิด) + แผงการ์ดด้านขวา (แบบ ข) : การ์ดสิ่งปลูกสร้าง/อาคารผลิต และการ์ดคน
 // open(title, body) : body เป็น Node · ปิดด้วยปุ่ม ✕ · คลิกฉากหลัง · Esc จัดการที่ app.js (ปุ่มลัดอยู่ที่เดียว)
-import { BUILDINGS, GATHER, PATH_B, PEN, PROTO, RECIPES, TOWN, UNITS, WORK_ZONE } from '../sim/gameDb.js';
+import { BUILDINGS, GATHER, PATH_B, PEN, PROTO, RECIPES, SUBURB, TOWN, UNITS, WORK_ZONE } from '../sim/gameDb.js';
 import { bldgDef, clockAt, isBuildingRetired, isPathB, isProto, isTown, resDef, resourceIdsOf, stagesOf } from '../sim/state.js';
 import { icon } from '../../assets/icons/icons.js';
 import * as summary from '../sim/summary.js';
 import { VILLAGER } from '../render/isoMap.js';
-import { CHRONICLE_UI, PATH_B_UI, PERSON_UI, PIONEER_UI, PROTO_UI, REASON_TEXT, REASON_UNKNOWN, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, TITLE, TOWN_UI, UI, personName, resDescText, taskText, zoneLabel } from './strings.js';
+import { CHRONICLE_UI, PATH_B_UI, PERSON_UI, PIONEER_UI, PROTO_UI, REASON_TEXT, REASON_UNKNOWN, RES_INFO, SEASON_TEXT, SITE_UI, STAGE_UI, START_UI, SUB_UI, TITLE, TOWN_UI, UI, personName, resDescText, taskText, zoneLabel } from './strings.js';
 
 /** สร้าง element (ตัวช่วยร่วมของไฟล์ ui) */
 export function el(tag, cls, text) {
@@ -499,16 +499,108 @@ export function showTownDeep(modal, entry, onClose) {
   body.append(el('p', entry.item ? 'gold' : '', entry.item ? TOWN_UI.deepLoot(resDef(entry.item).name, entry.n) : TOWN_UI.deepNone), el('p', 'note', entry.hurt == null ? TOWN_UI.deepSafe : TOWN_UI.deepHurt(personName(entry.hurt))), pageButton(modal, TOWN_UI.deepGo));
   modal.open(TOWN_UI.deepTitle, body, onClose);
 }
-/** หน้าสรุปเมื่อได้ของครบ (ครั้งเดียว เล่นต่อได้) : gap = ชั่วโมงเกมจากติดตั้งชิ้นแรกถึงส่งทีมถัดไป (null = ไม่มี) */
-export function showTownEnd(modal, { day, people, gap, items }, onClose) {
+// ---------- ชานเมืองเก่า : การ์ดป้ายทาง การ์ดอาคาร หน้าเลือกตอนทีมรอ ----------
+/** ชื่ออาคารชานเมือง : ชนิดซ้ำกันเติมลำดับที่เจอ · lots = summary.town.suburb.lots */
+export function subName(lots, id, kind) {
+  const lot = lots.find((x) => x.id === id);
+  if (!lot) return SUB_UI.kind(kind);
+  const same = lots.filter((x) => x.kind === lot.kind), name = SUB_UI.kind(lot.kind);
+  return same.length > 1 ? SUB_UI.nth(name, same.indexOf(lot) + 1) : name;
+}
+const likelyText = (kind) => (SUBURB.kinds[kind]?.loot || []).map(([res]) => resDef(res).name).join(' · ');
+/** ราวเหล็ก = รื้อ ไม่ใช่ค้น : รู้ของที่จะได้แน่นอน [ชื่อของ, จำนวน] */
+export const isStrip = (kind) => !!SUBURB.kinds[kind]?.strip;
+const stripLoot = (kind) => { const [res, n] = SUBURB.kinds[kind].loot[0]; return [resDef(res).name, n]; };
+/** หัวการ์ดชานเมือง : ชื่อ + ปุ่มปิด */
+function subCard(title, hide) {
+  const body = el('div', 'card panel sub-card'), head = el('div', 'row between');
+  head.append(el('h3', '', title), actButton(SITE_UI.closeCard, '', hide));
+  body.append(head);
+  return body;
+}
+/** ทีมอยู่ข้างนอก : ทำอะไรอยู่ + แถบความคืบหน้า · รอเลือก = ปุ่มเปิดหน้าเลือก */
+function subTeamRows(team, lots, acts) {
+  const name = team.site === null ? '' : subName(lots, team.site, team.kind), rows = [el('div', 'note', SUB_UI.team(team, name))];
+  if (team.doing === 'ask') { const row = el('div', 'row acts'); row.append(actButton(SUB_UI.choose, '', acts.choose, 'primary')); return [...rows, row]; }
+  if (!team.progress) return rows;
+  const bar = el('div', 'bar'), fill = el('i');
+  fill.style.width = `${Math.round((team.progress || 0) * PCT)}%`;
+  bar.append(fill);
+  return [...rows, bar];
+}
+/** ระยะ คน เสบียง + ปุ่มส่งทีม + เหตุที่ยังส่งไม่ได้ */
+function sendRows(dist, plan, label, onSend) {
+  const row = el('div', 'row acts'), send = actButton(label, TOWN_UI.sendTip, onSend, 'primary');
+  send.disabled = !!plan.reason;
+  row.append(send);
+  return [kv(TOWN_UI.dist, TOWN_UI.distN(dist)), kv(TOWN_UI.crew, TOWN_UI.crewN(plan.team)), kv(TOWN_UI.ration, TOWN_UI.rationN(plan.food)), ...(plan.reason ? [el('div', 'note', REASON_TEXT[plan.reason] || REASON_UNKNOWN)] : []), row];
+}
+/** การ์ดป้ายทาง : lead = summary.town.suburb.lead */
+function leadPaint({ suburb, team }, hide, acts) {
+  const { lead, lots } = suburb, body = subCard(SUB_UI.leadTitle(lead.road), hide);
+  body.append(el('div', 'note', SUB_UI.leadNote(lead.road)), ...(team?.sub ? subTeamRows(team, lots, acts) : sendRows(lead.dist, lead.plan, SUB_UI.go, acts.scout)));
+  return body;
+}
+/** การ์ดอาคารชานเมือง : ยังไม่ค้น = น่าจะมีอะไร ปุ่มส่งทีม · ทีมอยู่ = ความคืบหน้า · ค้นแล้ว = ได้อะไรไป */
+function lotPaint(card, lots, hide, acts) {
+  const r = card.lot, body = subCard(subName(lots, r.id, r.kind), hide);
+  const here = r.team && r.team.doing !== 'back';
+  if (here) body.append(...subTeamRows(r.team, lots, acts));
+  if (r.got) body.append(el('div', 'note', SUB_UI.got(resDef(r.got.res).name, r.got.n)));
+  const T = isStrip(r.kind) ? SUB_UI.strip : null;
+  if (r.state === 'done' && !here) body.append(el('div', 'muted', T ? T.done : SUB_UI.doneNote));
+  if (r.state !== 'ruin') return body;
+  body.append(kv(T ? T.get : SUB_UI.likely, T ? stripLoot(r.kind).join(' ') : r.likely.map((id) => resDef(id).name).join(' · ')), kv(T ? T.hours : SUB_UI.hours, SUB_UI.hoursN(Math.round(r.hours / r.plan.team))), ...sendRows(r.dist, r.plan, T ? T.go : SUB_UI.search, () => acts.explore(card.id)));
+  return body;
+}
+/** ของหนึ่งกองเป็นไอคอน + ชื่อ + จำนวน */
+function loadChip({ res, n }) {
+  const chip = el('span', 'res-chip');
+  chip.append(icon(res, 22), document.createTextNode(resText(res, n)));
+  return chip;
+}
+/** เหตุการณ์ที่พามาถึงหน้าเลือก : เห็นอาคารอะไร · ได้อะไร · ค้นลึกได้เพิ่มไหม ใครเจ็บ · ไม่มีรายการ = ว่าง */
+function askNews(entry, lots, me) {
+  if (!entry) return [];
+  if (entry.type === 'sub_slump') return [el('p', '', SUB_UI.strip.seen)];
+  if (entry.type === 'sub_open') return [el('p', '', SUB_UI.seen(SUB_UI.kinds(entry.kinds)))];
+  const item = resDef(entry.res)?.name, name = subName(lots, entry.site, entry.kind);
+  if (entry.type === 'sub_found') { const top = el('p', 'ask-got gold'); top.append(icon(entry.res, 40), document.createTextNode(`${item} ${entry.n}`), el('small', 'muted', SUB_UI.foundIn(name))); return [top]; }
+  return [el('p', entry.n ? 'gold' : '', entry.n ? SUB_UI.deepMore(item, entry.n) : SUB_UI.deepNone), el('p', entry.hurt == null ? 'muted' : 'note', entry.hurt == null ? SUB_UI.deepSafe : SUB_UI.deepHurt(entry.hurt === me?.id ? me.name : personName(entry.hurt)))];
+}
+/** ทางเลือกที่ทำได้ตอนนี้ : แถวละ [{ to, label, note, primary }] · มือเต็ม = กลับบ้านขึ้นก่อนและเด่น · ไม่เต็ม = ไปต่อกับกลับบ้านเป็นแถวคู่ท้าย */
+function askChoices(team, lots) {
+  const pct = (v) => Math.round(v * PCT), full = !team.free, kindOf = (id) => lots.find((x) => x.id === id)?.kind;
+  const home = { to: 'home', label: SUB_UI.back, note: SUB_UI.backNote(team.loads.length > 0), primary: full };
+  const rest = (full ? [] : team.can.sites).map((id) => (isStrip(kindOf(id)) ? { to: id, label: SUB_UI.strip.pick, note: SUB_UI.strip.note(...stripLoot(kindOf(id)), Math.round(SUBURB.kinds[kindOf(id)].hours / team.members.length)) } : { to: id, label: SUB_UI.toSite(subName(lots, id, kindOf(id))), note: SUB_UI.toSiteNote(likelyText(kindOf(id))) }));
+  if (team.can.deep) rest.unshift({ to: 'deep', label: SUB_UI.deep(subName(lots, team.site, team.kind)), note: SUB_UI.deepNote(pct(SUBURB.luck), pct(SUBURB.hurt)) });
+  const on = team.can.on ? [{ to: 'on', label: SUB_UI.on, note: SUB_UI.onNote }] : [], rows = rest.map((c) => [c]);
+  return full ? [[home], ...rows, ...(on.length ? [on] : [])] : [...rows, [...on, home]];
+}
+/** หน้าเลือกตอนทีมชานเมืองรอ : sum = summary · entry = เหตุการณ์ sub_* ล่าสุด (ไม่มี = null) · onChoose(to) → ข้อความเหตุผลที่ทำไม่ได้ ('' = รับคำสั่งแล้ว ปิดหน้า) */
+export function showSubAsk(modal, sum, entry, onChoose, onClose) {
+  const { team, suburb: { lots } } = sum.town, body = el('div', 'page sub-ask'), bag = el('div', 'ask-bag'), list = el('div', 'ask-list'), err = el('p', 'note', '');
+  bag.append(el('span', 'muted', SUB_UI.carrying), ...(team.loads.length ? team.loads.map(loadChip) : [el('span', '', SUB_UI.nothing)]), el('b', team.free ? '' : 'gold', SUB_UI.free(team.free)));
+  const choice = (c) => {
+    const b = actButton('', '', () => { err.textContent = onChoose(c.to); if (!err.textContent) modal.close(); }, c.primary ? 'ask-btn primary' : 'ask-btn');
+    b.append(el('b', '', c.label), el('span', '', c.note));
+    return b;
+  };
+  for (const cells of askChoices(team, lots)) { const row = el('div', 'ask-row'); row.append(...cells.map(choice)); list.append(row); }
+  body.append(...askNews(entry, lots, sum.pioneer), bag, ...(team.free ? [] : [el('p', 'note', SUB_UI.full)]), list, err, el('p', 'muted', SUB_UI.wait(SUBURB.waitHours)));
+  modal.open(SUB_UI.askTitle[entry?.type ?? 'none'], body, onClose);
+}
+/** หน้าสรุปเมื่อได้ของครบ (ครั้งเดียว เล่นต่อได้) : road = ถนนเก่ายังไปไม่สุด · gap = ชั่วโมงเกมจากติดตั้งชิ้นแรกถึงส่งทีมถัดไป (null = ไม่มี) */
+export function showTownEnd(modal, { day, people, gap, items, road }, onClose) {
   const body = el('div', 'page');
   body.append(el('p', '', TOWN_UI.endBody(day, people)), ...items.map((id) => { const row = kv(resDef(id).name, TOWN_UI.items[id].now); row.firstChild.prepend(icon(id, 24)); return row; }));
   if (gap !== null) body.append(el('p', 'muted', TOWN_UI.endGap(gap)));
-  body.append(el('p', 'gold', TOWN_UI.endAsk), pageButton(modal, TOWN_UI.endGo));
+  body.append(el('p', 'gold', road ? TOWN_UI.endAsk : TOWN_UI.endAskDone), pageButton(modal, TOWN_UI.endGo));
   modal.open(TOWN_UI.endTitle, body, onClose);
 }
 
-function sitePaint(card, world, hide, acts, editZone) {
+function sitePaint(card, world, hide, acts, editZone, lots) {
+  if (card.lot) return lotPaint(card, lots, hide, acts);
   if (card.townRuin) return townRuinPaint(card, hide, acts);
   if (card.ruin) return ruinPaint(card, world, hide, acts);
   const head = el('div', 'row between'), close = el('button', 'btn', SITE_UI.closeCard), body = el('div', 'card panel');
@@ -652,7 +744,7 @@ export function showHeir(modal, pioneer, onPick, onClose) {
   modal.open(PIONEER_UI.heirTitle(pioneer.name), body, onClose, true);
 }
 
-/** createSiteSheet(root, { getWorld(), getSnapshot(), run(cmd), editZone(id), moveHome(id), onFollow(), isFollowing(), onRename() }) → { show(id), showPerson(id), showTile(idx), hide(), update(), shownId(), shownSite() } · แผงขวา (สิ่งปลูกสร้าง คน หรือช่องที่มีของให้เก็บ ครั้งละหนึ่งการ์ด) สร้างใหม่เมื่อเนื้อหาเปลี่ยนจริง */
+/** createSiteSheet(root, { getWorld(), getSnapshot(), getSummary(), onChoose(), run(cmd), editZone(id), moveHome(id), onFollow(), isFollowing(), onRename() }) → { show(id), showPerson(id), showTile(idx), showLead(), hide(), update(), shownId(), shownSite() } · แผงขวา (สิ่งปลูกสร้าง คน หรือช่องที่มีของให้เก็บ ครั้งละหนึ่งการ์ด) สร้างใหม่เมื่อเนื้อหาเปลี่ยนจริง */
 export function createSiteSheet(root, deps) {
   const S = { kind: null, id: null, sig: '', err: '' };   // err = เหตุผลที่คำสั่งล่าสุดจากการ์ดนี้ถูกปฏิเสธ
 
@@ -670,6 +762,8 @@ export function createSiteSheet(root, deps) {
     move: (id) => { hide(); deps.moveHome(id); },
     ruin: (id, act) => tell(deps.run({ type: 'ruin', site: id, act })),
     explore: (id) => tell(deps.run({ type: 'explore', site: id })),
+    scout: () => tell(deps.run({ type: 'scout' })),
+    choose: () => deps.onChoose(),
     campUp: () => { deps.run({ type: 'camp_up' }); },
     size: (id, size) => tell(deps.run({ type: 'field_size', site: id, size })),
     orchard: (id, size) => tell(deps.run({ type: 'orchard_size', site: id, size })),
@@ -703,16 +797,23 @@ export function createSiteSheet(root, deps) {
     present(card, () => tilePaint(card, hide, acts));
   }
 
+  function updateLead() {
+    const { suburb, team } = deps.getSummary().town || {};
+    if (!suburb?.lead) return hide();
+    present([suburb.lead, team], () => leadPaint({ suburb, team }, hide, acts));
+  }
+
   function update() {
     if (S.id === null) return;
+    if (S.kind === 'lead') return updateLead();
     if (S.kind === 'person') return updatePerson();
     if (S.kind === 'tile') return updateTile();
     const card = summary.siteCard(deps.getWorld(), S.id);
     if (!card) return hide();
-    return present({ ...card, zone: card.zone.length, house: card.house, camp: card.camp, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, deps.getWorld(), hide, acts, deps.editZone));
+    return present({ ...card, zone: card.zone.length, house: card.house, camp: card.camp, progress: Math.floor(card.progress * SIG_STEPS) }, () => sitePaint(card, deps.getWorld(), hide, acts, deps.editZone, card.lot && deps.getSummary().town.suburb.lots));
   }
 
   const open = (kind) => (id) => { S.kind = kind; S.id = id; S.sig = ''; S.err = ''; update(); };
   hide();
-  return { show: open('site'), showPerson: open('person'), showTile: open('tile'), hide, update, shownId: () => S.id, shownSite: () => (S.kind === 'site' ? S.id : null) };
+  return { show: open('site'), showPerson: open('person'), showTile: open('tile'), showLead: () => open('lead')('lead'), hide, update, shownId: () => S.id, shownSite: () => (S.kind === 'site' ? S.id : null) };
 }

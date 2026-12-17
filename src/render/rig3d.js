@@ -741,7 +741,7 @@ export function createActors(scene, models, mat, env) {
     const A = snap.map.tiles[a.at], B = snap.map.tiles[a.to], u = env.unit, sp = ACTOR.spread, task = taskOf(a.pose);
     const bed = a.pose === POSE.sleep && env.sleepSpot ? env.sleepSpot(snap, a) : null;   // หลับกลางแจ้ง : ที่นอนรอบไฟ (world3d)
     if (bed) return { x: bed.x, z: bed.z, y: env.ground(snap, bed.x, bed.z), face: bed.face };
-    const fs = a.at === a.to && task && env.fieldSpot ? env.fieldSpot(snap, a.at, task) : null;
+    const fs = a.at === a.to && task && env.fieldSpot ? env.fieldSpot(snap, a.at, task, a.id) : null;
     if (fs) return { x: fs.x, z: fs.z, y: env.ground(snap, fs.x, fs.z) + (fs.lift || 0), face: fs.face };
     if (a.at === a.to && task && st.siteTiles.has(a.at)) {
       const r = ringSpot(A, a.id, env);

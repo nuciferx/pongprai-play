@@ -4,9 +4,9 @@
 // อ่านจาก snapshot (นาฬิกา อาคาร) และ summary เท่านั้น · ผูก event ใน JS ที่นี่ที่เดียว · ข้อความมาจาก strings.js
 import { GAME_META, HOMES, HUB, LIFE, POLICIES, START, UNITS } from '../sim/gameDb.js';
 import { bldgDef, isPathB, resDef, resourceIdsOf } from '../sim/state.js';
-import { phoneQuery } from './modal.js';
+import { isStrip, phoneQuery, subName } from './modal.js';
 import { icon } from '../../assets/icons/icons.js';
-import { SEASON_TEXT, UI, SPEED_CYCLE, SPEED_TEXT, RES_BAR, GOAL_UI, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, MIGRANT_UI, PATH_B_UI, PIONEER_UI, POP_UI, PROTO_UI, TOWN_UI, purposeText, resWhatText } from './strings.js';
+import { SEASON_TEXT, UI, SPEED_CYCLE, SPEED_TEXT, RES_BAR, GOAL_UI, WARN_TEXT, WARN_GO, WEATHER_TEXT, POLICY_UI, CHRONICLE_UI, GIFT_UI, APPEAL_UI, RES_INFO, MENU_UI, MIGRANT_UI, PATH_B_UI, PIONEER_UI, POP_UI, PROTO_UI, SUB_UI, TOWN_UI, purposeText, resWhatText } from './strings.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const timeText = (minute) => `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
@@ -239,11 +239,19 @@ const protoHouses = (p, onFocus) => [el('div', 'menu-sub', PROTO_UI.houses), ...
 
 // ====================== ต้นแบบเมือง : ทีมอยู่ไหน ซากรอบเมือง ของที่ติดตั้งแล้ว ======================
 /** ข่าวติดตั้งเสร็จค้างบนแถบกี่ tick */
-const TOWN_NEWS_TICKS = 60;
-const townTeam = (t) => TOWN_UI.team(t.team, TOWN_UI.ruin(t.ruins.find((r) => r.id === t.team.site)?.kind));
-/** ของที่เพิ่งติดตั้งเสร็จ (จากพงศาวดาร) · ไม่มี = undefined */
-const townNews = (snap, sum) => sum.history.findLast((e) => e.type === 'town_install' && snap.tick - e.tick < TOWN_NEWS_TICKS);
-const townSig = (sum) => JSON.stringify([sum.town.team && townTeam(sum.town), sum.town.ruins.map((r) => r.state), sum.town.items, sum.town.water, sum.pop.total]);
+const TOWN_NEWS_TICKS = 60, TOWN_NEWS = Object.freeze(['town_install', 'sub_home']);
+const townTeam = (t) => t.team.sub ? SUB_UI.team(t.team, t.team.site === null ? '' : subName(t.suburb.lots, t.team.site, t.team.kind)) : TOWN_UI.team(t.team, TOWN_UI.ruin(t.ruins.find((r) => r.id === t.team.site)?.kind));
+/** ข่าวล่าสุด : ของที่เพิ่งติดตั้งเสร็จ หรือทีมชานเมืองเพิ่งกลับ (จากพงศาวดาร) · ไม่มี = undefined */
+const townNews = (snap, sum) => sum.history.findLast((e) => TOWN_NEWS.includes(e.type) && snap.tick - e.tick < TOWN_NEWS_TICKS);
+const newsText = (e) => (e.type === 'sub_home' ? SUB_UI.home(e.loads.map((l) => `${resDef(l.res).name} ${l.n}`).join(' · ')) : `${resDef(e.item).name} : ${TOWN_UI.items[e.item].now}`);
+const townSig = (sum) => JSON.stringify([sum.town.suburb?.lead?.part, sum.town.suburb?.lots.map((x) => x.state), sum.town.team && townTeam(sum.town), sum.town.ruins.map((r) => r.state), sum.town.items, sum.town.water, sum.pop.total]);
+/** แถวถนนเก่าที่ยังไปต่อได้ + อาคารชานเมืองที่เห็นแล้ว (แตะ = พากล้องไปแล้วเปิดการ์ด) */
+function suburbRows(sub, onFocus) {
+  if (!sub) return [];
+  const line = (tile, name, state, cls) => { const row = button('goal', undefined, () => onFocus(tile)); row.append(el('span', '', name), el('span', cls, state)); return row; };
+  const lots = sub.lots.map((x) => line(x.tile, subName(sub.lots, x.id, x.kind), (isStrip(x.kind) ? SUB_UI.strip : SUB_UI).states[x.state], x.state === 'done' ? 'gold' : 'muted'));
+  return [el('div', 'menu-sub', SUB_UI.head), ...(sub.lead ? [line(sub.lead.tile, SUB_UI.leadRow(sub.lead.road), SUB_UI.leadState, 'muted')] : []), ...lots];
+}
 /** แท็บเป้าหมายของเมือง : ซากทุกแห่งพร้อมสถานะ (แตะ = พากล้องไป) · ของในเมือง · น้ำ (บอกเฉย ๆ ไม่ชี้ว่าต้องไปไหนต่อ) */
 function townRows(sum, onFocus) {
   const t = sum.town, ruins = t.ruins.map((r) => {
@@ -252,22 +260,25 @@ function townRows(sum, onFocus) {
     return row;
   });
   const items = t.items.length ? t.items.map((x) => { const row = pairRow(resDef(x.item).name, bldgDef(sum, x.building).name, 'gold'); row.firstChild.prepend(icon(x.item)); return row; }) : [el('div', 'muted', TOWN_UI.nothing)];
-  return [el('div', 'menu-head', t.team ? townTeam(t) : TOWN_UI.calm), el('div', 'menu-sub', TOWN_UI.head), ...ruins, el('div', 'menu-sub', TOWN_UI.inTown), ...items, pairRow(TOWN_UI.water, TOWN_UI.waterN(sum.pop.total, t.water), sum.pop.total > t.water ? 'bad' : '')];
+  return [el('div', 'menu-head', t.team ? townTeam(t) : TOWN_UI.calm), el('div', 'menu-sub', TOWN_UI.head), ...ruins, ...suburbRows(t.suburb, onFocus), el('div', 'menu-sub', TOWN_UI.inTown), ...items, pairRow(TOWN_UI.water, TOWN_UI.waterN(sum.pop.total, t.water), sum.pop.total > t.water ? 'bad' : '')];
 }
-/** แถบใต้นาฬิกาของเมือง : ข่าวติดตั้งเสร็จ หรือทีมอยู่ไหน */
-function townLead(snap, sum) {
+/** แถบใต้นาฬิกาของเมือง : ทีมรอเลือก (ปุ่มเปิดหน้าเลือก) · ทีมอยู่ไหน · ข่าวล่าสุด · ทีมว่าง = ปุ่มพาไปที่ป้ายทาง */
+function townLead(snap, sum, { onFocus, onChoose }) {
   const news = townNews(snap, sum), t = sum.town;
-  if (news) return [el('div', 'menu-head', `${resDef(news.item).name} : ${TOWN_UI.items[news.item].now}`)];
-  return [el('div', t.team ? 'menu-head' : '', t.team ? townTeam(t) : TOWN_UI.calm)];
+  if (t.team?.sub && t.team.doing === 'ask') return [el('div', 'menu-head', townTeam(t)), button('btn primary lead-btn', SUB_UI.choose, onChoose)];
+  if (t.team) return [el('div', 'menu-head', townTeam(t))];
+  if (news) return [el('div', 'menu-head', newsText(news))];
+  const lead = t.suburb?.lead;
+  return [el('div', '', TOWN_UI.calm), ...(lead ? [button('btn lead-btn', lead.road ? SUB_UI.walkRoad : SUB_UI.walkOn, () => onFocus(lead.tile))] : [])];
 }
 
 /** แถบเป้าถัดไป (ใต้นาฬิกา) : หัว = ด่าน + ความคืบหน้า (แตะ = เมนูแท็บเป้าหมาย) · หนึ่งบรรทัดของงานที่ควรทำต่อ (เป้าอาคารแตะ = เปิดลิ้นชักสร้าง) */
-function nextPanel(onBuild, openGoals) {
+function nextPanel(onBuild, openGoals, townActs) {
   const panel = el('div', 'panel next-goal goal-bar'), last = { sig: '' };
   panel.addEventListener('click', (e) => { if (!e.target.closest('button')) openGoals(); });
   function update(snap, sum) {
     if (sum.town) {
-      const rows = townLead(snap, sum), sig = rows.map((r) => r.textContent).join('|');
+      const rows = townLead(snap, sum, townActs), sig = JSON.stringify([rows.map((r) => r.textContent), sum.town.suburb?.lead?.tile]);
       if (sig !== last.sig) panel.replaceChildren(...rows);
       last.sig = sig;
       return;
@@ -523,32 +534,36 @@ function pioneerPanel({ onMe, onFollow, onFree }) {
   return { panel, update };
 }
 
-/** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onHouse(tileIdx), onPolicy(id), onChronicle(), onGift(), onMigrants(accept), onBuild(id), onResource(id), onMe(), onFollow(), onFree() }) → { update(snap, summary, speed, following), escape() → ปิดรายการนโยบายหรือเมนูที่เปิดอยู่ (จริง = ปิดไปหนึ่งอย่าง) } */
-export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onHouse, onPolicy, onExpand, onChronicle, onGift, onMigrants, onBuild, onResource, onMe, onFollow, onFree }) {
+/** createHud(mountLeft, mountRight, mountPolicy, { onSpeed(n), onFocus(tileIdx), onHouse(tileIdx), onChoose(), onPolicy(id), onChronicle(), onGift(), onMigrants(accept), onBuild(id), onResource(id), onMe(), onFollow(), onFree() }) → { update(snap, summary, speed, following), escape() → ปิดรายการนโยบายหรือเมนูที่เปิดอยู่ (จริง = ปิดไปหนึ่งอย่าง) } */
+export function createHud(mountLeft, mountRight, mountPolicy, { onSpeed, onFocus, onHouse, onChoose, onPolicy, onExpand, onChronicle, onGift, onMigrants, onBuild, onResource, onMe, onFollow, onFree, onPov }) {
   const build = (id) => { menu.close(); onBuild(id); };
   const menu = villageMenu({ [TAB.res]: resTab(onResource), [TAB.goals]: goalsTab(build, (tile) => { menu.close(); onHouse(tile); }), [TAB.people]: peopleTab(onGift, onExpand) }, onChronicle);
-  const clock = clockPanel(onSpeed), status = statusBar(menu.btn, { tab: menu.open, focus: onFocus, build }), next = nextPanel(build, () => menu.open(TAB.goals)), alerts = alertsPanel(onFocus), guests = migrantPanel(onMigrants), mine = pioneerPanel({ onMe, onFollow, onFree }), policy = policyPanel(onPolicy);
+  const clock = clockPanel(onSpeed), status = statusBar(menu.btn, { tab: menu.open, focus: onFocus, build }), next = nextPanel(build, () => menu.open(TAB.goals), { onFocus: (tile) => { menu.close(); onHouse(tile); }, onChoose }), alerts = alertsPanel(onFocus), guests = migrantPanel(onMigrants), mine = pioneerPanel({ onMe, onFollow, onFree }), policy = policyPanel(onPolicy);
   mountLeft.replaceChildren(clock.panel, mine.panel, next.panel, guests.panel, alerts.box);
   mountRight.replaceChildren(status.bar, menu.panel);
   const me = button('btn me-btn', MENU_UI.me, () => { menu.close(); onMe(); });
-  /** จอมือถือ : แถวล่าง = เมนู + ฉัน (+ ปุ่มสร้างของ buildMenu) · นโยบายย้ายเข้าท้ายเมนู · จอใหญ่ = ที่เดิม */
+  const pov = button('btn me-btn', '', () => { menu.close(); onPov(); });
+  pov.title = PIONEER_UI.povTip;
+  /** จอมือถือ : แถวล่าง = เมนู + ฉัน + มุมมอง (+ ปุ่มสร้างของ buildMenu) · นโยบายย้ายเข้าท้ายเมนู · จอใหญ่ = ที่เดิม */
   function arrange() {
     const phone = phoneQuery.matches;
     (phone ? menu.panel : mountPolicy).append(policy.root);
-    if (phone) mountPolicy.replaceChildren(menu.btn, me);
-    else { me.remove(); status.bar.append(menu.btn); }
+    if (phone) mountPolicy.replaceChildren(menu.btn, me, pov);
+    else { me.remove(); pov.remove(); mine.panel.after(pov); status.bar.append(menu.btn); }
   }
   arrange();
   phoneQuery.addEventListener('change', arrange);
   return {
     escape: () => policy.close() || menu.close(),
-    update(snap, sum, speed, following = false) {
+    update(snap, sum, speed, following = false, inPov = null) {
       clock.update(snap.clock, speed, snap.weather);
       next.update(snap, sum);
       alerts.update(visibleWarnings(snap, sum), sum);
       guests.update(sum.pendingMigrants, sum.pioneer?.name);
       mine.update(snap, sum, following);
       me.hidden = !sum.pioneer?.alive;
+      pov.hidden = me.hidden || inPov === null;   // null = ภาพ 2D ไม่มีมุมนี้
+      pov.textContent = inPov ? PIONEER_UI.povOff : PIONEER_UI.povOn;
       status.update(snap, sum);
       menu.btn.classList.toggle('dot', giftState(snap, sum).ready);   // จุดบนปุ่มเมนู = มอบของกำนัลได้ตอนนี้
       menu.update(snap, sum);

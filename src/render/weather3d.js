@@ -62,6 +62,7 @@ const WATER = Object.freeze({
  *  size = ขนาดสไปรต์ (พิกเซลภาพ ที่โหมด pixel) · height/floor = กล่องแนวตั้ง (y โลก) · alpha · rain เป็นเส้นเฉียง 1 พิกเซล (slant = เอนต่อความยาว)
  *  ความสว่างตามแสงฟ้า : hemi.intensity ÷ litRef (ค่ากลางวัน) ไม่ต่ำกว่า litMin (กลางคืนเห็นจาง ๆ) · box = ขยายกล่องรอบจุดมองเท่านี้ของครึ่งจอ · order = renderOrder · dustShare = ส่วนของฝุ่นที่โผล่ตอนแล้งสุด */
 const PARTICLE = Object.freeze({
+  povRise: 2, povHalf: 7,
   rain: Object.freeze({ count: 1500, fall: 15, drift: [1.6, 0.6], sway: 0, size: 8, height: 12, floor: -1, alpha: 0.5, color: '#C9D8E6' }),
   snow: Object.freeze({ count: 1300, fall: 1.2, drift: [0.35, 0.15], sway: 0.35, size: 2, height: 10, floor: -1, alpha: 0.95, color: '#F6F9FC' }),
   dust: Object.freeze({ count: 260, fall: 0.06, drift: [0.45, 0.2], sway: 0.3, size: 1, height: 2.2, floor: 0, alpha: 0.6, color: '#E2CB94' }),
@@ -489,8 +490,8 @@ function aimPrecip(pr, view, ch, time) {
   if (!on) return;
   u.uTime.value = time;
   u.uCenter.value.set(st.fx, st.fy, st.fz);
-  u.uPeak.value = precipPeak(pr, view);
-  u.uHalf.value = (CAM.viewHalf / st.zoom) * Math.hypot(aspect, 1 / Math.sin((st.tilt * Math.PI) / 180)) * PARTICLE.box;
+  u.uPeak.value = st.pov ? st.fy + PARTICLE.povRise : precipPeak(pr, view);   // มุมมองตัวละคร : กล่องเล็กรอบตัวพอ
+  u.uHalf.value = st.pov ? PARTICLE.povHalf : (CAM.viewHalf / st.zoom) * Math.hypot(aspect, 1 / Math.sin((st.tilt * Math.PI) / 180)) * PARTICLE.box;
   u.uAmt.value.set(ch.rainfall, ch.snowfall, ch.dust * PARTICLE.dustShare);
   u.uPx.value = Math.max(1, Math.round((el.height / cssH) * 2));
   u.uLit.value = Math.min(1, Math.max(PARTICLE.litMin, view.lights.hemi.intensity / PARTICLE.litRef));

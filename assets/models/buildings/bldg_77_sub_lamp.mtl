@@ -1,0 +1,14 @@
+newmtl rust
+Kd 0.6000 0.2549 0.1647
+
+newmtl stoneDark
+Kd 0.4314 0.4471 0.4706
+
+newmtl bone
+Kd 0.9490 0.9333 0.8784
+
+newmtl leafDark
+Kd 0.1843 0.4196 0.2000
+
+newmtl moss
+Kd 0.5294 0.6745 0.2510
