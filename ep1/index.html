@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>พงไพร — ที่ 1 สถานีริมห้วย</title>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.js","rig3d":"./v1/rig3d.js","quad/":"./v1/quad/"}}</script>
+<style>
+:root{--ink:#22201C;--paper:#EFE9DA;--sun:#E8B94A;--act:#3F6B4A}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#1A1D1F;color:var(--paper);font-family:"Noto Sans Thai","Leelawadee UI",Tahoma,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#dim{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 38%,#0B1A20 100%)}
+#top{position:fixed;top:max(10px,env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;pointer-events:none}
+#quest{background:#1E1C19D9;border-radius:10px;padding:8px 14px 10px;max-width:290px}
+#clock{font-size:13px;opacity:.7;font-variant-numeric:tabular-nums}
+#goal{font-size:16px;font-weight:700;line-height:1.4}
+#goal.pop{animation:pop .5s}
+@keyframes pop{40%{color:var(--sun)}}
+#menu{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+#menu button{pointer-events:auto;background:#1E1C19B8;border-radius:10px;min-height:44px;padding:0 12px;font-size:14px}
+#bag{position:fixed;left:12px;right:12px;bottom:max(10px,env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;justify-content:center;gap:5px;pointer-events:none}
+.chip{background:#1E1C19D9;border-radius:8px;padding:4px 10px;font-size:14px}
+.chip.kg{font-weight:700;font-variant-numeric:tabular-nums}
+.chip.full{font-weight:700;color:var(--sun)}
+#stick{position:fixed;left:22px;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 58px);width:126px;height:126px;border-radius:50%;background:#1E1C1955;border:2px solid #EFE9DA55;touch-action:none}
+#knob{position:absolute;left:36px;top:36px;width:50px;height:50px;border-radius:50%;background:#EFE9DACC;pointer-events:none}
+#acts{position:fixed;right:18px;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 62px);display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#act{min-width:118px;max-width:210px;min-height:72px;border-radius:18px;background:var(--act);box-shadow:0 4px 0 #26432E;font-weight:700;font-size:18px;line-height:1.3;padding:10px 18px;touch-action:none}
+#act.down{transform:translateY(3px);box-shadow:0 1px 0 #26432E}
+#act.stop{background:#5E5A52;box-shadow:0 4px 0 #3D3A35}
+#alt{min-height:46px;border-radius:12px;background:#1E1C19D9;padding:0 16px;font-size:15px;touch-action:none}
+#say{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 96px);transform:translateX(-50%);width:max-content;max-width:min(88vw,460px);background:#1E1C19EA;border-radius:10px;padding:10px 16px;font-size:16px;line-height:1.55;text-align:center;text-wrap:balance;pointer-events:none}
+#fade{position:fixed;inset:0;background:#0E1012;opacity:0;pointer-events:none;transition:opacity .8s;display:grid;place-items:center;font-size:22px;font-weight:700;padding:20px;text-align:center}
+#fade.on{opacity:1;pointer-events:auto}
+.card{position:fixed;inset:0;display:grid;place-items:center;background:#0E1012B0;padding:20px}
+.card>div{background:var(--paper);color:var(--ink);border-radius:14px;padding:24px;max-width:400px;line-height:1.65}
+.card h1{font-size:23px;margin:0 0 8px;line-height:1.3}.card p{margin:0 0 14px}
+.card button{min-height:50px;border-radius:10px;padding:0 20px;background:var(--act);color:var(--paper);font-weight:700;margin-right:8px}
+.card button.soft{background:#D6CDB6;color:var(--ink)}
+#end-bag{font-weight:700}
+#load{position:fixed;inset:0;display:grid;place-items:center;background:#1A1D1F;color:var(--paper);font-size:18px}
+@media (hover:hover) and (pointer:fine){#stick{display:none}}
+@media (max-height:480px){#stick{bottom:52px}#acts{bottom:52px}#say{top:12px}}
+@media (prefers-reduced-motion:reduce){#goal.pop{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="dim"></div>
+<div id="top">
+  <div id="quest"><div id="clock"></div><div id="goal"></div></div>
+  <div id="menu"><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button></div>
+</div>
+<div id="say" role="status" hidden></div>
+<div id="play">
+  <div id="bag"></div>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="acts"><button id="alt" hidden></button><button id="act" hidden><span id="act-label"></span></button></div>
+</div>
+<div id="fade"><span id="fade-text"></span></div>
+<div id="ask" class="card" hidden><div><h1>เริ่มที่ 1 ใหม่?</h1><p>กลับไปตอนมาถึงสถานี ของที่แบกอยู่จะหายไป</p><button id="ask-yes">เริ่มใหม่</button><button id="ask-no" class="soft">เล่นต่อ</button></div></div>
+<div id="end" class="card" hidden><div><h1>ที่ 1 · สถานีริมห้วย</h1><p>ดินขึ้นถึงเนิน น้ำยังไม่หยุดขึ้น ต้นเหตุอยู่ทางต้นห้วย</p><p>ของที่แบกออกมา : <span id="end-bag"></span></p><p>ที่ 2 ห้วยกลางฝน — ยังไม่เปิด</p><button id="again">เล่นที่ 1 อีกครั้ง</button></div></div>
+<div id="load">กำลังเดินไปสถานี…</div>
+<script type="module" src="v1/ep1/main.js"></script>
+</body>
+</html>
