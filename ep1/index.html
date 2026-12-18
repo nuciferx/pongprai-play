@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>พงไพร — ที่ 1 สถานีริมห้วย</title>
-<script type="importmap">{"imports":{"three":"../vendor/three.module.js","rig3d":"./v1/rig3d.js","quad/":"./v1/quad/"}}</script>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.js","rig3d":"./v2/rig3d.js","quad/":"./v2/quad/"}}</script>
 <style>
 :root{--ink:#22201C;--paper:#EFE9DA;--sun:#E8B94A;--act:#3F6B4A}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -53,7 +53,7 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 <div id="dim"></div>
 <div id="top">
   <div id="quest"><div id="clock"></div><div id="goal"></div></div>
-  <div id="menu"><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button></div>
+  <div id="menu"><button id="look">มุมสูง</button><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button></div>
 </div>
 <div id="say" role="status" hidden></div>
 <div id="play">
@@ -65,6 +65,6 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 <div id="ask" class="card" hidden><div><h1>เริ่มที่ 1 ใหม่?</h1><p>กลับไปตอนมาถึงสถานี ของที่แบกอยู่จะหายไป</p><button id="ask-yes">เริ่มใหม่</button><button id="ask-no" class="soft">เล่นต่อ</button></div></div>
 <div id="end" class="card" hidden><div><h1>ที่ 1 · สถานีริมห้วย</h1><p>ดินขึ้นถึงเนิน น้ำยังไม่หยุดขึ้น ต้นเหตุอยู่ทางต้นห้วย</p><p>ของที่แบกออกมา : <span id="end-bag"></span></p><p>ที่ 2 ห้วยกลางฝน — ยังไม่เปิด</p><button id="again">เล่นที่ 1 อีกครั้ง</button></div></div>
 <div id="load">กำลังเดินไปสถานี…</div>
-<script type="module" src="v1/ep1/main.js"></script>
+<script type="module" src="v2/ep1/main.js"></script>
 </body>
 </html>
