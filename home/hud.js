@@ -55,6 +55,8 @@ export function createHud(on) {
     /** ตัวเลขลอยขึ้นจากจุดบนจอ */
     float(id, n, x, y) { const d = document.createElement('div'); d.className = 'float'; d.append(img(id), '+' + n); d.style.left = x + 'px'; d.style.top = y + 'px'; document.body.append(d); d.addEventListener('animationend', () => d.remove()); },
     async curtain(mid, caption) { $('fade-text').textContent = caption; $('fade').classList.add('on'); await wait(750); mid(); await wait(650); $('fade').classList.remove('on'); },
+    /** ม่านปิดค้างก่อนเปลี่ยนแผนที่ */
+    async leave(caption) { $('fade-text').textContent = caption; $('fade').classList.add('on'); await wait(800); },
     end(show, stats = '') { $('end').hidden = !show; text('end-stats', stats); },
     muted(m) { text('sound', m ? 'เปิดเสียง' : 'ปิดเสียง'); },
     ready() { $('load').remove(); },

@@ -3,7 +3,8 @@ import { HAND, buildRig, ease, holdTool, humanSpec, lerp, toolGroup, walkSwing }
 import { LAND, PLACE, RULE, TREES } from './config.js';
 import { height, isWet } from './plot.js';
 
-const SCALE = 0.62, RADIUS = 0.24, TURN = 11, STEP = 9.5, HIT = 0.6, REAP_WALK = 0.7;
+export const RADIUS = 0.24;
+const SCALE = 0.62, TURN = 11, STEP = 9.5, HIT = 0.6, REAP_WALK = 0.7;
 const GRIP = Object.freeze({ tool_sickle: [1.57, 0, 0], tool_hoe: [1.57, 0, 0], tool_crowbar: [1.2, 0, 0], tool_sledge: [1.57, 0, 0], tool_hammer: [1.57, 0, 0], tool_watering_can: [1.15, 0, 0] });
 
 /** ขึ้นช้าลงเร็ว : 0 → 1 (ง้างสุด) → 0 (กระทบที่ HIT) */
@@ -44,12 +45,12 @@ export function createBlocks(P, g, extra) {
   };
 }
 
-/** → { at, yaw, busy, move(dir, dt, slow), start(offer, onHit), update(dt) } */
-export function createHero(scene, art, mat, at, collide) {
+/** ground = { collide(p, from), height(x,z) } → { at, yaw, busy, move(dir, dt, slow), start(offer, onHit), update(dt) } */
+export function createHero(scene, art, mat, at, { collide, height: floor = height }) {
   const model = art.folk.folk_ruin_coat_m, rig = buildRig(model, humanSpec(model), mat, SCALE), tools = {}, hero = { at: { x: at.x, z: at.z }, yaw: at.yaw ?? 0, busy: null, pace: 0, phase: 0, root: rig.root };
   for (const key of Object.keys(GRIP)) { tools[key] = toolGroup(rig, art.tools[key], mat); tools[key].visible = false; }
   scene.add(rig.root);
-  let y = height(at.x, at.z), pose = {};
+  let y = floor(at.x, at.z), pose = {};
   const turnTo = (want, dt) => { const d = Math.atan2(Math.sin(want - hero.yaw), Math.cos(want - hero.yaw)); hero.yaw += d * Math.min(1, dt * TURN); };
   const blend = (next, dt) => { const k = Math.min(1, dt * 16), keys = new Set([...Object.keys(pose), ...Object.keys(next)]), out = {}; for (const j of keys) { const a = pose[j], b = next[j]; out[j] = j === '_y' ? lerp(a ?? 0, b ?? 0, k) : [0, 1, 2].map((i) => lerp(a?.[i] ?? 0, b?.[i] ?? 0, k)); } pose = out; };
   hero.move = (dir, dt, slow) => {
@@ -73,7 +74,7 @@ export function createHero(scene, art, mat, at, collide) {
     }
     blend(next, dt); rig.pose(pose);
     for (const [key, grp] of Object.entries(tools)) { grp.visible = b?.offer.tool === key; if (grp.visible) holdTool(rig, grp, 'armR', HAND, GRIP[key]); }
-    y = lerp(y, height(hero.at.x, hero.at.z), Math.min(1, dt * 12));
+    y = lerp(y, floor(hero.at.x, hero.at.z), Math.min(1, dt * 12));
     rig.root.position.set(hero.at.x, y, hero.at.z); rig.root.rotation.y = hero.yaw;
   };
   return hero;
