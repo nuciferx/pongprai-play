@@ -1,0 +1,97 @@
+// hero.js — ตัวเรา : เดิน ชนสิ่งกีดขวาง ท่าทำงานหนึ่งครั้งต่อการกด และเครื่องมือในมือ
+// ตัวเป็นผิวต่อเนื่องผูกกระดูก Mixamo ขยับด้วยท่าจริงจากไลบรารี (heroSkin.js · ปั้นและส่งออกจาก tools/art/blender/hero_skin.py)
+// ความสูงคน 0.805 หน่วย (1.75 ม. × 0.46) ตัวส่งออกคูณให้แล้ว ในเกมวางสเกล 1
+import { boundsOf, buildStaticModel, lerp } from 'rig3d';
+import { LAND, OUTFIT, PLACE, RULE, TREES } from './config.js';
+import { SKIN, aimHolder, buildSkin, createMotion, holder } from './heroSkin.js';
+import { height, isWet } from './plot.js';
+
+export const RADIUS = 0.24;
+const TURN = 11, REAP_WALK = 0.7;
+
+/** สิ่งกีดขวาง : วงกลม { x, z, r } หรือกล่องตั้งฉาก { x, z, w, d } */
+export function createBlocks(P, g, extra) {
+  const H = PLACE.house, S = PLACE.shed, circles = [...extra, ...TREES.map(([x, z]) => ({ x, z, r: 0.16 })), { ...PLACE.pump, r: 0.4 }, { ...PLACE.car, r: 0.55 }, { x: PLACE.car.x + 0.35, z: PLACE.car.z + 0.55, r: 0.4 }];
+  const boxes = [{ x: H.x, z: H.z, w: H.w - 0.2, d: H.d - 0.2 }, { x: S.x, z: S.z, w: S.d, d: S.w }];
+  const live = [...P.rocks.map((p, i) => ({ ...p, r: 0.34, on: () => g.rocks[i] })), ...P.logs.map((p, i) => ({ ...p, r: 0.34, on: () => g.logs[i] }))];
+  const edge = (p) => {
+    const A = LAND.plot - 0.3, open = g.gate <= 0 && Math.abs(p.z - PLACE.gate.z) < 0.75;
+    p.x = Math.min(open ? A + 1.6 : A, Math.max(-A, p.x)); p.z = Math.min(A, Math.max(-A, p.z));
+  };
+  return (p, from) => {
+    for (const b of boxes) {
+      const dx = p.x - b.x, dz = p.z - b.z, ox = b.w / 2 + RADIUS - Math.abs(dx), oz = b.d / 2 + RADIUS - Math.abs(dz);
+      if (ox > 0 && oz > 0) { if (ox < oz) p.x += Math.sign(dx) * ox; else p.z += Math.sign(dz) * oz; }
+    }
+    for (const c of [...circles, ...live.filter((l) => l.on())]) { const d = Math.hypot(p.x - c.x, p.z - c.z) || 1e-6, r = c.r + RADIUS; if (d < r) { p.x = c.x + (p.x - c.x) / d * r; p.z = c.z + (p.z - c.z) / d * r; } }
+    edge(p);
+    if (isWet(p.x, p.z)) { if (!isWet(p.x, from.z)) p.z = from.z; else if (!isWet(from.x, p.z)) p.x = from.x; else { p.x = from.x; p.z = from.z; } }
+  };
+}
+
+/** ด้านยาวสุดของโมเดล (หน่วยเกม) */
+function longest(model) {
+  let b = null;
+  for (const part of Object.values(model.parts)) { const p = boundsOf(part); b = b ? b.map((v, i) => (i < 3 ? Math.min(v, p[i]) : Math.max(v, p[i]))) : p; }
+  return Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+}
+
+/** ชุดหนึ่ง : ตัวผิว+กระดูก ตัวคุมท่า และเครื่องมือทุกชิ้นในที่จับมือขวา (ซ่อนไว้ ย่อเป็นขนาดจริงตาม SKIN.tools เมตร) */
+function dress(art, mat, id) {
+  const rig = buildSkin(OUTFIT[id].model, mat), grip = holder(rig), tools = {};
+  for (const [key, metres] of Object.entries(SKIN.tools)) {
+    const m = buildStaticModel(art.tools[key], mat, { scale: 1 });
+    m.scale.setScalar((metres * SKIN.world) / longest(art.tools[key])); m.visible = false;
+    grip.add(m); tools[key] = m;
+  }
+  return { rig, grip, tools, motion: createMotion(rig) };
+}
+
+/** ground = { collide(p, from), height(x,z) } · outfit = คีย์ใน OUTFIT → { at, yaw, busy, outfit, root, move(dir, dt, slow), start(offer, onHit), update(dt, t), wear(id) } */
+export function createHero(scene, art, mat, at, { collide, height: floor = height, outfit = 'scavenger' }) {
+  const worn = {}, hero = { at: { x: at.x, z: at.z }, yaw: at.yaw ?? 0, busy: null, pace: 0, speed: 0, outfit: null, root: null };
+  let cur = null, y = floor(at.x, at.z);
+  /** เปลี่ยนชุดทันที : ตำแหน่งและท่าตามมาเอง (update ทุกเฟรมวางให้ใหม่) */
+  hero.wear = (id) => {
+    if (!OUTFIT[id] || id === hero.outfit) return;
+    if (cur) { scene.remove(cur.rig.root); cur.motion.end(); }
+    cur = worn[id] ||= dress(art, mat, id); hero.outfit = id; hero.root = cur.rig.root;
+    scene.add(cur.rig.root); place();
+  };
+  const place = () => { cur.rig.root.position.set(hero.at.x, y, hero.at.z); cur.rig.root.rotation.y = hero.yaw; };
+  const turnTo = (want, dt) => { const d = Math.atan2(Math.sin(want - hero.yaw), Math.cos(want - hero.yaw)); hero.yaw += d * Math.min(1, dt * TURN); };
+  hero.move = (dir, dt, slow) => {
+    const reaping = hero.busy?.offer.anim === 'reap', k = reaping ? REAP_WALK : 1, len = hero.busy && !reaping ? 0 : Math.min(1, Math.hypot(dir.x, dir.z)) * k;   // ถางไปเดินไปได้ งานอื่นต้องยืนทำ
+    hero.pace = lerp(hero.pace, len, Math.min(1, dt * 10));
+    hero.speed = RULE.walk * slow * hero.pace;
+    if (len < 0.05) return;
+    const from = { ...hero.at }, v = RULE.walk * slow * dt * k;
+    hero.at.x += dir.x * v; hero.at.z += dir.z * v; collide(hero.at, from);
+    if (!reaping) turnTo(Math.atan2(dir.x, dir.z), dt);
+  };
+  /** เล่นท่าตาม offer.anim นาน offer.ms · onHit ตรงจังหวะกระทบของท่า (จากตารางท่าใน hero_moves.py) */
+  hero.start = (offer, onHit) => {
+    const plan = cur.motion.play(offer.anim, offer.ms / 1000);
+    hero.busy = { offer, onHit, t: 0, hit: false, need: offer.ms / 1000, hitAt: plan.hitAt, aim: plan.aim };
+  };
+  hero.update = (dt) => {
+    const b = hero.busy;
+    if (b) {
+      b.t += dt;
+      turnTo(Math.atan2(b.offer.at.x - hero.at.x, b.offer.at.z - hero.at.z), dt * 1.6);
+      if (!b.hit && b.t >= b.hitAt) { b.hit = true; b.onHit(); }
+      if (b.t >= b.need) { hero.busy = null; cur.motion.end(); }
+    }
+    y = lerp(y, floor(hero.at.x, hero.at.z), Math.min(1, dt * 12)); place();
+    cur.motion.update(dt, hero.pace, hero.speed, b?.offer.anim === 'reap');
+    hold(hero.busy);
+  };
+  /** เครื่องมือของงานที่ทำอยู่ปรากฏในมือ · ด้ามยาวสองมือหันด้ามหามืออีกข้าง */
+  const hold = (b) => {
+    for (const [key, m] of Object.entries(cur.tools)) m.visible = b?.offer.tool === key;
+    if (b?.offer.tool && b.aim >= 0) aimHolder(cur.rig, cur.grip, b.aim);
+    else cur.grip.quaternion.fromArray(SKIN.grip.quat);
+  };
+  hero.wear(OUTFIT[outfit] ? outfit : 'scavenger');
+  return hero;
+}
