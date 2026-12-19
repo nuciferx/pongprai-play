@@ -1,0 +1,142 @@
+// config.js — ค่าคงที่ของที่ดินผืนแรก : ขนาด ของ ข้อความ ตัวเลข (ที่เดียว)
+export const LAND = Object.freeze({ seed: 7, n: 17, side: 2, half: 17, plot: 12, waterY: -0.3 });
+export const PLACE = Object.freeze({
+  house: { x: -4.6, z: -5.4, w: 3.55, d: 3.03, yaw: 0 },   // ขนาดรวมชายคาของ bl_home/home_interior.glb (7.7 × 6.6 ม.) · yaw ได้เฉพาะทีละ 90° (walkIn.js)
+  pump: { x: -0.6, z: -8.2 },
+  shed: { x: -9.4, z: -0.6, w: 1.99, d: 2.14, yaw: Math.PI / 2 },   // รวมชายคาของ bl_shed/shed_interior.glb (4.32 × 4.65 ม.) ประตูหัน +x
+  fire: { x: -3.4, z: -0.9 },
+  car: { x: 8.2, z: -1.4 },
+  pond: { x: 7.4, z: 7.2, r: 3.4 },
+  gate: { x: 12, z: 1.6 },
+  bed: { x: 3.6, z: -4.6, w: 5.2, d: 4.4 },
+  start: { x: -3.2, z: -2.6 },
+});
+/** ทางเดินจากหน้าบ้านถึงประตูรั้ว และต่อออกไปนอกที่ดิน */
+export const PATH = Object.freeze([[-4.6, -3.2], [-3.6, -0.2], [0, 1.4], [4, 1.1], [8, 1.5], [12, 1.6], [17, 1.1]]);
+/** ร่องน้ำจากปั๊มไปแปลงผัก (แห้งจนกว่าจะซ่อมปั๊ม) */
+export const DITCH = Object.freeze([[-0.6, -7.8], [0.2, -6.8], [0.9, -5.6], [1.2, -4.4]]);
+export const TREES = Object.freeze([[-8.6, 5.6], [-6, 7.4], [-9.4, 8.8], [-5.4, 4.4]]);
+
+export const ITEM = Object.freeze({
+  wood: 'ไม้', stone: 'หิน', fiber: 'หญ้าแห้ง', resin: 'ยางไม้', bean: 'ถั่ว', tuber: 'มัน', orange: 'ส้ม', beanSeed: 'เมล็ดถั่ว', tuberSeed: 'หัวพันธุ์มัน', mushroom: 'เห็ด', herb: 'ผักป่า',
+  scrap: 'เศษเหล็ก', rubber: 'ยางเก่า', copper_wire: 'สายทองแดง', plank: 'ไม้กระดาน', rope: 'เชือก', pipe: 'ท่อน้ำ', valve: 'วาล์ว', crank: 'มือหมุน', belt: 'สายพาน', gear: 'เฟือง', alternator: 'ไดชาร์จ', ration: 'ห่อเสบียง',
+});
+/** หมวดในกระเป๋า (เรียงตามนี้) */
+export const BAG = Object.freeze([
+  { name: 'อาหารและเมล็ด', ids: ['bean', 'tuber', 'orange', 'mushroom', 'herb', 'ration', 'beanSeed', 'tuberSeed'] },
+  { name: 'วัสดุ', ids: ['wood', 'stone', 'fiber', 'resin', 'scrap', 'rubber', 'copper_wire'] },
+  { name: 'อะไหล่', ids: ['plank', 'rope', 'pipe', 'crank', 'belt', 'valve', 'gear', 'alternator'] },
+]);
+export const CROP = Object.freeze({ bean: { seed: 'beanSeed', model: 'crop_beans', yield: 3 }, tuber: { seed: 'tuberSeed', model: 'crop_tubers', yield: 2 } });
+export const RULE = Object.freeze({ reach: 1.25, cutReach: 0.95, canFull: 8, ripe: 4, growPerNight: 2, houseWood: 8, houseStone: 5, weedsGoal: 15, plantGoal: 6, walk: 0.7, weedSlow: 0.72, dayMinPerSec: 2.6, dawn: 360, late: 1320, save: 'pongprai-farm-v1' });
+
+/* ---------- เครื่องจักร อะไหล่ โต๊ะช่าง ---------- */
+/** site = แผนที่ที่เครื่องตั้งอยู่ · needs = อะไหล่ทีละช่อง (ชื่อซ้ำได้) · note = บอกตอนตรวจ · goal = ข้อความเป้าหมาย */
+export const MACHINE = Object.freeze({
+  pump: { site: 'home', name: 'เครื่องสูบน้ำ', needs: ['pipe', 'pipe', 'valve', 'crank'], note: 'ท่อแตก มือหมุนหาย วาล์วถูกถอดไป ที่ปั๊มน้ำมันเก่าน่าจะมีวาล์ว' },
+  mill: { site: 'mill', name: 'กังหันน้ำ', needs: ['plank', 'plank', 'gear', 'rope'], note: 'ใบพายผุหลุดไปสองใบ เฟืองหาย เชือกรั้งเพลาขาด' },
+  generator: { site: 'garage', name: 'เครื่องปั่นไฟ', needs: ['alternator', 'crank', 'belt', 'copper_wire'], note: 'แท่นมือหมุนยังดี ต้องมีไดชาร์จ สายพาน และสายไฟ' },
+});
+/** อะไหล่หาได้ที่ไหน · ท่าตอนใส่ */
+export const PART = Object.freeze({
+  pipe: { from: 'ทำได้ที่โต๊ะช่าง', anim: 'hammer', tool: 'tool_hammer' },
+  valve: { from: 'น่าจะมีที่ปั๊มน้ำมันเก่า', anim: 'craft', tool: null },
+  crank: { from: 'ทำได้ที่โต๊ะช่าง', anim: 'hammer', tool: 'tool_hammer' },
+  plank: { from: 'ทำได้ที่โต๊ะช่าง', anim: 'hammer', tool: 'tool_hammer' },
+  gear: { from: 'น่าจะตกอยู่ในโรงสี', anim: 'hammer', tool: 'tool_hammer' },
+  rope: { from: 'ทำได้ที่โต๊ะช่าง', anim: 'craft', tool: null },
+  alternator: { from: 'ถอดได้จากรถในอู่ที่ปั๊มเก่า', anim: 'craft', tool: null },
+  belt: { from: 'ทำได้ที่โต๊ะช่าง', anim: 'craft', tool: null },
+  copper_wire: { from: 'แกะได้จากรถเก่า', anim: 'craft', tool: null },
+});
+/** สูตรโต๊ะช่างในโรงเก็บของ : out = ได้อะไรกี่ชิ้น · use = ใช้อะไร */
+export const RECIPE = Object.freeze([
+  { out: ['plank', 2], use: { wood: 1 } },
+  { out: ['rope', 1], use: { fiber: 3 } },
+  { out: ['crank', 1], use: { scrap: 1, wood: 1 } },
+  { out: ['pipe', 1], use: { scrap: 1, resin: 1 } },
+  { out: ['belt', 1], use: { rubber: 1, fiber: 2 } },
+]);
+/** ถอดรถเก่าในที่ดินได้อะไร */
+export const STRIP = Object.freeze({ rubber: 1, scrap: 2, copper_wire: 1 });
+/** ms = เวลาท่าทาง · boot = วินาทีติดเครื่องครั้งแรก (ครั้งต่อไป quick) · hopper = ใส่ของในโรงสีได้กี่ชิ้น · late = ดึกสุดเมื่อมีไฟฟ้า */
+export const WORK = Object.freeze({ inspect: 1800, fit: 1500, start: 1300, strip: 2200, craft: 1400, boot: 3.2, quick: 0.8, hopper: 6, late: 1440 });
+/** แผนที่ปลายทางจากประตูฟาร์ม · site = เปิดด้วย siteMain.js กับ <id>Site.js · note = บอกในการ์ดเลือกทาง */
+export const SITES = Object.freeze({
+  forest: { name: 'ป่าตะวันออก', caption: 'เดินเข้าป่า…', note: 'เศษเหล็ก ยางไม้ เห็ด' },
+  garage: { name: 'ปั๊มน้ำมันเก่า', caption: 'เดินตามถนนเก่าไปปั๊มน้ำมัน…', note: 'อู่ซ่อมรถ อะไหล่เยอะ', site: true },
+  mill: { name: 'โรงสีริมน้ำ', caption: 'เดินลงเนินไปโรงสีริมน้ำ…', note: 'กังหันน้ำ หินโม่', site: true },
+});
+
+/* ---------- ชุดของตัวเรา (เปลี่ยนได้ที่บ้าน) ---------- */
+/** model = คีย์ใน art.bl_hero · หัวและผมเหมือนกันทุกชุด */
+export const OUTFIT = Object.freeze({
+  scavenger: { name: 'ชุดคนเก็บซาก', note: 'เสื้อคลุมฮู้ดปะชุน', model: 'hero_scavenger' },
+  farmer: { name: 'ชุดชาวไร่', note: 'เอี๊ยมกับหมวกปีก', model: 'hero_farmer' },
+  mechanic: { name: 'ชุดช่าง', note: 'ชุดหมีเปื้อนน้ำมัน เข็มขัดเครื่องมือ', model: 'hero_mechanic' },
+});
+
+/* ---------- ป่าผืนแรก (ช่องทางตะวันออกของที่ดิน) ---------- */
+export const WOODS = Object.freeze({ seed: 11, n: 21, side: 2, half: 21, waterY: -0.38, east: 15.6 });
+export const SPOT = Object.freeze({
+  enter: { x: -18.2, z: 1.3 },                         // ทางกลับบ้าน (ขอบตะวันตก)
+  deep: { x: 16.6, z: 1.9 },                           // ต้นไม้ล้มขวางทางไปป่าลึก
+  station: { x: 8.6, z: -10.6, w: 4.2, d: 3.4 },       // สถานีร้าง ประตูหัน +z
+  bridge: { x: -4, z: -0.9, len: 3.8, y: 0.16 },       // ขอนไม้ข้ามลำธาร วางตามแกน x
+  grove: { x: -11, z: -9, r: 3.4 },                    // ดงเห็ดรอบต้นไม้ใหญ่
+  meadow: { x: 2.2, z: 9, r: 4.4 },                    // ลานผักป่ากลางแดด
+});
+export const TRAIL = Object.freeze([[-23, 1.2], [-14, 2.4], [-8, 0.2], [-4, -0.9], [0, -1.8], [5, -1], [9, 2], [14, 1.6], [23, 2]]);
+export const SPUR = Object.freeze([[5, -1], [7, -4.6], [8.6, -8.6]]);
+export const STREAM = Object.freeze([[-6.5, -23], [-5, -13], [-3.2, -6], [-4, -0.9], [-5.2, 5], [-3, 12], [-4.6, 23]]);
+/** ของในป่า : จำนวน · ได้อะไร · งอกใหม่ทุกเช้าไหม */
+export const FIND = Object.freeze({
+  mushroom: { n: 9, get: 'mushroom', give: 1, regrow: true },
+  herb: { n: 7, get: 'herb', give: 1, regrow: true },
+  stick: { n: 10, get: 'wood', give: 1, regrow: true },
+  scrap: { n: 4, get: 'scrap', give: 1, regrow: false },
+});
+
+/* ---------- ความอิ่มกับแรง (ออกแบบใน DESIGN_vitals.md · ตารางการกระทำ × ค่า · เพิ่มค่าใหม่เช่นความอบอุ่น = เพิ่มคอลัมน์) ---------- */
+/** ค่าเต็ม 100 · ต่อวินาทีจริง เว้น hunger ที่คิดต่อนาทีในเกม
+ *  แรง = เหนื่อยระยะสั้น คืนเร็ว ไม่ทำให้เดินช้า (ADR 0015 ของ pp3) · อิ่มต่ำ → เพดานแรงลดอย่างเดียว */
+export const VITAL = Object.freeze({
+  max: 100, start: { food: 70, energy: 100, lateT: 0 },
+  hunger: 0.045,                                       // ความอิ่มลดต่อนาทีในเกม (ทั้งวันราว 43)
+  night: 20,                                           // นอนหนึ่งคืนใช้ความอิ่มไปเท่านี้ · แรงกลับมาเต็ม
+  rest: 6, stroll: 2,                                  // แรงคืนต่อวินาที : ยืนพัก · เดินเบา (แบกไม่เกินพิกัด)
+  overDrain: 0.4,                                      // แรงที่เสียต่อวินาทีตอนเดินขณะแบกเกินพิกัด
+  hungry: 30, hungryCap: 70,                           // อิ่มต่ำกว่า hungry → แรงเต็มได้แค่ hungryCap
+  tired: 25,                                           // แรงต่ำกว่านี้ตัวเราหอบ (ท่า) · ไม่มีผลต่อความเร็ว
+  lateGrace: 90,                                       // เลยดึกแล้วยังไม่นอน กี่วินาทีจริงถึงเป็นลม
+  faint: { lose: 0.5, hours: 8, food: 15, energy: 70 },// เป็นลม : ของหล่นครึ่งหนึ่ง · เวลาหาย 8 ชม. · ตื่นมาหิว
+  carry: 30, heavySlow: 0.35,                          // แบกได้สบาย (กก.) · แบกเกินพิกัดเต็มที่ (×1.5) เดินช้าลงเท่านี้
+  pick: 0.8,                                           // เดินเข้าใกล้กองของที่หล่นแค่ไหนถึงเก็บได้
+});
+/** ท่าตัวเราตามแรง : lean = โน้มตัวตอนยืนหอบ · sway = เซตอนเดิน (เริ่มเมื่อเหนื่อยเกิน swayFrom) · pant = ตัวขยับขึ้นลงตอนหอบ */
+export const POSE = Object.freeze({ lean: 0.16, sway: 0.07, swayFrom: 0.6, swayHz: 2.4, pant: 0.012, pantHz: 10 });
+/** ข้อความที่ร่างกายบอก (ขึ้นครั้งเดียวต่อครั้งที่เกิด) */
+export const BODY_SAY = Object.freeze({
+  tired: 'เหนื่อยเกินไป พักก่อนสักครู่',
+  hungry: 'ท้องร้องแล้ว หิวจนแรงเต็มได้ไม่ถึงเดิม หาอะไรกินหน่อย',
+  late: 'ดึกมากแล้ว ง่วงจนตาจะปิด กลับไปนอนที่บ้านเถอะ',
+});
+/** แรงที่ใช้ต่อการทำงานหนึ่งครั้ง · งานที่ใช้แรงน้อยทำได้แม้แรงต่ำ (HEAVY ที่แรงไม่พอ = ต้องพักก่อน) */
+export const WORK_COST = Object.freeze({ reap: 3, hoe: 6, chop: 10, hammer: 6, pull: 3, transplant: 3, pour: 1, gather: 1, pick: 1, reach: 1, craft: 1 });
+/** งานหนัก = ท่าที่ใช้แรงตั้งแต่ 3 ขึ้นไป (ตารางเดียวกับ WORK_COST ไม่ต้องจดซ้ำ) */
+export const HEAVY = Object.freeze(Object.keys(WORK_COST).filter((a) => WORK_COST[a] >= 3));
+/** น้ำหนักของ (กก.) */
+export const WEIGHT = Object.freeze({
+  wood: 2, stone: 3, fiber: 0.3, resin: 0.5, bean: 0.2, tuber: 0.5, orange: 0.3, beanSeed: 0.05, tuberSeed: 0.3, mushroom: 0.1, herb: 0.1,
+  scrap: 1.5, rubber: 2, copper_wire: 0.5, plank: 1.5, rope: 0.5, pipe: 1.5, valve: 1, crank: 1.5, belt: 0.5, gear: 2, alternator: 4, ration: 0.5,
+});
+/** กินดิบได้ความอิ่มเท่าไร (ครึ่งหนึ่งของกินสุก · งานทำกับข้าวมาแทนทีหลัง) */
+export const RAW_FOOD = Object.freeze({ bean: 8, tuber: 14, orange: 10, mushroom: 6, herb: 5, ration: 40 });
+/** ที่ฝากของ (ลำดับตรงกับ g.store) : 0 = ชั้นในโรงเก็บของ · 1 = ตู้เสบียงในบ้าน · รับของได้ทุกอย่าง แยกกอง ไม่จำกัดจำนวน */
+export const STORE = Object.freeze([{ name: 'ชั้นวางของ' }, { name: 'ตู้เสบียง' }]);
+/** ของที่ปุ่ม "เก็บทั้งหมด" ข้ามไว้ (เมล็ดติดตัวไว้ปลูก) · แตะเก็บทีละอย่างได้ตามปกติ */
+export const KEEP_ON = Object.freeze(['beanSeed', 'tuberSeed']);
+/** ของกิน (ใช้แยกกลุ่มในเซฟเก่าที่ฝากรวมกองเดียว) */
+export const PANTRY = Object.freeze(['bean', 'tuber', 'orange', 'mushroom', 'herb', 'ration']);
+/** ฟื้นจากเป็นลมที่ข้างเตียงในบ้าน (ตรงกับ prop_bed ของ home_interior.glb) */
+export const REVIVE = Object.freeze({ x: -5.25, z: -5.9, yaw: -Math.PI / 2 });
