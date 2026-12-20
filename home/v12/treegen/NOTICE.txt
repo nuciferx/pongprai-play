@@ -1,0 +1,60 @@
+TreeGen comparison models for the home plot lab
+Generated with ProcThreeTree (threejs-tree-gen 2.20.0)
+https://github.com/SamG-Coder/ProcThreeTree
+
+File        Species                           Seed   Height   createMeshLOD factor
+apple.glb   Apple Tree (Malus domestica)       708     4 m     0.060
+oak.glb     English Oak (Quercus robur)         42     8 m     0.028
+pine.glb    Scots Pine (Pinus sylvestris)      137    10 m     0.028
+
+createTree with detail balanced, resolution 512 and heights as listed.
+Static meshes with vertex colors and albedo maps, double-sided, leaf alpha cutout.
+Translated to minimum Y = 0 and uniformly scaled to the listed height in metres.
+
+Orchard additions (balanced, 512, native fruit, branches 14, forks 6, LOD 0.16)
+orange.glb          Sweet Orange (Citrus x sinensis), seed 708, 2.3 m
+  radius .054, start .46, spread .265, lift 1.05, bend .32, leafSize .131,
+  density 1.24, leaf #478525, tips #ff7205
+apple_orchard.glb   Apple Tree (Malus domestica), seed 2026, 2.5 m
+  radius .052, start .28, spread .228, lift .62, bend .19, leafSize .095,
+  density 1.22, leaf #36672c
+After height normalization, for u = y / height, scale x and z by
+  orange: 1 - .39 * smoothstep(.74, 1, u), then offset x by .024 * sin(11*u) m
+  apple: 1.02 - .57 * smoothstep(.52, 1, u).
+
+MIT License
+
+Copyright (c) 2026 SamG-Coder and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+Additional lab trees, custom geometry and procedural alpha-cutout needle sprays.
+Bark maps retained from the corresponding ProcThreeTree models (512 px).
+The seeds below also initialize the new radial branch layouts.
+pine_pendulous.glb  Mexican Weeping Pine, seed 2026, 9 m, 14 tiers
+spruce.glb          Norway Spruce, seed 42, 6 m, 15 tiers
+sheoak.glb          Sheoak, seed 42, 7 m, 16 tiers
+
+banyan.glb          Indian Banyan (Ficus benghalensis), seed 708, 8 m tall, 14 m wide
+  Balanced, resolution 512, LOD .04, radius .56, start .29, spread .76,
+  lift .5, branches 21, forks 8, bend .24, leafSize .265, density 1.36, leaf #397223.
+  Reshaped dome, clustered leaf atlas, canopy shading, native aerial props,
+  220 additional pendant roots and 52 pairs of spotted figs (22-30 mm).
+banyan_g.glb: Indian Banyan seed 708, 8 m, smaller clustered leaves, thick prop roots, hanging red-brown roots, fig pairs (made with TreeGen, extra roots added).
+banyan_c.glb: Indian Banyan seed 708, 8 m, spread .76, branches 21, forks 8, LOD .035; TreeGen trunk + custom small-leaf cluster cards, 13 prop pillars, 430 hanging roots, 48 fig pairs.
