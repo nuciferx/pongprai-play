@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="th" data-custom-skin>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>แล็บสวน</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="lab.css">
+  <script type="importmap">{"imports":{"three":"../../../vendor/three.module.js","three/addons/":"../../../vendor/addons/","rig3d":"../lib/rig3d.js","quad/":"../quad/"}}</script>
+  <script type="module" src="lab.js"></script>
+</head>
+<body>
+  <main>
+    <canvas aria-label="ตัวละครสามมิติ"></canvas>
+    <div id="labels" hidden></div>
+    <header>แล็บสวน <span id="current"></span></header>
+    <button id="choose" aria-haspopup="dialog">เลือกตัวละคร</button>
+    <section id="pad" hidden>
+      <div id="stick"><div id="knob"></div></div>
+      <button id="run" aria-pressed="false">วิ่ง</button>
+    </section>
+    <output hidden></output>
+    <button id="retry" hidden>ลองใหม่</button>
+    <small>ลากเพื่อหมุน · จีบหรือล้อเมาส์เพื่อซูม</small>
+  </main>
+  <aside>
+    <nav><button aria-pressed="true">ลองท่า</button><button>ลองปลูก</button><button>ชั้นวาง</button><button></button></nav>
+    <section id="modes">
+      <div id="mode"></div>
+      <div id="actions" hidden></div>
+      <section id="preview">
+        <div id="poses" role="group" aria-label="เลือกท่า"></div>
+        <div id="speed" role="group" aria-label="การเล่น"><button id="toggle"></button></div>
+        <div id="views" role="group" aria-label="มุมกล้อง"></div>
+      </section>
+    </section>
+    <section id="plot" hidden>
+      <div id="seeds"></div>
+      <p id="soil" aria-live="polite"></p>
+      <button id="work"></button>
+      <div id="options"><button id="night"></button><button id="reset"></button></div>
+      <p id="notice" role="status"></p>
+    </section>
+    <section id="shelf" hidden>
+      <div id="species"></div>
+      <div id="stages"></div>
+      <p id="scale"></p>
+    </section>
+    <section id="land" hidden>
+      <div id="landMode"></div>
+      <section id="garden" hidden>
+        <div id="gardenItems"></div>
+        <p id="verdict" role="status"></p>
+        <div id="confirm"><button id="rotate"></button><button id="place"></button><button id="cancel"></button></div>
+        <div id="growth"><label for="day"></label><input id="day" type="range"><button id="rings"></button></div>
+        <section id="supply">
+          <p id="litres"></p>
+          <div><button id="crank"></button><button id="fill"></button></div>
+        </section>
+      </section>
+      <div id="treePick"><select></select><select></select></div>
+      <div id="sizes"></div>
+      <div id="plantTools"><button id="clearTrees"></button></div>
+      <button id="arrangeGarden"></button>
+      <p id="treeCount" role="status"></p>
+    </section>
+  </aside>
+  <dialog aria-labelledby="castTitle">
+    <form method="dialog"><strong id="castTitle">เลือกตัวละคร</strong><button>ปิด</button></form>
+    <h3>ตัวเอก</h3><div id="heroes"></div>
+    <h3>ชาวบ้าน</h3><div id="villagers"></div>
+    <button id="lineup">เรียงทุกคน</button>
+  </dialog>
+</body>
+</html>
