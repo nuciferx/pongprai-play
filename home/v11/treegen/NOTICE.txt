@@ -1,0 +1,34 @@
+TreeGen comparison models for the home plot lab
+Generated with ProcThreeTree (threejs-tree-gen 2.20.0)
+https://github.com/SamG-Coder/ProcThreeTree
+
+File        Species                           Seed   Height   createMeshLOD factor
+apple.glb   Apple Tree (Malus domestica)       708     4 m     0.060
+oak.glb     English Oak (Quercus robur)         42     8 m     0.028
+pine.glb    Scots Pine (Pinus sylvestris)      137    10 m     0.028
+
+createTree with detail balanced, resolution 512 and heights as listed.
+Static meshes with vertex colors and albedo maps, double-sided, leaf alpha cutout.
+Translated to minimum Y = 0 and uniformly scaled to the listed height in metres.
+
+MIT License
+
+Copyright (c) 2026 SamG-Coder and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
