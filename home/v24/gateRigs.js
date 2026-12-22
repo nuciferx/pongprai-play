@@ -1,0 +1,37 @@
+// gateRigs.js — จุดซ่อมหน้าประตู Ravenmouth ตามสัญญา rig ใน machines3d.js : ทางเกวียนไม้ รางเพาะชำ
+// โมเดลพัง → โมเดลซ่อมแล้วเมื่อ on · ระหว่างนั้นอะไหล่ที่ใส่แล้วโผล่ทีละชิ้น (กล่องตามช่อง needs)
+import { Group } from 'three';
+import { Bucket, rgb, tint } from 'quad/mesh.js';
+import { meshOf } from './machineParts.js';
+import { put } from './gateModels.js';
+
+const plank = rgb('#b98f5e'), rope = rgb('#d8c08a'), metal = rgb('#8d949a');
+/** [x, y, z, กว้าง x, สูง, ลึก z, สี] ตามลำดับช่อง needs · พิกัดในโมเดล (y = ฐานของชิ้น) */
+const ROAD = [
+  [0, 0.05, -2, 3.4, 0.05, 1.9, plank], [0, 0.05, 0, 3.4, 0.05, 1.9, plank], [0, 0.05, 2, 3.4, 0.05, 1.9, plank],
+  [1.5, 0.1, 0, 0.1, 0.05, 6, rope],
+];
+const RAIL = [
+  [-0.8, 0.28, 0, 1.3, 0.09, 0.09, metal], [0.8, 0.28, 0, 1.3, 0.09, 0.09, metal],
+  [0, 0.14, 0.12, 2.4, 0.08, 0.14, plank], [1.45, 0.02, 0, 0.07, 0.42, 0.3, rope],
+];
+
+function rigOf(broken, fixed, pieces) {
+  return ({ art, mat }) => {
+    const root = new Group();
+    const add = (bucket) => { const m = meshOf(bucket, mat); root.add(m); return m; };
+    const model = (key) => { const b = new Bucket(); put(b, art, key, { x: 0, z: 0 }, 0); return add(b); };
+    const piece = ([x, y, z, w, h, d, c]) => { const b = new Bucket(); b.box({ x, y, z }, w, h, d, c, 0, tint(c, 1.18)); return add(b); };
+    const before = model(broken), after = model(fixed), parts = pieces.map(piece);
+    return {
+      root, exhaust: null, slots: pieces.map(([x, y, z]) => [x, y + 0.1, z]),
+      sync(s) {
+        before.visible = !s.on; after.visible = s.on;
+        parts.forEach((m, i) => { m.visible = s.fit[i] && !s.on; });
+      },
+      update() {},
+    };
+  };
+}
+export const gateRoadRig = rigOf('gate_planks_broken', 'gate_planks_fixed', ROAD);
+export const gateRailRig = rigOf('gate_rail_broken', 'gate_rail_fixed', RAIL);
