@@ -1,0 +1,111 @@
+// huntingRules.js — กติกาทุ่งรอยเท้ารุ่น 2 : ของป่าหมุนเวียนรายวัน · กระต่าย R1–R3 (สมอง) · หอกหนึ่งเล่ม · ห่อเนื้อ · บทสอนรอบแรก · ไม่รู้จัก DOM และ Three
+// เซฟ g.sites.hunting = { got[i], pickedDay[i], met, seen, huntV2 } (รูป huntV2 ดู huntingSave.js) · บ่วงเดิม s.snares ถูกย้ายเข้า huntV2 ตอนเปิดครั้งแรก
+// R = createRules(g, S, heroAt) เรียกหลัง enterSite → { herd, spear, drop, things, offers, act, step, goal, target, choose, down, up, cancel, covered, offerThrow, tutorial, state }
+// S ที่ใช้ : clearings[{id,c,paths,hides}] streamOf onBridge trees height footY standAt start finds field?.cellAt(p) → { cover, heightU } | null
+import { add, gain } from './bag.js';
+import { HUNT_TEXT, SPEAR } from './configHuntPlay.js';
+import { STATE, clipOf } from './huntingBrain.js';
+import { pickTarget } from './huntingSpear.js';
+import { tutorial } from './huntingTutor.js';
+import { advance, animalsOf, coveredAt, openWorld } from './huntingWorld.js';
+import { siteAct } from './siteRules.js';
+
+/* ---------- ของป่า (เซฟรายจุด) ---------- */
+/** ก่อน enterSite : ปรับความยาว got ให้เท่าจำนวนจุดปัจจุบันโดยรักษาจุดเก่า · มี s แต่ got เสีย = เติมครบ (enterSite ล้างทั้งอาร์เรย์เมื่อความยาวไม่ตรง) */
+export function keepFinds(g, S) {
+  const s = g.sites?.[S.id];
+  if (!s || typeof s !== 'object') return;
+  const got = Array.isArray(s.got) ? s.got : [];
+  s.got = S.finds.map((_, i) => (got[i] === 0 ? 0 : 1));
+}
+/** เติมส่วนที่เซฟเก่าไม่มี : วันเก็บของจุดที่เก็บแล้ว (วันเสีย = วันนี้) */
+export function fillHunting(g, S) {
+  const s = g.sites[S.id], days = Array.isArray(s.pickedDay) ? s.pickedDay : [];
+  s.pickedDay = S.finds.map((_, i) => (s.got[i] ? null : Number.isFinite(days[i]) ? days[i] : g.day));
+  return s;
+}
+/** ของที่ครบคืนกลับมาจุดละหนึ่ง (ข้ามหลายวันก็ได้ชุดเดียว) · คืนจำนวนจุดที่กลับมา */
+export function renewFinds(s, finds, day) {
+  let n = 0;
+  finds.forEach((f, i) => {
+    if (s.got[i] || !f.nights || day - s.pickedDay[i] < f.nights) return;
+    s.got[i] = 1; s.pickedDay[i] = null; n++;
+  });
+  return n;
+}
+function pickFind(g, S, s, o) {
+  if (!s.got[o.i]) return [];
+  const events = siteAct(g, S, o);
+  if (!s.got[o.i]) s.pickedDay[o.i] = g.day;
+  return events;
+}
+
+/* ---------- ห่อกับหอกบนพื้น ---------- */
+const pickOffer = (w, kind, label) => (gg, i) => (w.v.drop?.id === i && (kind === 'bundle') === !!w.v.drop.animalId ? { label, anim: 'gather', ms: SPEAR.gather, id: i, ...(gg.ride ? { stop: HUNT_TEXT.dismount } : {}) } : null);
+/** เก็บห่อ/หอก : ตรวจ id ระยะ และคู่ drop↔spear ในธุรกรรมเดียว แล้วเพิ่มของก่อนปล่อยเหตุการณ์ gain */
+function collect(w, o) {
+  const d = w.spear.claim(o.i, w.hero);
+  if (!d) return [];
+  const list = Object.entries(d.items);
+  for (const [id, n] of list) add(w.g, id, n);
+  if (w.byId.get(d.animalId)?.kind === 'rabbit') w.v.taught = true;
+  return [{ type: 'collect' }, ...list.map(([id, n]) => gain(id, n)), { type: 'things' }];
+}
+function syncThings(w, things) {
+  things.length = 0;
+  const d = w.v.drop;
+  if (d) things.push({ kind: d.animalId ? 'bundle' : 'spear', i: d.id, x: d.x, z: d.z, r: 0 });
+}
+function syncHerd(w, herd) {
+  herd.forEach((h, i) => {
+    const a = w.v.animals[w.specs[i].id];
+    Object.assign(h, { x: a.x, z: a.z, yaw: a.yaw, state: a.state, clip: clipOf(a, w.specs[i].def), speed: a.speed ?? 0, visible: a.state !== STATE.taken });
+  });
+}
+/** ปุ่มพุ่งหอก : ready+มีเป้า = "พุ่งหอก" · กำลังง้าง = "ง้าง…" แล้ว "ปล่อยเพื่อพุ่ง" · อื่น ๆ = null */
+function throwOffer(w, R) {
+  if (w.g.ride) return null;
+  const d = w.spear.drawing();
+  if (d) return { kind: 'throw', throw: true, anim: null, id: d.id, held: true, label: d.ticks >= SPEAR.draw ? HUNT_TEXT.release : HUNT_TEXT.drawing };
+  const id = w.v.spear.state === 'ready' ? R.target() : null;
+  return id ? { kind: 'throw', throw: true, anim: null, id, label: HUNT_TEXT.throwBtn } : null;
+}
+
+/** hero = จุดยืนตอนเปิดแผนที่ { x, z } · events ของ step : throw spear-land flee alert collect things dawn refresh gain say */
+export function createRules(g, S, heroAt) {
+  const s = fillHunting(g, S); renewFinds(s, S.finds, g.day);
+  const w = openWorld(g, S, heroAt, s), { v, specs } = w, herd = specs.map((sp) => ({ id: sp.id, kind: sp.kind })), things = [];
+  const sync = () => { syncHerd(w, herd); syncThings(w, things); };
+  function act(gg, SS, o) {
+    if (o.stop) return siteAct(gg, SS, o);
+    const out = o.kind === 'bundle' || o.kind === 'spear' ? collect(w, o) : o.kind === 'find' ? pickFind(gg, SS, s, o) : siteAct(gg, SS, o);
+    syncThings(w, things);
+    return out;
+  }
+  sync();
+  const R = {
+    herd, things, act, state: v, specs,
+    offers: { bundle: pickOffer(w, 'bundle', HUNT_TEXT.pickAll), spear: pickOffer(w, 'spear', HUNT_TEXT.pickSpear) },
+    get spear() { return w.spear.view(w.hero); },
+    get drop() { return v.drop; },
+    covered: (p) => coveredAt(S, p),
+    tutorial: () => tutorial(w),
+    /** ลูกศรชี้ : บทสอน → ห่อ/หอกบนพื้น → null (ให้ siteGoalAt ชี้ของป่า) */
+    goal: () => tutorial(w)?.at ?? (v.drop ? { x: v.drop.x, z: v.drop.z } : null),
+    target: () => pickTarget(S, animalsOf(w), w.hero, w.chosen, w.ctx.screen),
+    choose: (id) => { w.chosen = id ?? null; },
+    down: () => w.spear.down(R.target()),
+    up(at) { w.hero = { x: at.x, z: at.z }; const ev = w.spear.up(w.hero); syncThings(w, things); return ev; },
+    cancel: () => w.spear.cancel(),
+    offerThrow: () => throwOffer(w, R),
+    /** ทุกเฟรม · ctx = { moving, running, ride, screen:[{id,px}], camYaw } */
+    step(_g, _S, at, dt, ctx = {}) {
+      const ev = advance(w, at, dt, ctx);
+      const dawn = ev.findIndex((e) => e.type === 'dawn');
+      if (dawn >= 0) ev.splice(dawn, 1, ...(renewFinds(s, S.finds, g.day) ? [{ type: 'refresh' }] : []));
+      sync();
+      return ev;
+    },
+  };
+  return R;
+}
