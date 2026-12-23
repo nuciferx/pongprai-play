@@ -1,0 +1,82 @@
+// huntingSite.js — แผนที่ทุ่งรอยเท้า : ต่อผัง กติกา (ล่าสัตว์ + ตกปลา) และภาพตามข้อตกลงของ siteMain.js
+import { has } from './bag.js';
+import { STAND } from './config.js';
+import { COOK_TEXT } from './configCooking.js';
+import { HUNT, HUNT_GRASS, HUNT_SAY } from './configHunting.js';
+import { createCooking } from './cookingRules.js';
+import { createFishing } from './fishingRules.js';
+import { createFishingView } from './fishingView.js';
+import { grassView } from './forestGrassView.js';
+import { coneStand, createStand } from './forestStandView.js';
+import { createAnimalView } from './huntingAnimalView.js';
+import * as art from './huntingArt.js';
+import { campProps, createCampView } from './huntingCampView.js';
+import { decor } from './huntingDecor.js';
+import { createFarGrass } from './huntingFarGrass.js';
+import { createGround } from './huntingGround.js';
+import { createHuntInput } from './huntingInput.js';
+import { make } from './huntingPlan.js';
+import { createRules, keepFinds } from './huntingRules.js';
+import { createSpearView } from './huntingSpearView.js';
+import { createStreamSim } from './huntingWater.js';
+import { createStreamView } from './huntingWaterView.js';
+
+/** ต้นไม้ TreeGen โหลดเสร็จแล้วขึ้นฉาก · โหลดไม่ได้ → ทรงกรวยกับลำต้นก้อนเดียว (ตำแหน่งและการชนเดิม) */
+function growStand(v, S) {
+  let stand = null;
+  createStand(S.trees, v, S.height).then((s) => {
+    if (s) { stand = s; v.scene.add(s.group); } else v.put('trees', coneStand(S.trees, S.height), { mat: v.seeThrough(STAND.see) });
+  });
+  return { update: (at) => stand?.update(at) };
+}
+function scenes(v, S, g, models, R) {
+  const got = () => g.sites[S.id].got, finds = () => v.put('finds', art.finds(S, got()));
+  createGround(v, S); v.put('decor', decor(S), { cast: false }); v.put('timber', art.timber()); v.put('camp', campProps(S, models.bl_farm)); finds();
+  const camp = createCampView(v, S, R.cooking);
+  const river = createStreamView(v, S, S.stream), signals = art.createSignals(v, S), stand = growStand(v, S);
+  const far = createFarGrass(v, S), flora = grassView(v, S.field, { mode: HUNT_GRASS.mode, seed: S.seed });
+  return {
+    finds,
+    update(dt, t, dark, at) { S.stream.step(dt); river.update(dt, t, at); signals.update(t, at, got()); stand.update(at); flora.update(at); far.update(at); camp.update(dt, t, dark); },
+  };
+}
+/** ปุ่มรองที่กองไฟ */
+const campAct = (C, o) => { if (o.kind === 'cookMenu') return [{ type: 'cook-menu' }]; C.again(); return []; };
+/** ขอนนั่งข้างกองไฟ : เป็นของที่แตะได้ · R.sitting = กำลังนั่ง (ไม่เก็บในเซฟ) */
+function addSeat(R, S) {
+  const list = R.things, log = { kind: 'sit', i: 0, x: S.sit.x, z: S.sit.z, r: S.camp.seat.r };
+  Object.defineProperty(R, 'things', { get: () => [log, ...list] });
+  R.offers.sit = (g) => (g.ride || R.sitting ? null : { label: COOK_TEXT.sit, anim: null });
+  R.sitting = false;
+}
+/** กติกาล่าสัตว์ + ตกปลา + ย่างอาหารในก้อนเดียว (R.fishing · R.cooking) */
+function rules(g, S, heroAt) {
+  const R = createRules(g, S, heroAt), F = createFishing(g, S), { step: hunt, act, goal } = R, box = g.sites[S.id], C = createCooking(g, box, S.camp);
+  R.fishing = F; R.cooking = C; addSeat(R, S);
+  /** มีเนื้อหรือปลาแต่ยังไม่เคยย่าง → ชวนไปกองไฟ */
+  R.invite = () => !box.cooked && (has(g, 'meat') > 0 || has(g, 'fish') > 0);
+  R.goal = (...a) => (R.invite() ? S.camp : goal(...a));
+  R.act = (gg, SS, o) => {
+    if (o.kind === 'sit' || o.kind === 'stand') { R.sitting = o.kind === 'sit'; return [{ type: o.kind }]; }
+    return o.kind === 'cookMenu' || o.kind === 'cookMore' ? campAct(C, o) : act(gg, SS, o);
+  };
+  R.step = (gg, SS, at, dt, ctx) => [...hunt(gg, SS, at, dt, ctx), ...F.step(at, dt, ctx, S.stream.at), ...C.step(R.sitting ? S.camp : at, dt, ctx)];
+  return R;
+}
+/** ภาพที่ต้องรู้จักตัวเรา : สัตว์ หอกในมือ เบ็ด */
+function live(m) {
+  const { v, S, hero, rules: R } = m, F = R.fishing, C = R.cooking, free = () => F.state.mode === 'idle' && C.state.mode === 'idle' && !R.sitting;
+  hero.prepareSit();
+  const animals = createAnimalView(v, S), spear = createSpearView(v, hero, S), rod = createFishingView(v, hero, S, S.stream);
+  return createHuntInput(m, [
+    { update: (dt, t) => animals.update(dt, t, R.herd, R.spear.state === 'ready' && free() && !m.g.ride ? R.target() : null) },
+    { update: (dt, t) => spear.update(dt, t, R.spear, R.drop, !free()) },
+    { update: (dt, t) => rod.update(dt, t, F.state, F.shoals) },
+  ]);
+}
+
+export const SITE = Object.freeze({
+  id: HUNT.id, view: HUNT.view, hello: HUNT_SAY.hello, ghost: true, rigs: {},
+  make(g) { const S = make(); S.stream = createStreamSim(S); keepFinds(g, S); return S; },
+  rules, scenes, live,
+});
