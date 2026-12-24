@@ -1,0 +1,32 @@
+// huntRules.js — ทุ่งล่าอ่านจากสิ่งที่มีจริง : อาวุธในมือ (รวมก้อนหินในกระเป๋า) ของจากซาก สัตว์ร้าย เบ็ด และกองไฟเก่า · เกมเดิมมีครบทุกอย่างแต่ไม่ปาหิน · ตรรกะล้วน
+import { has } from '../bag.js';
+import { WEAPON_IDS } from '../configWeapons.js';
+import { KNIFE } from './configCraft.js';
+import { FIRE_ACT } from './configFire.js';
+import { GRILL_ACT } from './configGrill.js';
+import { STONE_KIND } from './configStone.js';
+import { TINDER_KIND } from './configTinder.js';
+import { THROW_ID, THROW_KIND, THROW_PREY } from './configThrow.js';
+import { hasHome, hasTool, isChapter } from './mode.js';
+
+/** ทุกอย่างที่ถือได้ในทุ่ง เรียงตามปุ่มเลือก */
+export const HELD_IDS = Object.freeze([...WEAPON_IDS, THROW_ID]);
+const owns = (g, id) => (id === THROW_ID ? isChapter(g) && has(g, THROW_ID) > 0 : hasTool(g, id));
+export const weaponsOf = (g) => HELD_IDS.filter((id) => owns(g, id));
+/** ช่องของในมือทั้งหมด (1–5) : อาวุธ + มีดของบทที่ 1 */
+export const HAND_IDS = Object.freeze([...HELD_IDS, KNIFE]);
+export const handsOf = (g) => [...weaponsOf(g), ...(isChapter(g) && hasTool(g, KNIFE) ? [KNIFE] : [])];
+/** ของในมือ : ที่เลือกไว้ถ้ามีจริง (มีดต้องเลือกเอง) · ไม่งั้นอาวุธอย่างแรกที่มี · มือเปล่า = null */
+export function heldId(g, chosen) {
+  return handsOf(g).includes(chosen) ? chosen : weaponsOf(g)[0] ?? null;
+}
+/** ของที่ได้จากซาก : บทที่ 1 หิ้วกระต่ายทั้งตัว (ชำแหละทีหลัง) · นอกนั้นตามตารางสัตว์ */
+export const carcassItems = (g, def) => (isChapter(g) && def.kind === THROW_PREY ? { rabbit: 1 } : def.items);
+/** ก่อนมีบ้านไม่ปล่อยสัตว์ร้าย (def.threat) ลงทุ่ง */
+export const roams = (g, def) => hasHome(g) || !def.threat;
+export const canFish = (g) => !isChapter(g) || hasTool(g, 'rod');
+/** กองไฟประจำทุ่งใช้ได้ไหม · บทที่ 1 ผู้เล่นก่อไฟเอง กองเดิมจึงดับอยู่ */
+export const campLit = (g) => !isChapter(g);
+/** ของที่ยืนข้างแล้วได้ทำก่อนใช้อาวุธ : ของป่า ก้อนหิน กิ่งไม้ และกองไฟที่ก่อเอง */
+const GATHER = Object.freeze(['find', STONE_KIND, THROW_KIND, TINDER_KIND, FIRE_ACT.open, FIRE_ACT.light, GRILL_ACT.hold]);
+export const isGather = (kind) => GATHER.includes(kind);

@@ -5,7 +5,7 @@
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>พงไพร — ฟาร์มเก่า</title>
-<script type="importmap">{"imports":{"three":"../vendor/three.module.js","three/addons/":"../vendor/addons/","rig3d":"./v32/lib/rig3d.js","quad/":"./v32/quad/"}}</script>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.js","three/addons/":"../vendor/addons/","rig3d":"./v33/lib/rig3d.js","quad/":"./v33/quad/"}}</script>
 <style>
 :root{--ink:#2B2620;--paper:#F8F0DC;--sun:#FFC94A;--leaf:#4E8A3E}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -25,9 +25,9 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 #vit{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:3px 7px;margin-top:6px;font-size:13px}
 #vit .track{margin:0;height:8px;position:relative}.vi{white-space:nowrap}
 #cap{position:absolute;right:0;top:0;bottom:0;width:0;background:repeating-linear-gradient(135deg,#F8F0DC55 0 3px,transparent 3px 6px);transition:width .4s}
-#food,#energy{height:100%;width:0;transition:width .4s,background .4s}
+#food,#energy,#warm,#wake{height:100%;width:0;transition:width .4s,background .4s}
 #food{background:#F0B24A}#energy{background:#7FC9E0}
-#food.low,#energy.low{background:#E0583C}
+#food.low,#energy.low,#warm.low,#wake.low{background:#E0583C}
 #kg{font-size:13px;margin-top:4px;opacity:.9}#kg.heavy{color:#FFB08A;font-weight:700}
 #menu{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
 #menu a{pointer-events:auto;color:inherit;text-decoration:none;display:flex;align-items:center;background:#2B2620B8;border-radius:10px;min-height:44px;padding:0 12px;font-size:14px}
@@ -54,7 +54,8 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 .slot.fit{border:2px solid #9ED05C;background:#9ED05C40}.slot.fit img{opacity:1;filter:none}
 .slot.fit::after{content:"✓";position:absolute;right:-5px;bottom:-6px;width:17px;height:17px;border-radius:50%;background:#6DB33F;color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center}
 #why{background:#2B2620E0;border-radius:10px;padding:6px 10px;font-size:14px;line-height:1.4;text-align:right;text-wrap:balance}
-#act kbd,#alt kbd{display:none;font:inherit;font-size:11px;font-weight:400;opacity:.75;margin-top:2px}
+#placing{display:flex;gap:8px}#placing[hidden]{display:none}#placing button{min-height:46px;border-radius:14px;background:#2B2620D9;padding:0 16px;font-size:15px}
+#act kbd,#alt kbd,#placing kbd{display:none;font:inherit;font-size:11px;font-weight:400;opacity:.75;margin-top:2px}
 #bag-open{display:flex;align-items:center;gap:6px}#bag-count{background:var(--sun);color:var(--ink);border-radius:9px;padding:0 6px;font-weight:800;font-size:13px}
 .group{font-size:13px;opacity:.7;margin:10px 0 5px}.group:first-child{margin-top:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:6px}
@@ -82,29 +83,31 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 .card button.row:disabled{border-left-color:#A69F8E;background:#D9D2C0;color:#5c554a;cursor:default}.row:disabled img{filter:grayscale(1);opacity:.6}.card button.row:not(:disabled):hover{background:#E4D5AE}
 #pick>div{max-height:86vh;overflow:auto;min-width:min(340px,90vw);max-width:min(560px,94vw)}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:#BFD9DC;color:var(--ink);font-size:18px}
-@media (hover:hover) and (pointer:fine){#stick{display:none}#run{left:22px;bottom:22px}#act kbd,#alt kbd{display:block}}
+@media (hover:hover) and (pointer:fine){#stick{display:none}#run{left:22px;bottom:22px}#act kbd,#alt kbd,#placing kbd{display:block}}
 @media (max-height:480px){#stick{bottom:56px}#acts{bottom:56px}#say{top:12px}}
 @media (prefers-reduced-motion:reduce){.float{animation-duration:.6s}#goal.pop{animation:none}}
+#coins{float:right;display:flex;align-items:center;gap:3px;margin-top:-21px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}#coins img{width:20px;height:20px}
+#pick[data-kind=shop] .row:first-child{min-height:0;padding:2px 2px 8px;border:0;background:none;box-shadow:none;color:var(--ink)}
 </style>
-<link rel="stylesheet" href="v32/ui/theme.css">
+<link rel="stylesheet" href="v33/ui/theme.css">
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="top">
-  <div id="quest"><div id="clock"></div><div id="goal"></div><div class="track"><div id="bar"></div></div><div id="pct"></div>
-    <div id="vit"><span class="vi" title="ความอิ่ม : ต่ำแล้วแรงเต็มได้ไม่ถึงเดิม">อิ่ม</span><div class="track"><div id="food"></div></div><span class="vi" title="แรง : หมดแล้วทำงานหนักไม่ได้ ยืนพักไม่กี่วินาทีก็กลับมา">แรง</span><div class="track"><div id="energy"></div><div id="cap"></div></div></div><div id="kg" hidden></div></div>
-  <div id="menu"><button id="bag-open">กระเป๋า <span id="bag-count">0</span></button><button id="eat">กิน</button><button id="dress">เปลี่ยนชุด</button><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button><a id="tune" href="v32/tools/tune.html">ตั้งค่า</a></div>
+  <div id="quest"><div id="clock"></div><div id="coins" title="เหรียญ" hidden><img src="icons/coin.png" alt="เหรียญ"><span id="coins-n">0</span></div><div id="goal"></div><div class="track"><div id="bar"></div></div><div id="pct"></div>
+    <div id="vit"><span class="vi" title="ความอิ่ม : ต่ำแล้วแรงเต็มได้ไม่ถึงเดิม">อิ่ม</span><div class="track"><div id="food"></div></div><span class="vi" title="แรง : หมดแล้วทำงานหนักไม่ได้ ยืนพักไม่กี่วินาทีก็กลับมา">แรง</span><div class="track"><div id="energy"></div><div id="cap"></div></div><span class="vi" id="warm-name" title="ความอุ่น : กลางคืนลดลง อยู่ใกล้ไฟหรือกลางวันจะเพิ่ม · หมดแล้วสลบ" hidden>อุ่น</span><div class="track" hidden><div id="warm"></div></div><span class="vi" id="wake-name" title="ความตื่น : ลดลงเรื่อย ๆ จนกว่าจะนอน · หมดแล้วสลบ" hidden>ตื่น</span><div class="track" hidden><div id="wake"></div></div></div><div id="kg" hidden></div></div>
+  <div id="menu"><button id="bag-open">กระเป๋า <span id="bag-count">0</span><kbd>Tab</kbd></button><button id="craft" title="ทำของ (คอม: กด C)" hidden>ทำของ<kbd>C</kbd></button><button id="eat" title="กินของในกระเป๋า">กิน<kbd>F</kbd></button><button id="dress">เปลี่ยนชุด</button><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button><a id="tune" href="v33/tools/tune.html">ตั้งค่า</a></div>
 </div>
 <div id="say" role="status" hidden></div>
 <div id="bag"></div>
 <div id="stick"><div id="knob"></div></div>
-<button id="run" aria-pressed="false" title="วิ่ง (คอม: กด Shift ค้าง) · ใช้แรง หมดแรงแล้วเดินปกติ">วิ่ง</button>
-<div id="acts"><div id="hint"><div id="need" hidden><div id="need-title"></div><div id="need-list"></div></div><div id="why" hidden></div></div><button id="alt" hidden><span id="alt-label"></span><kbd>Q</kbd></button><button id="act" hidden><span id="act-label"></span><kbd>Space</kbd></button></div>
+<button id="run" aria-pressed="false" title="วิ่ง (คอม: กด Shift ค้าง) · ใช้แรง หมดแรงแล้วเดินปกติ">วิ่ง<kbd>Shift</kbd></button>
+<div id="acts"><div id="hint"><div id="need" hidden><div id="need-title"></div><div id="need-list"></div></div><div id="why" hidden></div></div><div id="placing" hidden><button id="place-turn">หมุน<kbd>R</kbd></button><button id="place-cancel">ยกเลิก<kbd>Esc</kbd></button></div><button id="alt" hidden><span id="alt-label"></span><kbd>Q</kbd></button><button id="act" hidden><span id="act-label"></span><kbd>Space</kbd></button></div>
 <div id="fade"><span id="fade-text"></span></div>
-<div id="ask" class="card" hidden><div><h1>เริ่มใหม่ทั้งหมด?</h1><p>ที่ดินจะกลับไปรกเหมือนวันแรก และของในกระเป๋าจะหายไป</p><button id="ask-yes">เริ่มใหม่</button><button id="ask-no" class="soft">เล่นต่อ</button></div></div>
-<div id="end" class="card" hidden><div><h1>ฟาร์มมีน้ำ มีแป้ง มีไฟแล้ว</h1><p>เครื่องสูบน้ำ กังหันโม่ และเครื่องปั่นไฟ กลับมาเดินครบทั้งสามเครื่อง</p><p id="end-stats"></p><p>ต้นแบบจบตรงนี้ ชาวบ้านที่จะมาใช้เครื่องจะตามมา</p><button id="stay">เล่นต่อ</button></div></div>
-<div id="pick" class="card" hidden><div><h1 id="pick-title"></h1><div id="pick-list"></div><button id="pick-close" class="soft">ปิด</button></div></div>
+<div id="ask" class="card" hidden><div><h1>เริ่มใหม่ทั้งหมด?</h1><p>ที่ดินจะกลับไปรกเหมือนวันแรก และของในกระเป๋าจะหายไป</p><button id="ask-yes">เริ่มใหม่</button><button id="ask-no" class="soft" data-close>เล่นต่อ<kbd>Esc</kbd></button></div></div>
+<div id="end" class="card" hidden><div><h1>ฟาร์มมีน้ำ มีแป้ง มีไฟแล้ว</h1><p>เครื่องสูบน้ำ กังหันโม่ และเครื่องปั่นไฟ กลับมาเดินครบทั้งสามเครื่อง</p><p id="end-stats"></p><p>ต้นแบบจบตรงนี้ ชาวบ้านที่จะมาใช้เครื่องจะตามมา</p><button id="stay" data-close>เล่นต่อ</button></div></div>
+<div id="pick" class="card" hidden><div><h1 id="pick-title"></h1><div id="pick-list"></div><button id="pick-close" class="soft" data-close>ปิด<kbd>Esc</kbd></button></div></div>
 <div id="load">กำลังโหลด…</div>
-<script type="module" src="v32/boot.js"></script>
+<script type="module" src="v33/boot.js"></script>
 </body>
 </html>
