@@ -5,7 +5,7 @@
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>พงไพร — ฟาร์มเก่า</title>
-<script type="importmap">{"imports":{"three":"../vendor/three.module.js","three/addons/":"../vendor/addons/","rig3d":"./v31/lib/rig3d.js","quad/":"./v31/quad/"}}</script>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.js","three/addons/":"../vendor/addons/","rig3d":"./v32/lib/rig3d.js","quad/":"./v32/quad/"}}</script>
 <style>
 :root{--ink:#2B2620;--paper:#F8F0DC;--sun:#FFC94A;--leaf:#4E8A3E}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -86,14 +86,14 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 @media (max-height:480px){#stick{bottom:56px}#acts{bottom:56px}#say{top:12px}}
 @media (prefers-reduced-motion:reduce){.float{animation-duration:.6s}#goal.pop{animation:none}}
 </style>
-<link rel="stylesheet" href="v31/ui/theme.css">
+<link rel="stylesheet" href="v32/ui/theme.css">
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="top">
   <div id="quest"><div id="clock"></div><div id="goal"></div><div class="track"><div id="bar"></div></div><div id="pct"></div>
     <div id="vit"><span class="vi" title="ความอิ่ม : ต่ำแล้วแรงเต็มได้ไม่ถึงเดิม">อิ่ม</span><div class="track"><div id="food"></div></div><span class="vi" title="แรง : หมดแล้วทำงานหนักไม่ได้ ยืนพักไม่กี่วินาทีก็กลับมา">แรง</span><div class="track"><div id="energy"></div><div id="cap"></div></div></div><div id="kg" hidden></div></div>
-  <div id="menu"><button id="bag-open">กระเป๋า <span id="bag-count">0</span></button><button id="eat">กิน</button><button id="dress">เปลี่ยนชุด</button><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button><a id="tune" href="v31/tools/tune.html">ตั้งค่า</a></div>
+  <div id="menu"><button id="bag-open">กระเป๋า <span id="bag-count">0</span></button><button id="eat">กิน</button><button id="dress">เปลี่ยนชุด</button><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button><a id="tune" href="v32/tools/tune.html">ตั้งค่า</a></div>
 </div>
 <div id="say" role="status" hidden></div>
 <div id="bag"></div>
@@ -105,6 +105,6 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 <div id="end" class="card" hidden><div><h1>ฟาร์มมีน้ำ มีแป้ง มีไฟแล้ว</h1><p>เครื่องสูบน้ำ กังหันโม่ และเครื่องปั่นไฟ กลับมาเดินครบทั้งสามเครื่อง</p><p id="end-stats"></p><p>ต้นแบบจบตรงนี้ ชาวบ้านที่จะมาใช้เครื่องจะตามมา</p><button id="stay">เล่นต่อ</button></div></div>
 <div id="pick" class="card" hidden><div><h1 id="pick-title"></h1><div id="pick-list"></div><button id="pick-close" class="soft">ปิด</button></div></div>
 <div id="load">กำลังโหลด…</div>
-<script type="module" src="v31/boot.js"></script>
+<script type="module" src="v32/boot.js"></script>
 </body>
 </html>
