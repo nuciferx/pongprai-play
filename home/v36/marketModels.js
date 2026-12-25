@@ -1,0 +1,65 @@
+// วางโมเดลชุด bl_market (scale 1) ลงตลาด · คีย์ที่ยังไม่มีโมเดลใช้กล่องสีเทาขนาดตาม MODEL ในผัง (อาคาร shell วาดเป็นผนังตามรอยชน)
+import { Bucket, rgb, tint } from 'quad/mesh.js';
+import { BUILDINGS, MODEL, PROPS, WALL, WALL_PIECES, at, footprint, height } from './marketPlan.js';
+
+const p = (x, y, z) => ({ x, y, z });
+
+/** คีย์ในผัง (marketPlan.js) → คีย์โมเดลจริงใน art.bl_market · คีย์ที่ไม่ได้ระบุใช้ชื่อเดียวกัน · ไม่มีโมเดล = กล่องสีเทา */
+const ART_KEY = Object.freeze({
+  market_belltower: 'market_bell', market_house: 'market_gran', market_granary: 'market_barn', market_apothecary: 'market_apoth',
+  market_forge: 'market_smithy', market_weaver: 'market_weave',
+});
+
+/** o = { key, x, z, yaw } : มีโมเดล art.bl_market[key] วางโมเดล · ไม่มี = กล่องตามรอยชน (footprint) */
+export function put(b, art, o, y = height(o.x, o.z)) {
+  const m = art.bl_market?.[ART_KEY[o.key] ?? o.key];
+  if (m) return b.model(m, p(o.x, y, o.z), 1, o.yaw ?? 0);
+  const [, , h, color] = MODEL[o.key], c = rgb(color);
+  for (const f of footprint({ yaw: 0, ...o })) b.box(p(f.x, y, f.z), f.w, h, f.d, c, 0, tint(c, 1.18));
+}
+/** กำแพงซากและหอยามใช้โมเดลชุดเดียวกับลานหน้าประตู (art.bl_gate) ให้มองจากสองฝั่งเป็นกำแพงเดียวกัน */
+const TOWER = Object.freeze({ key: 'market_tower', model: 'gate_tower', yaw: -Math.PI / 2 });
+
+/** วางท่อนกำแพงยาว WALL.model ต่อกันตามแนวหนึ่งช่วง */
+function wallRun(b, model, a, c) {
+  const dx = c.x - a.x, dz = c.z - a.z, n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / WALL.model)), yaw = Math.atan2(-dz, dx);
+  for (let i = 0; i < n; i++) {
+    const x = a.x + dx * (i + 0.5) / n, z = a.z + dz * (i + 0.5) / n;
+    b.model(model, p(x, height(x, z), z), 1, yaw);
+  }
+}
+/** กำแพงซาก : มีโมเดลวางตามแนว ไม่มีใช้กล่องตามท่อนกันชน */
+function wall(b, art) {
+  const model = art.bl_gate?.gate_wall;
+  if (model) {
+    for (const line of WALL.lines) {
+      const pts = line.map(([X, Z]) => at(X, Z));
+      pts.slice(1).forEach((c, i) => wallRun(b, model, pts[i], c));
+    }
+    return;
+  }
+  const [, , h, color] = MODEL.market_wall, c = rgb(color);
+  for (const w of WALL_PIECES) b.box(p(w.x, height(w.x, w.z), w.z), w.len, h, 1.4, c, w.yaw, tint(c, 1.18));
+}
+export function buildings(art) {
+  const b = new Bucket();
+  const tower = art.bl_gate?.[TOWER.model];
+  for (const o of BUILDINGS) {
+    if (tower && o.key === TOWER.key) b.model(tower, p(o.x, height(o.x, o.z), o.z), 1, TOWER.yaw);
+    else put(b, art, o);
+  }
+  wall(b, art);
+  return b;
+}
+/** ของประกอบ : ของที่เครื่องซ่อมวาดเอง (rig · marketRigs.js) ข้าม */
+export function props(art) {
+  const b = new Bucket();
+  for (const o of PROPS) if (!o.rig) put(b, art, o);
+  return b;
+}
+/** ภาพของที่ยังไม่ได้เก็บ (market_find_crate / sack / basket ตาม f.look) · got[i] = 1 ยังอยู่ */
+export function pickups(art, S, got) {
+  const b = new Bucket();
+  S.finds.forEach((f, i) => { if (got[i]) put(b, art, { key: f.look, x: f.x, z: f.z, yaw: f.yaw }); });
+  return b;
+}
