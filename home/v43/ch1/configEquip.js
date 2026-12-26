@@ -1,0 +1,38 @@
+// configEquip.js — หน้าตัวเรากับกระเป๋า : ช่องบนตัว ของในมือ และข้อความ · เพิ่มหมวก ถุงมือ เสื้อ รองเท้า = ใส่ชื่อชิ้นใน pieces ของช่องนั้น
+import { KNIFE } from './configCraft.js';
+import { KNIFE_GEAR } from './configKnife.js';
+import { MACHETE, MACHETE_GEAR } from './configMow.js';
+import { WEAPONS } from '../configWeapons.js';
+import { THROW_ID } from './configThrow.js';
+
+/** pieces = ชิ้นที่ถอด/ใส่ได้ (คีย์เดียวกับ g.gearOff) · body = ส่วนที่ติดมากับตัวละคร ยังถอดไม่ได้ · side = ฝั่งบนหน้าจอ */
+export const EQUIP_SLOTS = Object.freeze([
+  { id: 'head', name: 'หมวก', icon: 'hat', side: 'left', pieces: [] },
+  { id: 'eyes', name: 'ตา', icon: 'goggles', side: 'left', pieces: ['goggles'] },
+  { id: 'body', name: 'เสื้อผ้า', icon: 'coat', side: 'left', pieces: [], body: 'แจ็กเก็ตช่าง' },
+  { id: 'gloves', name: 'ถุงมือ', icon: 'gloves', side: 'left', pieces: [] },
+  { id: 'back', name: 'หลัง', icon: 'pack', side: 'right', pieces: ['pack'] },
+  { id: 'packside', name: 'ข้างกระเป๋า', icon: 'side', side: 'right', pieces: ['pack_tool', MACHETE_GEAR] },
+  { id: 'belt', name: 'เอว', icon: 'belt', side: 'right', pieces: ['belt_tools', KNIFE_GEAR] },
+  { id: 'feet', name: 'รองเท้า', icon: 'boots', side: 'right', pieces: [], body: 'บูตหนัง' },
+].map(Object.freeze));
+export const HAND_SLOT = Object.freeze({ left: 'handL', right: 'handR' });
+/** ของที่ถือค้างไว้ได้ทุกแผนที่ · อย่างอื่นถือได้เฉพาะในทุ่งล่าสัตว์ */
+export const HOLD_ANYWHERE = Object.freeze([KNIFE, MACHETE]);
+/** ของในมือ → ชื่อกับรูป (ui/eq/ = รูปวาดเส้น · icons/ = รูปพิกเซลเดียวกับในกระเป๋า) */
+export const HAND_ITEM = Object.freeze({
+  spear: { name: WEAPONS.spear.label, icon: 'ui/eq/spear.svg' }, axe: { name: WEAPONS.axe.label, icon: 'ui/eq/axe.svg' }, sickle: { name: WEAPONS.sickle.label, icon: 'ui/eq/sickle.svg' },
+  [THROW_ID]: { name: WEAPONS[THROW_ID].label, icon: 'icons/stone.png' }, [KNIFE]: { name: 'มีด', icon: 'icons/knife.png' }, [MACHETE]: { name: 'มีดยาว', icon: 'icons/machete.png' },
+});
+/** ของในมือ → ชิ้นบนตัวที่ว่างไปตอนถือ */
+export const HAND_GEAR = Object.freeze({ [KNIFE]: KNIFE_GEAR, [MACHETE]: MACHETE_GEAR });
+export const HAND_ICON = 'ui/eq/hand.svg';
+export const slotIcon = (id) => `ui/eq/${id}.svg`;
+export const EQUIP_TEXT = Object.freeze({
+  title: 'ตัวเราและกระเป๋า', worn: 'บนตัว', bag: 'ในกระเป๋า', turn: 'ลากเพื่อหมุนดูรอบตัว', left: 'มือซ้าย', right: 'มือขวา',
+  empty: 'ว่าง', off: 'ถอดไว้', on: 'ใส่อยู่', take: 'ถอด', wear: 'ใส่', needPack: 'ต้องสะพายกระเป๋าก่อน', free: 'มือเปล่า', inHand: 'อยู่ในมือ', busy: 'รอให้มือว่างก่อน',
+  noItem: 'ยังไม่มีของสำหรับช่องนี้', fixed: 'ใส่มากับตัว ถอดไม่ได้', noHand: 'ยังไม่มีของให้ถือ',
+  rightNote: 'เครื่องมืออื่นหยิบมาใช้เองตอนทำงาน', field: (names) => `${names} ถือได้ในทุ่งล่าสัตว์`,
+});
+/** ภาพตัวเราในหน้านี้ : ขนาด (พิกเซลจอ) กล้อง และแสง */
+export const FIGURE = Object.freeze({ w: 230, h: 330, fov: 24, dist: 2.02, aim: 0.42, up: 0.3, yaw: 0.45, drag: 0.012, every: 1 / 24, back: '#f3dfb4', sun: '#fff0d2', sunK: 2.6, sky: '#dcecff', ground: '#8a7350', skyK: 1.7 });

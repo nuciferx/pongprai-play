@@ -1,0 +1,47 @@
+/* หน้าตัวเรากับกระเป๋า (ch1/equipCard.js) */
+#pick[data-kind=bag]:has(.eq)>div {max-width:980px;padding:0;overflow:hidden;border:3px solid var(--rim);border-radius:19px;outline:0;background:#67452e;box-shadow:0 5px #422819,0 18px 45px #29190977}
+#pick[data-kind=bag]:has(.eq) #pick-title {margin:4px;padding:8px 20px;min-height:62px;font-size:25px;color:#fff1c9;background:linear-gradient(#936039,#6b4025);border:1px dashed #edbd7888;border-radius:13px}
+#pick[data-kind=bag]:has(.eq) #pick-close {top:13px;right:16px;background:#ffd98e}
+#pick[data-kind=bag]:has(.eq) #pick-close kbd {color:#fff1c9}
+#pick .eq {display:grid;grid-template-columns:56% 44%;height:min(590px,calc(100dvh - 130px))}
+#pick .eq button {margin:0;color:inherit;outline:0;box-shadow:none;border-radius:10px;min-height:44px}
+#pick .eq button:focus-visible {outline:3px solid #df7517;outline-offset:1px}
+#pick .eq p {margin:0;font-size:15px;line-height:1.5}
+.eq-me {display:flex;flex-direction:column;gap:9px;min-width:0;overflow:auto;padding:14px;background:linear-gradient(#f5dcaa,#ecce98);border-radius:0 0 0 13px;scrollbar-width:thin}
+.eq-body {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,220px) minmax(0,1fr);gap:9px;align-items:center}
+.eq-figure {display:block;width:100%;aspect-ratio:230/330;border:2px solid #aa7748;border-radius:12px;background:#f3dfb4;touch-action:pan-y;cursor:grab}
+.eq-col {display:grid;gap:8px;align-content:space-between;height:100%}
+#pick .eq .eq-slot {display:flex;align-items:center;gap:8px;width:100%;min-height:66px;padding:6px 8px;text-align:left;border:2px solid #aa7748;background:#fff6db;font-weight:400}
+.eq-slot img {width:34px;height:34px;flex:none;object-fit:contain}
+.eq-slot span {min-width:0}
+.eq-slot small {display:block;font-size:13px;line-height:1.4;color:#704727}
+.eq-slot b {display:block;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+#pick .eq .eq-slot.on {border-color:#648158}
+#pick .eq .eq-slot:is(.empty,.off) {border-style:dashed;background:#deb78066}
+.eq-slot:is(.empty,.off) img {opacity:.45}
+#pick .eq .eq-slot[aria-pressed=true] {border-style:solid;border-color:#633712;background:#ffdc85;box-shadow:0 0 0 2px #e39724}
+.eq-hands {display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.eq-info {display:grid;gap:7px;padding:10px 12px;border:1px dashed var(--seam);border-radius:10px;background:#fff9e6}
+.eq-piece {display:flex;align-items:center;gap:10px}
+.eq-piece small {font-size:14px;color:#704727}
+#pick .eq .eq-go {margin-left:auto;min-width:84px;border:2px solid #244931;background:var(--leaf);color:#fff}
+#pick .eq .eq-go:disabled {opacity:.4}
+.eq-picks {display:flex;flex-wrap:wrap;gap:7px}
+#pick .eq .eq-pick {display:flex;align-items:center;gap:6px;padding:2px 12px 2px 8px;border:2px solid #aa7748;background:#fff6db;font-size:15px}
+.eq-pick img {width:30px;height:30px;object-fit:contain}
+#pick .eq .eq-pick[aria-pressed=true] {border-color:#244931;background:var(--leaf);color:#fff}
+.eq :is(.eq-slot,.eq-pick) img[src$=png] {image-rendering:pixelated}
+.eq-bag {overflow:auto;min-width:0;padding:14px 18px;border-left:2px solid #af7843;background:#fff9e6;border-radius:0 0 13px 0;scrollbar-width:thin}
+.eq-bag h3 {margin:0 0 4px;font-size:18px}
+@media (max-width:850px) {
+  #pick[data-kind=bag]:has(.eq)>div {overflow:auto}
+  #pick .eq {display:block;height:auto}
+  .eq-me,.eq-bag {overflow:visible;border-radius:0;border-left:0}
+  .eq-me {padding:10px}
+}
+@media (max-width:500px) {
+  .eq-body {grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr);gap:6px}
+  #pick .eq .eq-body .eq-slot {flex-direction:column;gap:1px;padding:4px 2px;text-align:center;min-height:72px}
+  .eq-body .eq-slot img {width:26px;height:26px}
+  .eq-body .eq-slot b {font-size:13px}
+}

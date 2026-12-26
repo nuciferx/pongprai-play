@@ -1,0 +1,33 @@
+// nightView.js — กลางคืนมืดจริง : หรี่แสงฟ้ากับแสงอาทิตย์ลงเกือบหมด ฟ้ากับหมอกเป็นสีดำ เห็นได้เฉพาะรอบแสงไฟ · เรียกหลัง v.light ทุกเฟรม
+import { Color } from 'three';
+import { GLOW } from '../nightGlow.js';
+import { NIGHT } from './configTorch.js';
+
+const mix = (a, b, k) => a + (b - a) * k;
+/** ดวงไฟที่ติดอยู่ในฉาก แรงที่สุดก่อน (กองไฟ คบเพลิง โคมในเมือง) */
+function lamps(scene) {
+  const out = [];
+  scene.traverseVisible((o) => { if (o.isPointLight && o.intensity > 0.05 && o.distance > 0) out.push(o); });
+  return out.sort((a, b) => b.intensity - a.intensity);
+}
+/** หญ้าไม่รับแสงจริง : บอกตำแหน่งดวงไฟสองดวงแรกให้วัสดุหญ้า */
+function glow(scene, k) {
+  const [a, b] = k > 0 ? lamps(scene) : [];
+  GLOW.uDim.value = mix(1, NIGHT.unlit, k); GLOW.uWarm.value = NIGHT.warm * k;
+  for (const [slot, lamp] of [[GLOW.uLampA, a], [GLOW.uLampB, b]]) {
+    if (lamp) { lamp.getWorldPosition(slot.value); slot.value.w = lamp.distance; } else slot.value.w = 0;
+  }
+}
+export function createNightView({ v }) {
+  const black = new Color(NIGHT.back), fog = v.scene.fog, day = [fog.near, fog.far];
+  return {
+    /** dark = ความมืด 0–1 ของ v.light (ค่ำค่อย ๆ มืด เช้าค่อย ๆ สว่าง) */
+    update(dt, t, dark) {
+      const k = dark * dark * (3 - 2 * dark);
+      v.sun.intensity *= mix(1, NIGHT.sun, k); v.sky.intensity *= mix(1, NIGHT.sky, k);
+      v.scene.background.lerp(black, k); fog.color.copy(v.scene.background);
+      fog.near = mix(day[0], NIGHT.fog[0], k); fog.far = mix(day[1], NIGHT.fog[1], k);
+      glow(v.scene, k);
+    },
+  };
+}
