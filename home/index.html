@@ -5,7 +5,7 @@
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>พงไพร — ฟาร์มเก่า</title>
-<script type="importmap">{"imports":{"three":"../vendor/three.module.js","three/addons/":"../vendor/addons/","rig3d":"./v39/lib/rig3d.js","quad/":"./v39/quad/"}}</script>
+<script type="importmap">{"imports":{"three":"../vendor/three.module.js","three/addons/":"../vendor/addons/","rig3d":"./v40/lib/rig3d.js","quad/":"./v40/quad/"}}</script>
 <style>
 :root{--ink:#2B2620;--paper:#F8F0DC;--sun:#FFC94A;--leaf:#4E8A3E}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -89,14 +89,15 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 #coins{float:right;display:flex;align-items:center;gap:3px;margin-top:-21px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}#coins img{width:20px;height:20px}
 #pick[data-kind=shop] .row:first-child{min-height:0;padding:2px 2px 8px;border:0;background:none;box-shadow:none;color:var(--ink)}
 </style>
-<link rel="stylesheet" href="v39/ui/theme.css">
+<link rel="stylesheet" href="v40/ui/theme.css">
+<link rel="stylesheet" href="v40/ui/hud.css">
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="top">
-  <div id="quest"><div id="clock"></div><div id="coins" title="เหรียญ" hidden><img src="icons/coin.png" alt="เหรียญ"><span id="coins-n">0</span></div><div id="goal"></div><div class="track"><div id="bar"></div></div><div id="pct"></div>
-    <div id="vit"><span class="vi" title="ความอิ่ม : ต่ำแล้วแรงเต็มได้ไม่ถึงเดิม">อิ่ม</span><div class="track"><div id="food"></div></div><span class="vi" title="แรง : หมดแล้วทำงานหนักไม่ได้ ยืนพักไม่กี่วินาทีก็กลับมา">แรง</span><div class="track"><div id="energy"></div><div id="cap"></div></div><span class="vi" id="warm-name" title="ความอุ่น : กลางคืนลดลง อยู่ใกล้ไฟหรือกลางวันจะเพิ่ม · หมดแล้วสลบ" hidden>อุ่น</span><div class="track" hidden><div id="warm"></div></div><span class="vi" id="wake-name" title="ความตื่น : ลดลงเรื่อย ๆ จนกว่าจะนอน · หมดแล้วสลบ" hidden>ตื่น</span><div class="track" hidden><div id="wake"></div></div></div><div id="kg" hidden></div></div>
-  <div id="menu"><button id="bag-open">กระเป๋า <span id="bag-count">0</span><kbd>Tab</kbd></button><button id="craft" title="ทำของ (คอม: กด C)" hidden>ทำของ<kbd>C</kbd></button><button id="eat" title="กินของในกระเป๋า">กิน<kbd>F</kbd></button><button id="dress">เปลี่ยนชุด</button><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button><a id="tune" href="v39/tools/tune.html">ตั้งค่า</a></div>
+  <div id="quest"><div id="chips"></div><div id="clock"></div><div id="coins" title="เหรียญ" hidden><img src="icons/coin.png" alt="เหรียญ"><span id="coins-n">0</span></div><div id="goal"></div><div id="detail"><div class="track"><div id="bar"></div></div><div id="pct"></div>
+    <div id="vit"><span class="vi" title="ความอิ่ม : ต่ำแล้วแรงเต็มได้ไม่ถึงเดิม">อิ่ม</span><div class="track"><div id="food"></div></div><b class="vn" id="food-n"></b><span class="vi" title="แรง : หมดแล้วทำงานหนักไม่ได้ ยืนพักไม่กี่วินาทีก็กลับมา">แรง</span><div class="track"><div id="energy"></div><div id="cap"></div></div><b class="vn" id="energy-n"></b><span class="vi" id="warm-name" title="ความอุ่น : กลางคืนลดลง อยู่ใกล้ไฟหรือกลางวันจะเพิ่ม · หมดแล้วสลบ" hidden>อุ่น</span><div class="track" hidden><div id="warm"></div></div><b class="vn" id="warm-n" hidden></b><span class="vi" id="wake-name" title="ความตื่น : ลดลงเรื่อย ๆ จนกว่าจะนอน · หมดแล้วสลบ" hidden>ตื่น</span><div class="track" hidden><div id="wake"></div></div><b class="vn" id="wake-n" hidden></b></div><div id="kg" hidden></div><p id="why-low" hidden></p></div></div>
+  <div id="menu"><button id="bag-open">กระเป๋า <span id="bag-count">0</span><kbd>Tab</kbd></button><button id="craft" title="ทำของ (คอม: กด C)" hidden>ทำของ<kbd>C</kbd></button><button id="eat" title="กินของในกระเป๋า">กิน<kbd>F</kbd></button><button id="more" title="เมนู" aria-expanded="false">เมนู</button><div id="more-list" hidden><button id="dress">เปลี่ยนชุด</button><button id="sound">ปิดเสียง</button><button id="reset">เริ่มใหม่</button><a id="tune" href="v40/tools/tune.html">ตั้งค่า</a></div></div>
 </div>
 <div id="say" role="status" hidden></div>
 <div id="bag"></div>
@@ -108,6 +109,6 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 <div id="end" class="card" hidden><div><h1>ฟาร์มมีน้ำ มีแป้ง มีไฟแล้ว</h1><p>เครื่องสูบน้ำ กังหันโม่ และเครื่องปั่นไฟ กลับมาเดินครบทั้งสามเครื่อง</p><p id="end-stats"></p><p>ต้นแบบจบตรงนี้ ชาวบ้านที่จะมาใช้เครื่องจะตามมา</p><button id="stay" data-close>เล่นต่อ</button></div></div>
 <div id="pick" class="card" hidden><div><h1 id="pick-title"></h1><div id="pick-list"></div><button id="pick-close" class="soft" data-close>ปิด<kbd>Esc</kbd></button></div></div>
 <div id="load">กำลังโหลด…</div>
-<script type="module" src="v39/boot.js"></script>
+<script type="module" src="v40/boot.js"></script>
 </body>
 </html>
