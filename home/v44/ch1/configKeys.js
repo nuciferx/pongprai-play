@@ -1,0 +1,23 @@
+// configKeys.js — คีย์บอร์ดของบทที่ 1 : คีย์ไหนทำอะไร · อ้าง event.code ทั้งหมด จึงใช้ได้แม้แป้นอยู่ภาษาไทย
+// เดิน วิ่ง ทำ (E) อยู่ใน view.js · เมาส์และวงล้ออยู่ใน play/inputPlay.js · รายการที่บอกผู้เล่นอยู่ใน play/configPlay.js (keys) · กติกาว่ากดได้เมื่อไรอยู่ใน keyRules.js
+
+export const ESC = 'Escape';
+/** สิ่งที่คีย์สั่ง */
+export const DO = Object.freeze({ bag: 'bag', map: 'map', torch: 'torch', alt: 'alt', wheel: 'wheel', hand: 'hand', near: 'near', far: 'far', close: 'close', stop: 'stop' });
+/** ผลที่ไม่ใช่คำสั่ง : free = ให้ทางเดิมของ view.js ทำต่อ · mute = เกมกลืนไว้ ไม่เกิดอะไร · browser = ปล่อยให้เบราว์เซอร์ เกมไม่ยุ่ง */
+export const LET = Object.freeze({ free: 'free', mute: 'mute', browser: 'browser' });
+/** ช่องของในมือ 1–4 ตามลำดับของที่มี */
+export const HAND_KEYS = Object.freeze(['Digit1', 'Digit2', 'Digit3', 'Digit4']);
+export const KEYS = Object.freeze({
+  Tab: DO.bag, KeyM: DO.map, KeyF: DO.torch, KeyR: DO.alt, KeyQ: DO.wheel, ...Object.fromEntries(HAND_KEYS.map((k) => [k, DO.hand])),
+  Equal: DO.near, NumpadAdd: DO.near, Minus: DO.far, NumpadSubtract: DO.far,
+});
+/** กดค้างแล้วทำซ้ำได้ */
+export const AGAIN = Object.freeze([DO.near, DO.far]);
+/** ชนิดของการ์ดที่คีย์เดียวกับตอนเปิดกดซ้ำแล้วปิด */
+export const BAG_CARD = 'bag', MAP_CARD = 'map';
+export const CARD_OF = Object.freeze({ [DO.bag]: BAG_CARD, [DO.map]: MAP_CARD });
+/** คีย์กดปุ่มบนหน้าเว็บของเบราว์เซอร์ (ปล่อยให้ทำงานเฉพาะปุ่มในการ์ดที่เปิดอยู่) */
+export const PUSH = Object.freeze({ space: 'Space', enter: Object.freeze(['Enter', 'NumpadEnter']) });
+/** คีย์ของเกมที่ view.js ดูแล ต้องกลืนไว้ตอนเมนูเปิด */
+export const OLD_KEYS = Object.freeze([PUSH.space, 'KeyE']);
