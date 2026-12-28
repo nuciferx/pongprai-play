@@ -1,0 +1,140 @@
+* { box-sizing: border-box }
+body {
+  --ink: #193c32;
+  --leaf: #20634e;
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  color: var(--ink);
+  font: 16px system-ui, sans-serif;
+  background: #fafaf3;
+}
+main { position: relative; min-height: 0; background: #dce5d3 }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab }
+canvas:active { cursor: grabbing }
+header, small, output { position: absolute; pointer-events: none }
+header { top: max(16px, env(safe-area-inset-top)); left: 5%; font-size: 21px; font-weight: 750 }
+span { margin-left: 6px; font-size: 16px; font-weight: 500 }
+small, output { left: 50%; transform: translateX(-50%); text-align: center }
+small { bottom: 14px; width: max-content; padding: 5px 14px; background: #ffffffe0; border-radius: 20px }
+output { top: 45% }
+aside {
+  max-height: 54dvh;
+  overflow: auto;
+  padding: 6px 14px max(14px, env(safe-area-inset-bottom));
+  border-top: 1px solid #cdd6c9;
+}
+nav, aside div { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px }
+nav { border-bottom: 1px solid #d5ddd1 }
+aside div { margin-top: 10px }
+button {
+  min-height: 46px;
+  padding: 3px;
+  background: #edf1e8;
+  color: inherit;
+  border-radius: 12px;
+  border: 1px solid #dae2d6;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button[aria-pressed=true] { background: var(--leaf); color: white; border-color: var(--leaf) }
+nav button, nav button[aria-pressed=true] { background: none; border: 0; border-radius: 0; color: var(--ink) }
+nav button[aria-pressed=true] { box-shadow: inset 0 -3px var(--leaf) }
+button:hover { filter: brightness(.95) }
+#toggle { background: #ffce74; border-color: #ecb850 }
+p { text-align: center; margin: 10px 0 }
+#seeds, #options { grid-template-columns: repeat(2, 1fr) }
+#species, #stages { grid-template-columns: repeat(3, 1fr) }
+#work { width: 100%; background: var(--leaf); color: white }
+#night[hidden] + button { grid-column: 1 / -1 }
+#notice { color: #864819 }
+#labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden }
+#labels button { position: absolute; transform: translate(-50%, 0); pointer-events: auto;
+  font-size: 13px; min-width: 44px; background: #fffef6e8; border: 0; padding: 2px }
+@media (max-width: 480px) { #labels button { font-size: 11px } header { font-size: 17px } }
+@media (orientation: landscape) {
+  body { grid-template-columns: minmax(0, 1fr) clamp(320px, 32vw, 430px); grid-template-rows: 100% }
+  aside { max-height: none; padding: 12px max(14px, env(safe-area-inset-right)) 12px 14px; align-content: center }
+  aside div { margin-top: clamp(10px, 3vh, 26px) }
+  button { min-height: clamp(44px, 7vh, 58px) }
+}
+@media (orientation: portrait) and (min-height: 720px) {
+  aside { min-height: 33dvh }
+}
+
+[hidden] { display: none !important }
+#mode { grid-template-columns: repeat(2, 1fr) }
+#actions { grid-template-columns: repeat(5, 1fr) }
+#actions button:disabled { opacity: .65 }
+#actions button[aria-pressed=true] { opacity: 1 }
+#stick, #knob { position: absolute; border-radius: 50%; touch-action: none }
+#stick {
+  left: max(18px, env(safe-area-inset-left));
+  bottom: 18px;
+  width: 126px;
+  height: 126px;
+  border: 2px solid #fff9;
+  background: #2b262055;
+}
+#knob { left: 36px; top: 36px; width: 50px; height: 50px; background: #f8f0dccc; pointer-events: none }
+#run { position: absolute; right: 18px; bottom: 18px; min-width: 72px; touch-action: none }
+#run.on { background: #ffce74; color: var(--ink) }
+#pad:not([hidden]) ~ small { top: 58px; bottom: auto; max-width: 94% }
+@media (hover: hover) and (pointer: fine) {
+  #stick { display: none }
+}
+@media (max-height: 430px) {
+  #pad:not([hidden]) ~ small { display: none }
+}
+
+#choose, #retry { position: absolute; padding: 4px 14px; background: #fffef6 }
+#choose { top: max(8px, env(safe-area-inset-top)); right: 4% }
+#choose::after { content: ' ▾' }
+output { background: #fffef6; padding: 8px 12px; border-radius: 12px; width: max-content; max-width: 94% }
+#retry { top: calc(45% + 48px); left: 50%; transform: translateX(-50%) }
+dialog { width: min(440px, 94vw); border: none; border-radius: 20px; color: inherit; background: #fafaf3 }
+dialog::backdrop { background: #173a33aa }
+dialog form { display: flex; justify-content: space-between; align-items: center; font-size: 19px }
+dialog form button { padding: 0 16px; font-size: 16px }
+dialog h3 { margin: 14px 0 6px; font-size: 16px }
+dialog div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px }
+#villagers { grid-template-columns: repeat(2, 1fr) }
+#lineup { width: 100%; margin-top: 14px; background: #ffce74 }
+button:disabled, #actions button:disabled { cursor: default; opacity: .45 }
+
+#treePick { grid-template-columns: 1.2fr 1fr }
+#treePick select {
+  min-width: 0; min-height: 46px; padding: 6px; font: inherit; color: var(--ink);
+  border: 1px solid #aec4b7; border-radius: 12px; background: white;
+}
+#sizes, #plantTools { grid-template-columns: repeat(3, 1fr) }
+#clearTrees { order: 1; color: #963f25 }
+#arrangeGarden { width: 100%; margin-top: 10px; background: #ffce74; border-color: #ecb850 }
+#treeCount { margin-bottom: 0 }
+#land div { margin-top: 7px }
+#gardenItems { grid-template-columns: 1fr 1fr 1.4fr 1fr }
+#land button { min-height: 44px }
+#landMode, #supply div { grid-template-columns: repeat(2, 1fr) }
+#confirm { grid-template-columns: 1fr 1.35fr 1fr }
+#place { background: var(--leaf); color: white }
+#dig { grid-template-columns: 1fr 2.35fr; align-items: center }
+#growth { grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center }
+#day { width: 100%; margin: 0; accent-color: var(--leaf); height: 40px }
+#garden p { margin: 6px 0; border-radius: 9px; padding: 3px }
+#verdict[data-tone=ok] { background: #d7f5dd }
+#verdict[data-tone=no] { background: #ffe2dc; color: #952422 }
+#verdict[data-tone=shade] { background: #fff0a7; color: #734900 }
+#crank { touch-action: none; user-select: none; -webkit-touch-callout: none }
+#crank:active { background: #ffce74 }
+#litres { background: #d8eef6 }
+#land:has(#garden:not([hidden])) #plantTools { grid-template-columns: repeat(2, 1fr) }
+#land:has(#garden:not([hidden])) #plantTools button:nth-child(2) { display: none }
+#land:has(#garden:not([hidden])) :is(#arrangeGarden,#treeCount) { display: none }
+@media (max-width: 480px) { #land { font-size: 14px } }
+body:has(#land:not([hidden])) header { background: #fffef6df; border-radius: 12px; padding: 2px 8px }
+#tuneLink { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 5%; padding: 8px 14px; color: inherit; background: #ffffffe0; border-radius: 20px; font-size: 14px; text-decoration: none }
