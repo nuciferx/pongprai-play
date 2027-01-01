@@ -1,0 +1,91 @@
+/* pack.css — หน้าเป้กับหน้าทำของ (play/pageView.js lootView.js ch1/craftBookView.js) : สองฝั่งชิดขอบจอ ตรงกลางเห็นตัวเรา
+   --s = ขนาดหนึ่งช่องในเป้ · จอตั้ง : เรียงบนลงล่าง ตัวเราอยู่ช่วงบน */
+#pick:is([data-kind=bag],[data-kind=craft]) {padding:0;backdrop-filter:none;background:linear-gradient(90deg,#100c07d9,#100c0740 36%,#100c0740 64%,#100c07d9)}
+#pick:is([data-kind=bag],[data-kind=craft])>div {width:100%;max-width:none;height:100dvh;max-height:none;margin:0;padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));overflow:hidden;background:none;border:0;outline:0;box-shadow:none;color:#fff6da}
+#pick:is([data-kind=bag],[data-kind=craft]) :is(#pick-title,#pick-close) {display:none}
+#pick:is([data-kind=bag],[data-kind=craft]) #pick-list {width:100%;height:100%;min-height:0}
+#pick .pk button {margin:0;outline:0}
+#pick .pk button:focus-visible {outline:3px solid #ffde82;outline-offset:1px}
+.pk {--s:clamp(38px,min(calc((100vw - 420px)/15),calc((100dvh - 300px)/6)),64px);--edge:1px solid #ffe4a03d;--panel:#1d160ecc;display:grid;grid-template:auto minmax(0,1fr) auto/auto auto minmax(0,1fr) auto;gap:10px 12px;width:100%;height:100%;min-height:0;text-shadow:0 1px 2px #000a}
+.pk h3 {display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 0 7px;font-size:15px;line-height:1.5;color:#ffe4a0}
+.pk h3 small {font-size:13px;font-weight:400;color:#fff6dac0}
+.pk kbd {min-width:0;margin:0;padding:0 .4em;border:1px solid #fff6da80;border-radius:5px;background:none;box-shadow:none;color:inherit;font:inherit;font-size:12px;line-height:1.45;opacity:.85}
+body:has(#pick:is([data-kind=bag],[data-kind=craft]):not([hidden])) #say {display:none}
+.pk kbd:empty,[data-play=touch] .pk kbd {display:none}
+
+/* แถบสลับหน้า */
+.pk-tabs {grid-column:1/-1;justify-self:center;display:flex;align-items:center;gap:4px;max-width:100%}
+#pick .pk-tab {display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:0;border-bottom:2px solid #0000;border-radius:0;background:none;box-shadow:none;color:#fff6dabf;font-size:16px;font-weight:600}
+.pk-tab img {width:24px;height:24px;object-fit:contain;opacity:.8}
+#pick .pk-tab[aria-pressed=true] {border-color:#ffde82;color:#ffe4a0}
+#pick .pk-tab:hover {color:#fff}
+#pick .pk-close {position:absolute;right:max(12px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));width:44px;min-width:0;min-height:44px;padding:0;border:0;border-radius:50%;background:#1d160ecc;box-shadow:none;color:#fff6da;font-size:18px}
+
+/* ฝั่งซ้าย ฝั่งขวา */
+.pk-side {min-height:0;align-self:center;max-height:100%;padding:11px 13px 13px;border:var(--edge);border-radius:14px;background:var(--panel);overflow:auto;scrollbar-width:thin;scrollbar-color:#ffe4a055 transparent}
+.pk-bag .pb-quick {grid-area:2/1;align-self:center}
+.pk-ground {grid-area:2/2}
+.pk-pack {grid-area:2/4}
+.pk-pile+.pk-pile {margin-top:12px}
+:is(.pk-pile,.pk-pack).over .pg-grid {box-shadow:0 0 0 2px #c4ff92}
+.pk-pile .pg-grid {background-color:#6e523659}
+.pk-bar {grid-area:3/1/auto/-1;justify-self:center;display:flex;align-items:center;gap:8px 16px;width:min(1080px,100%);min-height:76px;padding:9px 14px;border:var(--edge);border-radius:14px;background:var(--panel)}
+.pk-bar>img {width:52px;height:52px;object-fit:contain;flex:none}
+.pk-text {flex:1 1 150px;min-width:0;line-height:1.5}
+.pk-text b {display:block;font-size:17px}
+.pk-text small {display:block;font-size:14px;color:#f3dfb4}
+.pk-text .why {color:#ffb08f}
+.pk-acts,.pk-uses {display:flex;align-items:center;gap:7px;flex:none}
+.pk-uses small {font-size:13px;color:#f3dfb4}
+#pick .pk-acts button {display:flex;align-items:center;gap:8px;min-height:46px;padding:0 14px;border:0;border-radius:10px;background:#5f4127;box-shadow:none;color:#fff6da;font-size:15px;font-weight:600;white-space:nowrap}
+#pick .pk-acts button.go {background:#3d6653}
+#pick .pk-more button {background:#fff6da1f}
+#pick .pk :is(.pk-acts button,.cb-go,.cb-step):disabled {opacity:.45}
+#pick .pk-use {position:relative;display:grid;justify-items:center;gap:0;width:58px;min-height:50px;padding:2px;border:1px solid #fff6da33;border-radius:9px;background:#0003;box-shadow:none;color:#fff6da;font-size:11.5px;font-weight:400;line-height:1.35}
+.pk-use img {width:28px;height:28px;object-fit:contain;opacity:.55}
+.pk-use span {max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#pick .pk-use.ready {border-color:#a8d67c}
+.pk-use.ready img {opacity:1}
+
+/* จอนอนเตี้ย (มือถือตะแคง) */
+@media (max-height:520px) and (orientation:landscape) {
+  .pk {--s:clamp(27px,min(calc((100vw - 250px)/14),calc((100dvh - 178px)/6)),46px);gap:5px 9px}
+  .pk-pack {display:grid;grid-template-columns:auto auto;gap:0 9px}
+  .pk-pack h3 {grid-column:1/-1}
+  .pk-pack .pg-straps {flex-direction:column;flex-wrap:nowrap;margin:0}
+  #pick .pk-tab {min-height:36px;padding:0 11px;font-size:14px}
+  .pk-tab img {width:19px;height:19px}
+  #pick .pk-close {width:40px;min-height:40px}
+  .pk-side {padding:6px 9px 8px}
+  .pk h3 {margin-bottom:3px;font-size:13px}
+  .pk h3 small {font-size:11.5px}
+  .pk-bar {min-height:54px;padding:4px 9px;gap:4px 9px}
+  .pk-bar>img {width:36px;height:36px}
+  .pk-text b {font-size:14.5px}
+  .pk-text small {font-size:12px}
+  #pick .pk-acts button {min-height:42px;padding:0 11px;font-size:13.5px}
+  .pk-uses small {display:none}
+  #pick .pk-use {width:46px;min-height:42px;font-size:10px}
+  .pk-use img {width:22px;height:22px}
+}
+/* จอตั้ง : แถบหน้า → ตัวเรา → พื้น → เป้ → ช่องลัด → แถบล่าง */
+@media (orientation:portrait) {
+  #pick:is([data-kind=bag],[data-kind=craft]) {background:linear-gradient(#100c07b3,#100c0726 16%,#100c0726 24%,#100c07d9 46%)}
+  .pk {--s:clamp(32px,min(calc((100vw - 54px)/6),calc((100dvh - 440px)/10)),62px);grid-template:auto minmax(0,1fr) auto auto auto/minmax(0,1fr);gap:7px}
+  #pick .pk-tab {padding:0 9px;font-size:14px;gap:5px}
+  .pk-tab img {width:20px;height:20px}
+  .pk-tabs {justify-self:start}
+  .pk-side {padding:7px 11px 10px;justify-self:center}
+  .pk h3 {margin-bottom:4px;font-size:13.5px}
+  .pk-ground {grid-area:2/1;align-self:end;max-height:min(100%,calc(var(--s)*5 + 50px))}
+  .pk-pack {grid-area:3/1}
+  .pk-bag .pb-quick {grid-area:4/1}
+  .pk-bar {grid-area:5/1;flex-wrap:wrap;min-height:132px;align-content:space-between;padding:8px 10px}
+  .pk-bar>img {width:38px;height:38px}
+  .pk-text {flex-basis:calc(100% - 60px)}
+  .pk-text b {font-size:15px}
+  .pk-text small {font-size:13px}
+  .pk-uses {display:none}
+  .pk-acts {flex:1 1 auto;flex-wrap:wrap}
+  #pick .pk-acts button {flex:1;justify-content:center;min-height:44px;padding:0 10px;font-size:14px}
+}
