@@ -1,0 +1,6 @@
+/* wild.css — แถบเลขแผนที่ของห้องทดลองแผนที่สุ่ม (wild/wildView.js) */
+#w-seed {position:fixed;left:calc(50% + 56px);top:calc(10px + env(safe-area-inset-top));display:flex;align-items:center;gap:8px;padding:4px 4px 4px 10px;border-radius:9px;background:#2B2620B0;color:#F1E7D0;font:13px system-ui;z-index:5}
+.w-again {min-height:36px;padding:0 12px;border:1px solid #F1E7D055;border-radius:7px;background:#4A3F33;color:#F1E7D0;font:600 13px system-ui;cursor:pointer;touch-action:manipulation}
+.w-again:hover {background:#5D5041}
+.w-again:disabled {opacity:.6}
+body:has(.card:not([hidden])) #w-seed {opacity:0;pointer-events:none}
