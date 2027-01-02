@@ -1,0 +1,60 @@
+// valleyTown.js — ก้อนเมือง Ravenmouth บนแผนที่ใหญ่ (โมเดลชุดเดียวกับลานหน้าประตูและตลาด) + บ่อน้ำ + สะพานชั่วคราว + เขื่อน
+import { Mesh } from 'three';
+import { GLTFLoader } from 'three/addons/GLTFLoader.js';
+import { Bucket, rgb, tint } from 'quad/mesh.js';
+import { MARKET_DECOR, MARKET_DRESS, MARKET_KIT } from './configMarketYard.js';
+import { UNIT, VALLEY_BRIDGE as B, VALLEY_DAM as DAM } from './configValley.js';
+import { YARD_KIT, YARD_VINES } from './configYard.js';
+import * as gate from './gatePlan.js';
+import { loadKit, placer, rowsOf } from './kitParts.js';
+import * as market from './marketPlan.js';
+import { put as putOld, wallSpots } from './marketModels.js';
+import { DECK, deckY, fromGate, fromMarket, height } from './valleyPlan.js';
+
+/** y ในรายการประดับ = สูงจากพื้นลาน → สูงจริงบนแผนที่ใหญ่ */
+const lift = (o) => (o.y === undefined ? o : { ...o, y: o.y + height(o.x, o.z) });
+const TOWER = 'market_tower';   // หอยามเป็นหลังเดียวกันในสองผัง : ใช้ของลานหน้าประตู
+
+function gateHalf(put) {
+  put(gate.BUILDINGS.map(fromGate), (o) => YARD_KIT.node[o.key], true);
+  put(gate.PROPS.filter((o) => !o.rig).map(fromGate), (o) => YARD_KIT.node[o.key], false);
+  put(rowsOf(YARD_VINES).map(fromGate).map(lift), (o) => o.node, true);
+}
+function marketHalf(put) {
+  const K = MARKET_KIT, nodeOf = (o, i) => { const n = K.node[o.key]; return Array.isArray(n) ? n[i % n.length] : n; };
+  put(market.BUILDINGS.filter((o) => o.key !== TOWER).map((o) => fromMarket({ ...o, yaw: K.yaw[o.key] ?? o.yaw })), nodeOf, true);
+  put(market.PROPS.filter((o) => !o.rig).map(fromMarket), nodeOf, true);
+  put(wallSpots().map(fromMarket), (_, i) => K.walls[(i * 2) % K.walls.length], true);
+  put(rowsOf(MARKET_DECOR).map(fromMarket).map(lift), (o) => o.node, true); put(rowsOf(MARKET_DRESS).map(fromMarket).map(lift), (o) => o.node, false);
+}
+/** บานประตูตะวันตกเปิดค้าง */
+function door(v, part) {
+  if (!part) return;
+  const D = gate.DOOR, hinge = fromGate(D.hinge), mesh = new Mesh(part.geometry.clone().rotateY(D.yaw).translate(D.x - D.hinge.x, 0, D.z - D.hinge.z), part.material);
+  mesh.position.set(hinge.x, height(hinge.x, hinge.z), hinge.z); mesh.rotation.y = D.swing; mesh.castShadow = mesh.receiveShadow = true; v.scene.add(mesh);
+}
+function oldWell(art) {
+  const b = new Bucket(), well = market.PROPS.find((o) => o.key === 'market_well'), at = fromMarket(well);
+  putOld(b, art, { key: 'market_well_fixed', x: at.x, z: at.z, yaw: 0 }, height(at.x, at.z));
+  return b;
+}
+function bridge() {
+  const b = new Bucket(), wood = rgb(B.wood), post = rgb(B.post), n = Math.floor((DECK.z1 - DECK.z0) / B.plank);
+  for (let i = 0; i < n; i++) {
+    const z = DECK.z0 + (i + 0.5) * B.plank, y = deckY(z) - B.thick;
+    b.box({ x: DECK.x, y, z }, B.half * 2 + (i % 3) * 0.08, B.thick, B.plank * 0.9, tint(wood, 0.85 + (i * 7 % 5) * 0.06), 0);
+    if (i % 5 === 0) for (const s of [-1, 1]) b.box({ x: DECK.x + s * (B.half + 0.02), y: y - 2.2, z }, 0.18, 2.75, 0.18, post, 0);
+  }
+  return b;
+}
+async function dam(v) {
+  const { scene } = await new GLTFLoader().loadAsync(new URL(DAM.file, import.meta.url).href);
+  scene.scale.setScalar(UNIT); scene.position.set(DAM.x * UNIT, (DAM.y + DAM.lift) * UNIT, DAM.z * UNIT); scene.rotation.y = DAM.turn * Math.PI / 180;
+  scene.traverse((m) => { if (m.isMesh) { m.receiveShadow = true; Object.assign(m.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }); } });
+  v.scene.add(scene);
+}
+export function createValleyTown(v, art) {
+  v.put('valleyWell', oldWell(art)); v.put('valleyBridge', bridge());
+  loadKit([...new Set([...YARD_KIT.files, ...MARKET_KIT.files])]).then((kit) => { const put = placer(v, kit, MARKET_KIT.see, height); gateHalf(put); marketHalf(put); door(v, kit.get(YARD_KIT.door)); });
+  dam(v).catch((e) => console.warn('โหลดเขื่อนไม่ได้', e.message));
+}
