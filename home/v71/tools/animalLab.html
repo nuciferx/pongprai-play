@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>แล็บสัตว์</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="animalLab.css">
+  <script type="importmap">{"imports":{"three":"../../../vendor/three.module.js","three/addons/":"../../../vendor/addons/","rig3d":"../lib/rig3d.js","quad/":"../quad/"}}</script>
+  <script type="module" src="animalLab.js"></script>
+</head>
+<body>
+  <main>
+    <canvas aria-label="สัตว์สามมิติ"></canvas>
+    <header>แล็บสัตว์ <span id="current"></span></header>
+    <output id="status" role="status"></output>
+    <small>ลากเพื่อหมุน · ล้อเมาส์เพื่อซูม · หุ่นสีส้มสูง 0.805 = คน</small>
+  </main>
+  <aside>
+    <div id="kinds" role="group" aria-label="ชนิด"></div>
+    <div id="coats" role="group" aria-label="สี"></div>
+    <div id="acts" role="group" aria-label="ท่า"></div>
+  </aside>
+</body>
+</html>
